@@ -111,6 +111,12 @@ FRESH = (
 MAX_RULED_OUT = 10
 """The most leads that were ruled out, the newest, that the start message of a fresh seat names."""
 
+GIVEN = (
+    'Verifold gave you the name {name}{picture} from its lists when you joined. A name or a picture that you set '
+    'with `profile` shows in its place, and {name} stays a name of yours.'
+)
+"""What the start message says to an agent that Verifold gave a name when it joined."""
+
 HAS_DESK = (
     "{name} ({id}) holds the lab's desk seat: it answers the person in the desk chat and acts on the person's "
     "word, and it is no part of the lab's work."
@@ -130,7 +136,7 @@ def start_message(
 
     The message holds facts only. `brief` says how the board works, and the norms file says how the person wants
     the work done. A role that the person gave the agent's seat is one of the facts, in the person's words, and the
-    message says nothing about what to do with it.
+    message says nothing about what to do with it. A name that Verifold gave the agent when it joined is a fact too.
     """
     peers = ', '.join(
         f'{entry.agent.name} ({entry.agent.id}, {entry.agent.harness})'
@@ -155,6 +161,9 @@ def start_message(
         f'You are {agent.name} ({agent.id}) in a Verifold lab. {others}',
         BOARD,
     ]
+    if agent.given_name:
+        picture = ' and a picture' if agent.given_picture else ''
+        lines.append(GIVEN.format(name=agent.given_name, picture=picture))
     # The role as it stands now: a later change of it, also one that cleared it, replaces the seat's first role.
     changed = any(entry.agent == agent.id and entry.given_role is not None for entry in board.profiles)
     role, giver = board.given_role(agent.id) if changed else (agent.given_role, PERSON)

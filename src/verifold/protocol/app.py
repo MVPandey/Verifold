@@ -308,15 +308,18 @@ class AgentView(Record):
     """One agent as the person sees it: who it is, what it is doing, and what it has cost so far."""
 
     agent: Agent
-    """The agent as the record has it. Its `name` is the name that it chose, or else the label of its seat."""
+    """
+    The agent as the record has it. Its `name` is the name that it chose, or else `given_name`, the name that Verifold
+    gave it when it joined, or else the label of its seat. `given_picture` is the picture that Verifold gave it.
+    """
     seat: str = ''
     """The label of the agent's seat: its harness's title and its model's name, or what stands for an invited agent."""
     chosen_name: str = ''
-    """The name that the agent chose, or an empty text while its seat's label or the person's name for it is its name."""
+    """The name that the agent chose, or an empty text while it has chosen none."""
     about: str = ''
     """What lens the agent brings, in its own words."""
     picture: Picture | None = None
-    """The picture that the agent chose, or `None`."""
+    """The picture that the agent chose, or `None`. Without one, `agent.given_picture` shows."""
     given_role: str = ''
     """The role that somebody gave the agent's seat."""
     given_by: AgentId | None = None
@@ -710,7 +713,10 @@ class InviteRequest(SeatFacts):
     """
 
     name: Annotated[str, AfterValidator(one_line), StringConstraints(min_length=1, max_length=40)] | None = None
-    """The agent's display name, as one line. `None` gives it the next name, such as "Agent 3"."""
+    """
+    The agent's display name, as one line. `None` gives the seat the next label, such as "Agent 3", and the agent a
+    name from Verifold's list.
+    """
 
 
 class SeatChange(Record):
@@ -779,7 +785,7 @@ class ProfileChange(Record):
     """The person changes an agent's profile: takes back what the agent chose, or gives its seat a role."""
 
     reset_name: bool = False
-    """Take the agent's chosen name back, so that its seat's label is its name again."""
+    """Take the agent's chosen name back, so that the name that Verifold gave it, or else its seat's label, is its name."""
     reset_about: bool = False
     reset_picture: bool = False
     role: Role | None = None

@@ -3261,6 +3261,32 @@ describe('the lab page', () => {
     assert.ok(band.includes('<dt>Time left</dt><dd>None</dd>'));
   });
 
+  it('draws the picture that Verifold gave and says that Verifold gave the name and the picture', () => {
+    const html = sheet({
+      ...second,
+      agent: {
+        ...second.agent,
+        name: 'Birch',
+        given_name: 'Birch',
+        given_picture: { shape: 'circle', color: '#3d9be9', symbol: 'dots' },
+      },
+    });
+    assert.ok(html.includes('<p class="i-profile-name">Birch</p>'));
+    assert.ok(
+      html.includes(
+        '<p class="i-prov">Verifold gave this name and picture when the agent joined.</p>',
+      ),
+    );
+    assert.ok(html.includes('<g fill="#3d9be9"'));
+    assert.equal(html.includes('i-pic none'), false);
+    assert.ok(
+      html.includes(
+        '<p class="i-about none">This agent has not chosen a name, a picture or an about line.</p>',
+      ),
+    );
+    assert.equal(html.includes('Take back'), false);
+  });
+
   it('says so in the profile of an agent that chose nothing, and offers nothing to take back', () => {
     const html = sheet(second);
     assert.ok(

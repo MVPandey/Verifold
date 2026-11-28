@@ -18,6 +18,7 @@ from conftest import agent
 from mcp import Client
 
 from verifold.app import NORMS_CHANGED, NORMS_TEMPLATE
+from verifold.protocol.agents import Picture
 from verifold.protocol.events import CONDITION_BOUNDS, AlarmCondition, AlarmSet, BudgetSet, LimitReached, TurnEnded
 from verifold.protocol.posts import Answer, Branch, Close, FileEvidence, Message, Reading, Result, RuledOut
 from verifold.protocol.settings import AtTimeLimit
@@ -162,6 +163,8 @@ def messages() -> dict[str, str]:
     seats = RecordBuilder().join('ada').join('bo').on_call('ada').coordinator('ada')
     closing = RecordBuilder().join('ada').join('bo').thread('t-1', opened_by='ada')
     desk = RecordBuilder().join('ada').desk('dee').board()
+    picture = Picture(shape='hex', color='#f08c3a', symbol='orbit')
+    given = RecordBuilder().join('agent-1', given_name='Alder', given_picture=picture).join('bo')
     closing.post(Close(id='p-1', thread='t-1', author='ada', text='It holds.'))
     return {
         'doorbell': DOORBELL,
@@ -174,6 +177,7 @@ def messages() -> dict[str, str]:
         'cut short': cut_short_message('The harness stopped: max_tokens.'),
         'start': start,
         'start alone': start_message(RecordBuilder().join('ada').board(), ada, NORMS),
+        'start with a given name': start_message(given.board(), given.board().agents[0].agent, NORMS),
         'start of the desk': start_message(desk, desk.agents[-1].agent, NORMS),
         'start beside a desk': start_message(desk, ada, NORMS),
         'no alarm of the desk': no_alarm_line(desk, 'dee'),

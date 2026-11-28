@@ -64,7 +64,7 @@ from verifold.runner.environment import harness_environment
 from verifold.runner.folders import agent_folder
 from verifold.runner.git import GitError, git, own_git
 from verifold.runner.jobs import Sweep, sweep
-from verifold.runner.messages import DOORBELL, FRESH, RESTARTED, STARTED_AGAIN
+from verifold.runner.messages import DOORBELL, FRESH, GIVEN, RESTARTED, STARTED_AGAIN
 from verifold.runner.messages import ON_CALL as ON_CALL_FACT
 from verifold.runner.session import _Client
 from verifold.server.errors import LabExists, SetupRejected
@@ -73,6 +73,7 @@ from verifold.server.member import Member
 from verifold.server.web import web_app
 from verifold.society.attention import update
 from verifold.society.fold import fold
+from verifold.society.given import PICTURES
 from verifold.society.standing import standing
 from verifold.society.turns import before as place_of
 from verifold.store.errors import RecordChanged
@@ -220,11 +221,18 @@ async def test_the_person_starts_a_lab_from_the_setup_screen(
         'agent-2',
     }
     first = next(call['text'] for call in calls(log) if call['event'] == 'prompt' and call['agent'] == 'agent-2')
-    # The setup screen asked the harness what it offers, so each name holds the model's name from the first.
+    # Each agent has a name from Verifold's list, and the seat's label holds the model's name from the first, because
+    # the setup screen asked the harness what it offers.
     assert first.startswith(
-        'Does it hold?\n\nYou are Fake · small 2 (agent-2) in a Verifold lab. '
-        'The other agents got this question at the same moment: Fake · small (agent-1, fake).'
+        'Does it hold?\n\nYou are Birch (agent-2) in a Verifold lab. '
+        'The other agents got this question at the same moment: Alder (agent-1, fake).'
     )
+    assert GIVEN.format(name='Birch', picture=' and a picture') in first
+    assert [(agent.name, agent.given_name) for agent in joined] == [
+        ('Fake · small', 'Alder'),
+        ('Fake · small 2', 'Birch'),
+    ]
+    assert [agent.given_picture for agent in joined] == list(PICTURES[:2])
     assert 'Thread t-1 on the board holds this question.' in first
     board = fold(record(project))
     question = board.posts[0].post
@@ -486,10 +494,13 @@ async def test_the_person_adds_an_agent_to_a_lab_that_runs_and_it_starts_like_th
 
     assert [view['agent']['id'] for view in added.json()['agents']] == ['agent-1', 'agent-2']
     starts = [call['text'] for call in calls(log) if call['event'] == 'prompt' and call['agent'] == 'agent-2']
-    # Nobody asked the harness what it offers. Agent 1's name got its model when its first turn started.
-    assert 'You are Fake · default model 2 (agent-2) in a Verifold lab.' in starts[0]
-    assert 'The lab is under way, and these agents work in it: Fake · default (agent-1, fake).' in starts[0]
-    assert [joined.agent.name for joined in fold(record(project)).agents] == ['Fake · default', 'Fake · default 2']
+    # The added agent gets the next name of Verifold's list. Nobody asked the harness what it offers, so the label of
+    # agent 1's seat got its model when its first turn started.
+    assert 'You are Birch (agent-2) in a Verifold lab.' in starts[0]
+    assert 'The lab is under way, and these agents work in it: Alder (agent-1, fake).' in starts[0]
+    board = fold(record(project))
+    assert [joined.agent.name for joined in board.agents] == ['Alder', 'Birch']
+    assert [board.label(agent) for agent in ('agent-1', 'agent-2')] == ['Fake · default', 'Fake · default 2']
     assert (unknown.status_code, too_many.status_code) == (400, 400)
     # A refused add leaves no agent on the record.
     assert len([event for event in record(project) if isinstance(event, AgentJoined)]) == 2
@@ -596,7 +607,7 @@ async def test_the_person_invites_an_agent_that_runs_by_itself_and_the_invitatio
         await client.post('/posts', json={'kind': 'message', 'text': 'Go on with the tail.', 'conversation': True})
 
     assert (invited['agent'], invited['name']) == ('agent-2', 'Reader')
-    assert 'The lab is under way, and these agents work in it: Fake · default (agent-1, fake).' in invited['text']
+    assert 'The lab is under way, and these agents work in it: Alder (agent-1, fake).' in invited['text']
     assert f"{project / '.verifold' / 'LAB.md'} holds the lab's norms" in invited['text']
     assert folder == project / '.verifold' / 'agents' / 'agent-2'
     assert 'So a token or MCP settings in this folder reach those commits and each such agent.' in invited['text']
@@ -606,8 +617,10 @@ async def test_the_person_invites_an_agent_that_runs_by_itself_and_the_invitatio
     assert posted.structured_content is not None
     assert posted.structured_content['post']['evidence'][0]['path'] == 'notes.md'
     assert alarm.is_error
-    # Verifold knows no model and no cost of the agent, and it started no harness for it.
+    # Verifold knows no model and no cost of the agent, and it started no harness for it. The agent has the person's
+    # name for it and a picture from Verifold.
     assert (view['agent']['harness'], view['agent']['model']['family']) == ('guest', 'unknown')
+    assert ('given_name' not in view['agent'], view['agent']['given_picture']) == (True, PICTURES[1].model_dump())
     assert (view['turns'], view['posts'], view['cost_usd']) == (0, 1, None)
     assert {call['agent'] for call in calls(log)} == {'agent-1'}
     assert len([event for event in record(project) if isinstance(event, AgentJoined)]) == 2
@@ -832,7 +845,8 @@ async def test_an_agent_that_left_frees_a_place_in_a_full_lab_but_its_number_nev
         full_again = await client.post('/agents', json={'harness': 'fake'})
 
     assert (too_many.status_code, invited.status_code, full_again.status_code) == (400, 200, 400)
-    assert (invited.json()['agent'], invited.json()['name']) == ('agent-21', 'Agent 21')
+    # The agents of this record have no names from Verifold's list, so the new one gets the first.
+    assert (invited.json()['agent'], invited.json()['name']) == ('agent-21', 'Alder')
     assert 'this one has 20' in full_again.json()['detail']
 
 
@@ -891,10 +905,11 @@ async def test_an_invited_agents_name_cannot_read_as_another_member_or_as_a_name
 
     assert refused == [400] * len(taken)
     assert again == [400, 400]
+    # An agent without the person's name for it gets a name from Verifold's list.
     assert [(made['agent'], made['name']) for made in (reader, typed, plain)] == [
         ('agent-3', 'Reader'),
         ('agent-4', 'Agent 4'),
-        ('agent-5', 'Agent 5'),
+        ('agent-5', 'Alder'),
     ]
 
 
@@ -914,7 +929,7 @@ async def test_a_lab_with_an_invitation_takes_its_port_again_only_when_the_port_
         async with serving(project) as client:
             other = client.base_url.port
 
-    assert (next_one['agent'], next_one['name']) == ('agent-3', 'Agent 3')
+    assert (next_one['agent'], next_one['name']) == ('agent-3', 'Alder')
     assert again == port
     assert other != port
 
@@ -2056,13 +2071,15 @@ async def test_a_lab_starts_with_several_seats_of_one_harness_and_an_on_call_age
 
     assert begun.status_code == 200
     joined = [event.agent for event in record(project) if isinstance(event, AgentJoined)]
-    # The harness named its models when the setup asked, so each name holds the model's name from the first.
+    # The harness named its models when the setup asked, so each label holds the model's name from the first. The
+    # coordinator and the on-call seat get names from Verifold's list like every other seat.
     assert [agent.name for agent in joined] == [
         'Fake · small',
         'Fake · small-model',
         'Fake · default',
         'Fake · default 2',
     ]
+    assert [agent.given_name for agent in joined] == ['Alder', 'Birch', 'Cedar', 'Elm']
     assert [(agent.given_role, agent.model.family) for agent in joined[:3]] == [
         ('driver', 'test'),
         ('direction creator', 'other'),
@@ -2082,7 +2099,7 @@ async def test_a_lab_starts_with_several_seats_of_one_harness_and_an_on_call_age
     assert prompted == quiet
     first = next(call['text'] for call in calls(log) if call['event'] == 'prompt' and call['agent'] == 'agent-2')
     # Its first message holds the facts of the moment that it starts, and its seat.
-    assert 'You are Fake · small-model (agent-2) in a Verifold lab. The lab is under way' in first
+    assert 'You are Birch (agent-2) in a Verifold lab. The lab is under way' in first
     assert 'The person gave your seat this role: direction creator' in first
     assert 'The person put your seat on call.' in first
     assert posts(project)[-1].post.author == 'agent-2'
@@ -2123,7 +2140,9 @@ async def test_an_on_call_agent_that_was_never_called_has_no_turn_after_a_restar
     # Nobody asked the harness for its models before the lab started, so the first turn of agent 1 named its model.
     renamed = [event for event in record(project) if isinstance(event, AgentNamed)]
     assert [(event.agent, event.name) for event in renamed] == [('agent-1', 'Fake · default')]
-    assert [joined.agent.name for joined in board.agents] == ['Fake · default', 'Fake · small']
+    assert [board.label(agent) for agent in ('agent-1', 'agent-2')] == ['Fake · default', 'Fake · small']
+    # The new label leaves the name that Verifold gave the agent as it was.
+    assert [joined.agent.name for joined in board.agents] == ['Alder', 'Birch']
     assert [start.model for start in board.starts if start.agent == 'agent-1'][:1] == ['default']
 
 
@@ -2169,14 +2188,16 @@ async def test_an_on_call_agent_whose_name_changed_while_it_waited_starts_with_i
     monkeypatch.setattr(Host, '_seat', watched)
     async with serving(project, ON_CALL, {'fake': FAKE_HARNESS}) as client:
         await until(lambda: turns_of(project, 'agent-1') == 1, timeout=60)
-        # The record gives the waiting agent a new name before any post calls it.
+        # The record gives the waiting agent's seat a new label, and the agent a name of its own, before any post
+        # calls it.
         renamed = await labs[0].name_by_model('agent-2', 'Fake', 'Small v2')
+        await labs[0].set_profile('agent-2', name='Tessel')
         ask = {'kind': 'ask', 'text': 'A hard one.', 'thread': 't-1', 'mentions': ['agent-2']}
         await client.post('/posts', json=ask)
         await until(lambda: turns_of(project, 'agent-2') == 1, timeout=60)
 
-    assert (renamed, seated[-1]) == ('Fake · Small v2', 'Fake · Small v2')
-    assert 'You are Fake · Small v2 (agent-2) in a Verifold lab.' in prompts_of(log, 'agent-2')[0]
+    assert (renamed, seated[-1], labs[0].board.label('agent-2')) == ('Birch', 'Tessel', 'Fake · Small v2')
+    assert 'You are Tessel (agent-2) in a Verifold lab.' in prompts_of(log, 'agent-2')[0]
 
 
 async def test_an_on_call_agent_that_cannot_start_does_not_stop_the_lab_and_the_person_starts_it_again(
@@ -2205,7 +2226,7 @@ async def test_an_on_call_agent_that_cannot_start_does_not_stop_the_lab_and_the_
 
     entry = next(turn for turn in turns(project) if turn.agent == 'agent-2')
     assert (entry.error, entry.stopped, entry.no_turn) == (
-        "Verifold can't start Fake · small: fatal: the worktree is gone",
+        "Verifold can't start Birch: fatal: the worktree is gone",
         True,
         True,
     )
@@ -2233,7 +2254,8 @@ async def test_the_person_adds_an_on_call_seat_and_invites_an_agent_with_the_fac
 
     assert added.status_code == 200
     assert (removed.status_code, gone.left is not None, gone.turns) == (200, True, 0)
-    assert (lab['agent-2'].agent.name, lab['agent-2'].on_call, lab['agent-2'].turns) == (
+    assert (lab['agent-2'].agent.name, lab['agent-2'].seat, lab['agent-2'].on_call, lab['agent-2'].turns) == (
+        'Birch',
         'Fake · small',
         True,
         0,
@@ -2250,12 +2272,15 @@ async def test_the_person_adds_an_on_call_seat_and_invites_an_agent_with_the_fac
     # Verifold never starts an invited agent, and its invitation does not say that it does.
     assert ON_CALL_FACT in invited['text']
     assert 'Verifold starts you' not in invited['text']
-    # An invitation without facts is as before: a numbered name, and a family that nobody knows.
-    assert (plain['name'], lab['agent-4'].agent.model.family, lab['agent-4'].on_call) == (
-        'Agent 4',
+    # An invitation without facts gives a numbered label, the next name of Verifold's list after the names of agents
+    # 1 and 2, and a family that nobody knows. Agent 3 keeps the person's name for it.
+    assert (plain['name'], lab['agent-4'].agent.name, lab['agent-4'].agent.model.family, lab['agent-4'].on_call) == (
+        'Cedar',
+        'Cedar',
         'unknown',
         False,
     )
+    assert (reader.agent.name, reader.agent.given_name) == ('Reader', None)
 
 
 async def test_a_lab_that_is_served_again_asks_the_harnesses_when_the_person_opens_the_form_and_asks_each_once(

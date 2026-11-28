@@ -58,7 +58,7 @@ const SYMBOLS: Readonly<Record<string, ReactElement>> = {
 };
 
 /**
- * A picture that an agent chose: one shape, one color, and one symbol, drawn here. It has no face and no
+ * An agent's picture: one shape, one color, and one symbol, drawn here. It has no face and no
  * character, and the same three choices draw the same picture on every screen. `hollow` draws the outline only.
  */
 export function Picture(props: {
@@ -97,7 +97,8 @@ export function Picture(props: {
 }
 
 /**
- * A member's picture. An agent that chose none has a dashed outline with the number of its ID. An on-call agent's
+ * A member's picture: the one that it chose, or else the one that Verifold gave it when it joined. An agent with
+ * neither, of a lab from before given pictures, has a dashed outline with the number of its ID. An on-call agent's
  * picture is an outline, and the picture of an agent that left is gray. With `dot`, a green dot says that the
  * agent is in a turn, and a yellow dot that it waits for the person.
  *

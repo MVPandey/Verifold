@@ -69,6 +69,7 @@ import {
 import {
   editLine,
   giveRole,
+  givenLine,
   outcomeLines,
   pictureBefore,
   pictureLook,
@@ -2138,6 +2139,36 @@ describe('an agent’s identity', () => {
     assert.equal(pictureLook({ ...maren, need: 'working', in_turn: true }).dot, 'live');
     // An agent whose turn waits for the person's approval keeps the yellow dot, which comes first.
     assert.equal(pictureLook({ ...maren, need: 'approval', in_turn: true }).dot, 'wait');
+  });
+
+  it('shows the name and the picture that Verifold gave until the agent chooses its own', () => {
+    const given = { shape: 'circle', color: '#3d9be9', symbol: 'dots' } as const;
+    const birch = agentView('agent-2', {
+      agent: {
+        ...agentView('agent-2').agent,
+        name: 'Birch',
+        given_name: 'Birch',
+        given_picture: given,
+      },
+      seat: 'Codex · gpt-6.1-sol 2',
+    });
+    assert.deepEqual(pictureLook(birch).picture, given);
+    assert.equal(seatBeside(birch), 'Codex · gpt-6.1-sol 2');
+    assert.equal(ownName([birch], 'agent-2'), 'Birch');
+    assert.equal(givenLine(birch), 'Verifold gave this name and picture when the agent joined.');
+    // Nothing that Verifold gave can be taken back.
+    assert.deepEqual(takeBacks(birch), []);
+    // What the agent chose shows in place of what Verifold gave, and the line names only what still shows.
+    const own = { shape: 'hex', color: '#f08c3a', symbol: 'orbit' } as const;
+    const pictured = { ...birch, picture: own };
+    assert.deepEqual(pictureLook(pictured).picture, own);
+    assert.equal(givenLine(pictured), 'Verifold gave this name when the agent joined.');
+    const renamed = { ...birch, chosen_name: 'Tessel', agent: { ...birch.agent, name: 'Tessel' } };
+    assert.equal(givenLine(renamed), 'Verifold gave this picture when the agent joined.');
+    assert.equal(givenLine({ ...renamed, picture: own }), null);
+    // An agent of a lab from before given names has neither, and shows the number of its ID.
+    assert.equal(givenLine(plain), null);
+    assert.deepEqual([pictureLook(plain).picture, pictureLook(plain).number], [null, 2]);
   });
 
   it('puts the seat marks in one order, before the given role with who gave it and the agent’s own role', () => {

@@ -5,9 +5,12 @@ import type { AgentView, Outcomes, Picture, PostRef, ProfileEdit } from '../api/
 /** The gray of the picture of an agent that left. */
 export const GONE_COLOR = '#8d8a9c';
 
-/** How an agent's picture shows: what it chose, and what the lab knows about its seat and its status. */
+/** How an agent's picture shows: its picture, and what the lab knows about its seat and its status. */
 export interface PictureLook {
-  /** The picture that the agent chose, or `null` for the dashed outline with the number of the agent's ID. */
+  /**
+   * The picture that the agent chose, or else the one that Verifold gave it when it joined. `null` for the dashed
+   * outline with the number of the agent's ID, which only an agent of a lab from before given pictures has.
+   */
   readonly picture: Picture | null;
   /** The number of the agent's ID, such as 3 for `agent-3`. No two agents of a lab have the same one. */
   readonly number: number;
@@ -34,7 +37,7 @@ export function seatNumber(agentId: string): number {
 export function pictureLook(view: AgentView): PictureLook {
   const waits = view.need === 'approval' || view.need === 'answer';
   return {
-    picture: view.picture,
+    picture: view.picture ?? view.agent.given_picture ?? null,
     number: seatNumber(view.agent.id),
     hollow: view.on_call,
     gone: view.left !== null,
@@ -45,6 +48,18 @@ export function pictureLook(view: AgentView): PictureLook {
 /** Return the seat's label to show beside a name, or `null` when the label is the name. */
 export function seatBeside(view: AgentView): string | null {
   return view.seat && view.seat !== view.agent.name ? view.seat : null;
+}
+
+/**
+ * Return the line that says what Verifold gave the agent when it joined and still shows, or `null` when it shows
+ * nothing given: the agent chose its own name and picture, or it is from a lab before given names.
+ */
+export function givenLine(view: AgentView): string | null {
+  const name = Boolean(view.agent.given_name) && view.chosen_name === '';
+  const picture = Boolean(view.agent.given_picture) && view.picture === null;
+  if (name && picture) return 'Verifold gave this name and picture when the agent joined.';
+  if (name) return 'Verifold gave this name when the agent joined.';
+  return picture ? 'Verifold gave this picture when the agent joined.' : null;
 }
 
 /** Return the marks of the seats that an agent holds, in their fixed order. */

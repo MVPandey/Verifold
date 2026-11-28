@@ -270,8 +270,22 @@ export interface Byline {
 
 export interface Agent {
   readonly id: string;
-  /** The name that the agent chose, or else the label of its seat. */
+  /**
+   * The agent's name: the one that it chose, or else `given_name`, or else the label of its seat. The view's `seat`
+   * is the label.
+   */
   readonly name: string;
+  /**
+   * The name that Verifold gave the agent from its list when the agent joined. The agent did not choose it. Absent
+   * for an invited agent that the person named, in a lab where no name of the list was free, and in a lab from
+   * before given names.
+   */
+  readonly given_name?: string;
+  /**
+   * The picture that Verifold gave the agent when it joined. The view's `picture`, the one that the agent chose,
+   * shows in its place. Absent in a lab from before given pictures.
+   */
+  readonly given_picture?: Picture;
   readonly harness: string;
   readonly model: ModelSpec;
   readonly role: string;
@@ -412,7 +426,7 @@ export interface AgentView {
    * agent that waits for more time or for its own process is in no turn.
    */
   readonly in_turn: boolean;
-  /** The picture that the agent chose, or `null`. */
+  /** The picture that the agent chose, or `null`. Without one, `agent.given_picture` shows. */
   readonly picture: Picture | null;
   /** The role that somebody gave the agent's seat, or an empty string. */
   readonly given_role: string;
