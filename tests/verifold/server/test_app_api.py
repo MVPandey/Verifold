@@ -486,6 +486,23 @@ async def test_the_person_posts_and_gets_a_readable_refusal(client: httpx2.Async
     assert (refused.status_code, refused.json()['detail']) == (400, 'Post p-9 does not exist.')
 
 
+async def test_the_persons_comment_under_a_thread_names_the_agents_on_it(client: httpx2.AsyncClient, lab: Lab) -> None:
+    # ada opened t-1 with a result and works there. bo has nothing to do with it until it watches the thread.
+    before = (await client.get('/threads/t-1')).json()['person_reaches']
+    posted = await client.post('/posts', json={'kind': 'message', 'text': 'Try sorted data too.', 'thread': 't-1'})
+    await lab.watch('bo', 't-1', watching=True)
+    after = (await client.get('/threads/t-1')).json()['person_reaches']
+    again = await client.post('/posts', json={'kind': 'message', 'text': 'And reversed data.', 'thread': 't-1'})
+    reply = await client.post('/posts', json={'kind': 'message', 'text': 'Why?', 'thread': 't-1', 'reply_to': 'p-1'})
+
+    # The view lists the agents that the comment names, and the record keeps the names with the post.
+    assert (before, posted.json()['post']['mentions']) == (['ada'], ['ada'])
+    assert (after, again.json()['post']['mentions']) == (['ada', 'bo'], ['ada', 'bo'])
+    assert [entry.post.mentions for entry in lab.board.posts[1:3]] == [('ada',), ('ada', 'bo')]
+    # A reply keeps its own audience: the author of the post that it answers, and the thread's watchers.
+    assert reply.json()['post']['mentions'] == []
+
+
 async def test_the_person_posts_a_headline_of_1000_characters_which_is_more_than_a_tool_takes_from_an_agent(
     client: httpx2.AsyncClient,
 ) -> None:

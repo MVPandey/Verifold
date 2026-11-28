@@ -4,7 +4,7 @@ from pydantic import ValidationError
 
 from verifold.protocol.deliverables import MAX_DELIVERABLES, MAX_SENTENCE, DeliverableLine
 from verifold.protocol.events import DeliverableDecided, DeliverableSet, Event, Posted, ThreadOpened
-from verifold.protocol.join import News
+from verifold.protocol.join import News, PostRequest
 from verifold.protocol.posts import (
     Answer,
     Ask,
@@ -18,7 +18,7 @@ from verifold.protocol.posts import (
     Result,
 )
 from verifold.protocol.threads import QUESTION_TITLE, Thread
-from verifold.society.attention import news, wakes
+from verifold.society.attention import addressed, news, wakes
 from verifold.society.deliverables import removed_lines, told_at
 from verifold.society.errors import RejectedEvent
 from verifold.society.fold import apply
@@ -527,7 +527,11 @@ def test_the_persons_own_post_in_an_offers_thread_is_for_the_agents_that_offered
         'cy',
     ]
     assert thread_view(board, 'dee', 't-2').person_reaches == ('ada', 'cy', 'bo')
-    assert thread_view(board, 'dee', 't-1').person_reaches is None
+    # The person's comment there names nobody, so the rule for a thread of offers gives it these listeners.
+    comment = PostRequest(kind='message', text='Which one is newer?', thread='t-2')
+    assert addressed(board, comment) == comment
+    # Nobody is on the question's thread, so a comment there reaches every agent that is not on call.
+    assert thread_view(board, 'dee', 't-1').person_reaches == ()
     # An agent that stopped watching and an agent that left are no listeners.
     record.watch('bo', 't-2', watching=False).leave('cy')
     assert record.board().offer_listeners('t-2') == ('ada',)

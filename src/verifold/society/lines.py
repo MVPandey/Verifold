@@ -1,5 +1,6 @@
 """Where each agent works: the thread of its latest plan or result."""
 
+from verifold.protocol.events import ThreadOpened
 from verifold.protocol.ids import PERSON, AgentId, ThreadId
 from verifold.protocol.posts import Call, Close, Dashboard, Plan, Result, Round, RuledOut, Task
 from verifold.protocol.threads import QUESTION_TITLE, Thread
@@ -51,6 +52,27 @@ def lines_of(board: Board) -> dict[AgentId, ThreadId | None]:
         elif isinstance(post, RuledOut) and not withdraws(board, post) and lines.get(post.author) == post.thread:
             lines[post.author] = None
     return lines
+
+
+def team(board: Board, opened: ThreadOpened, lines: dict[AgentId, ThreadId | None]) -> tuple[AgentId, ...]:
+    """Return the agents that work in a thread now."""
+    # The lab's agents that work in the thread now. The agent that opened the thread is in its team until it works
+    # in another one, unless it opened the thread with a call, which says that the work needs somebody else. The
+    # person, blind checkers, and agents that left are in no team. The question's thread has none, and neither has a
+    # side thread, where no agent works.
+    thread = opened.thread
+    if thread.between or thread.conversation or thread.desk or thread.id == question_thread(board):
+        return ()
+    # The desk posts for the person and works in no thread, also in a thread that it opened for the person.
+    workers = tuple(
+        joined.agent.id
+        for joined in board.agents
+        if not joined.agent.checks and not board.gone(joined.agent.id) and not board.is_desk(joined.agent.id)
+    )
+    first = next((entry.post for entry in board.posts if entry.post.thread == thread.id), None)
+    called = isinstance(first, Call | Task) and first.author == thread.opened_by
+    opener = () if called or thread.opened_by in lines else (thread.opened_by,)
+    return tuple(agent for agent in workers if agent in opener or lines.get(agent) == thread.id)
 
 
 def withdraws(board: Board, post: RuledOut) -> bool:
