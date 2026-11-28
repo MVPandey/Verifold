@@ -7,7 +7,9 @@ import { author, authorName, called } from '../model/agents.ts';
 import { clock } from '../model/format.ts';
 import { builtOnLabel, isLong, standingChip, testedChips } from '../model/posts.ts';
 import { href } from '../model/route.ts';
-import { offersReplyHint } from '../model/deliverables.ts';
+import { later, offersReplyHint } from '../model/deliverables.ts';
+import type { Stops } from '../model/limits.ts';
+import { commentHint } from '../model/reach.ts';
 import { sideReplyHint } from '../model/side.ts';
 import { onItLine, partsOf, workOf } from '../model/tasks.ts';
 import { measureParts } from '../model/dashboard.ts';
@@ -86,10 +88,13 @@ export function Turns(
      * holds a later post has the mark of a new post. Without it, no fold has the mark.
      */
     readonly seen?: number;
+    /** Whether the lab's agents stop for its time or a limit, so that the box says when they get the post. */
+    readonly stops?: Stops | undefined;
   },
 ): ReactElement {
-  const { onSend, target, lab, seen, ...around } = props;
+  const { onSend, target, lab, seen, stops, ...around } = props;
   const { thread } = props.view;
+  const reaches = props.view.person_reaches ?? [];
   const [shown, setShown] = useState(
     () => lab !== undefined && readUnfolded(browserStore, lab, thread.id),
   );
@@ -216,13 +221,14 @@ export function Turns(
           label="Message to everyone in this thread"
           placeholder="Say something in this thread"
           button="Post"
-          hint={
+          // The server lists who hears a comment here, by the board's rule. The hint names them.
+          hint={`${
             props.view.members.length > 0
               ? sideReplyHint(props.done ?? false)
-              : props.view.person_reaches
-                ? offersReplyHint(props.view.person_reaches, props.agents, props.state ?? 'open')
-                : 'Agents that watch this thread get your reply. When nobody watches it, every agent does.'
-          }
+              : props.view.thread.deliverable
+                ? offersReplyHint(reaches, props.agents, props.state ?? 'open')
+                : commentHint(reaches, props.agents, props.state ?? 'open')
+          }${later(stops ?? {})}`}
           onSend={onSend}
         />
       ) : (

@@ -74,14 +74,13 @@ from verifold.protocol.posts import (
     Report,
     Result,
     Summary,
-    Task,
 )
 from verifold.protocol.threads import Thread
 from verifold.protocol.usage import DiskUse
 from verifold.protocol.votes import BADGES, MAX_VOTE_LINES, NEWEST_VOTES
 from verifold.society.alarms import alarm_line
 from verifold.society.allowances import allowance_line
-from verifold.society.attention import left_line, watches_thread
+from verifold.society.attention import left_line, person_reaches, watches_thread
 from verifold.society.board import Board
 from verifold.society.budget import budget_line, disk_limit
 from verifold.society.candidates import candidates, closes_on, gone, own_entry
@@ -100,7 +99,7 @@ from verifold.society.lifecycle import (
     no_alarm_line,
     pending_alarm,
 )
-from verifold.society.lines import is_line_of_work, lines_of, question_thread
+from verifold.society.lines import is_line_of_work, lines_of, question_thread, team
 from verifold.society.measures import headline_line
 from verifold.society.obstacles import obstacles
 from verifold.society.pace import cap_line, cap_of, limits_of, pause_line, seats_near_limit
@@ -167,7 +166,7 @@ def thread_view(  # noqa: PLR0913
         thread=opened.thread,
         watching=watches_thread(board, agent_id, thread_id),
         members=board.members(thread_id),
-        person_reaches=board.offer_listeners(thread_id) if board.holds_offers(thread_id) else None,
+        person_reaches=person_reaches(board, thread_id),
         summary=summary.post.id if summary else None,
         earlier=earlier,
         posts=tuple(post_view(board, entry, agent_id, now, votes=votes(entry)) for entry in shown),
@@ -269,27 +268,6 @@ def _links(pairs: tuple[Crossing, ...]) -> tuple[ThreadLink, ...]:
         for thread in threads
     )
     return tuple(sorted(links, key=lambda link: link.count, reverse=True)[:MAX_LINKS])
-
-
-def team(board: Board, opened: ThreadOpened, lines: dict[AgentId, ThreadId | None]) -> tuple[AgentId, ...]:
-    """Return the agents that work in a thread now."""
-    # The lab's agents that work in the thread now. The agent that opened the thread is in its team until it works
-    # in another one, unless it opened the thread with a call, which says that the work needs somebody else. The
-    # person, blind checkers, and agents that left are in no team. The question's thread has none, and neither has a
-    # side thread, where no agent works.
-    thread = opened.thread
-    if thread.between or thread.conversation or thread.desk or thread.id == question_thread(board):
-        return ()
-    # The desk posts for the person and works in no thread, also in a thread that it opened for the person.
-    workers = tuple(
-        joined.agent.id
-        for joined in board.agents
-        if not joined.agent.checks and not board.gone(joined.agent.id) and not board.is_desk(joined.agent.id)
-    )
-    first = next((entry.post for entry in board.posts if entry.post.thread == thread.id), None)
-    called = isinstance(first, Call | Task) and first.author == thread.opened_by
-    opener = () if called or thread.opened_by in lines else (thread.opened_by,)
-    return tuple(agent for agent in workers if agent in opener or lines.get(agent) == thread.id)
 
 
 def _summary(  # noqa: PLR0913

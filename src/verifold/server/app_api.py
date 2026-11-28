@@ -81,6 +81,7 @@ from verifold.server.measures import dashboard_meta, headline_view, measure_labe
 from verifold.server.member import Member
 from verifold.server.status import agent_need, all_outcomes, in_turn, missed, profile_edits, thread_needs, waits
 from verifold.society.alarms import alarm_line
+from verifold.society.attention import addressed
 from verifold.society.board import Board
 from verifold.society.budget import budget_line
 from verifold.society.deliverables import deliverable_lines, removed_lines, told_at
@@ -318,7 +319,8 @@ def app_api(host: Host, activity: Activity, person_token: SecretStr) -> FastAPI:
 
     @api.post('/posts', dependencies=[authorized])
     async def post(request: PostRequest) -> PostView:
-        return await Member(current(), PERSON).post(request)
+        # A comment under a thread names the agents on it, so it reaches them and not the whole lab.
+        return await Member(current(), PERSON).post(addressed(current().board, request))
 
     @api.post('/reruns', dependencies=[authorized])
     async def rerun(request: RerunRequest) -> RerunRequested:

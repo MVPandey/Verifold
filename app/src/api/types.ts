@@ -1660,8 +1660,11 @@ export interface ThreadView {
   /** The members of a side thread, in the order that they came. Empty for any other thread. */
   readonly members: readonly string[];
   /**
-   * For the thread of the offers for a deliverable: the agents that the person's post there reaches when it names
-   * nobody. When the list is empty, such a post is for every agent that is not on call. `null` for any other thread.
+   * The agents that the person's comment from the box under the thread reaches. In the thread of the offers for a
+   * deliverable, they offered files there or watch it. In any other thread for the whole lab, they are the agents
+   * on the thread, its team and its watchers, and the server names them in the comment. When the list is empty,
+   * the comment is for every agent that is not on call. `null` for a side thread, the conversation, and the desk
+   * chat.
    */
   readonly person_reaches?: readonly string[] | null;
   /**

@@ -11,7 +11,9 @@ says otherwise. Nobody watches the question's thread by default, so a post there
 Some posts are for every agent: a close, and an ask, a call, a task, or the first post of a thread when it names nobody. An ask names
 nobody when its `mentions` are empty and it replies to no post, so an agent that is stuck reaches every agent that
 may know the missing piece. A check is also for the agent that asked for the rerun. The person's words reach the agents by default: a post from the person that
-names nobody and replies to no post is for every agent. No post is for an agent that left the lab.
+names nobody and replies to no post is for every agent. A comment of the person from the app's box under a thread names
+the agents on the thread, as `person_reaches` says, so it is for them and for no other agent. No post is for an agent
+that left the lab.
 
 A request for an independent rerun is no post. It reaches the agents that can take it, as a call that names nobody
 reaches every agent: the holders of the reviewer seats, or every agent in a lab without such seats, but not the
@@ -80,6 +82,7 @@ from verifold.protocol.join import (
     LabFacts,
     LeftLine,
     News,
+    PostRequest,
     ProfileNote,
     RenameLine,
     RoundNote,
@@ -105,7 +108,7 @@ from verifold.society.coordinator import no_reply_line
 from verifold.society.desk import speaks_for_person
 from verifold.society.identity import post_line, post_view
 from verifold.society.lifecycle import lab_state, latest_time, minutes_left, no_alarm_line
-from verifold.society.lines import lines_of
+from verifold.society.lines import lines_of, team
 from verifold.society.reruns import RerunKey, reruns_for
 from verifold.society.rounds import entries, for_reader, is_entry
 from verifold.society.votes import badge_notes, vote_notes
@@ -182,6 +185,53 @@ def wakes(
         return True
     working = lines_of(board) if working is None else working
     return watches_thread(board, agent_id, post.thread, working)
+
+
+def person_reaches(board: Board, thread_id: ThreadId) -> tuple[AgentId, ...] | None:
+    """
+    Return the agents that a comment of the person in a thread reaches, in the order that they joined.
+
+    A comment is a post of the person that replies to no post, as the app sends it from the box under a thread. In
+    the thread of the offers for a deliverable, it names nobody, and it reaches the agents that
+    `Board.offer_listeners` lists. In any other thread for the whole lab, it reaches the agents on the thread: the
+    thread's team, and the agents that watch it. `addressed` names them in the post, so that it is for them and for
+    no other agent. An agent on call among them hears it too, because the post names it. When the list is empty,
+    the comment names nobody, and it is for every agent that is not on call. A side thread, the conversation, and
+    the desk chat keep their own rules, so for them, as for a thread that does not exist, the result is `None`.
+    """
+    opened = board.thread(thread_id)
+    if opened is None or opened.thread.between or opened.thread.conversation or opened.thread.desk:
+        return None
+    if board.holds_offers(thread_id):
+        return board.offer_listeners(thread_id)
+    working = lines_of(board)
+    workers = team(board, opened, working)
+    return tuple(
+        joined.agent.id
+        for joined in board.agents
+        if joined.agent.id in workers
+        or (
+            not joined.agent.checks
+            and not board.gone(joined.agent.id)
+            and not board.is_desk(joined.agent.id)
+            and watches_thread(board, joined.agent.id, thread_id, working)
+        )
+    )
+
+
+def addressed(board: Board, request: PostRequest) -> PostRequest:
+    """
+    Return a request of the person from the app, with the agents on its thread in `mentions` when it is a comment.
+
+    A comment is a message in a thread for the whole lab, other than a thread of offers, that names nobody, replies
+    to no post, and has no mark for the whole lab. It then names the agents that `person_reaches` lists, so that it
+    reaches them and no other agent. A comment in a thread with nobody on it, and every other request, stays as it is.
+    """
+    plain = request.kind == 'message' and not (request.mentions or request.reply_to or request.to_lab)
+    if not plain or request.thread is None or board.holds_offers(request.thread):
+        return request
+    named = person_reaches(board, request.thread)
+    return request.model_copy(update={'mentions': named}) if named else request
 
 
 def update(

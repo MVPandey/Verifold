@@ -116,8 +116,9 @@ export function titleOf(headline: string): string {
 /**
  * Return the post that sends the person's text to the agents, or `null` for empty text.
  *
- * In a thread the post goes to the thread. Without one, it opens a new thread. A post from the person that names
- * nobody is for every agent.
+ * In a thread the post is a comment there. It reaches the agents that the thread view's `person_reaches` lists,
+ * because the server names the agents on the thread in it, as `addressed` in `society/attention.py` says. Without a
+ * thread, the post opens a new one and names nobody, so it is for every agent that is not on call.
  */
 export function personMessage(text: string, thread?: string): PostRequest | null {
   const { headline, body } = split(text);

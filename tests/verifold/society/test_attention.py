@@ -5,9 +5,9 @@ from builders import RecordBuilder, lab
 
 from verifold.protocol.agents import Agent, ModelSpec
 from verifold.protocol.events import AgentJoined
-from verifold.protocol.join import MAX_NEWS, News
+from verifold.protocol.join import MAX_NEWS, News, PostRequest
 from verifold.protocol.posts import Ask, Call, Check, FileEvidence, Message, Objection, Plan, Post, Proposal, Result
-from verifold.society.attention import news, update, wakes, watches_thread
+from verifold.society.attention import addressed, news, person_reaches, update, wakes, watches_thread
 from verifold.society.errors import RejectedEvent
 
 RESULT = Result(id='p-1', thread='t-1', author='ada', text='Beats random on 10 of 10 prompts.')
@@ -226,6 +226,77 @@ def test_the_persons_words_that_name_nobody_reach_every_agent() -> None:
     assert woken(started(), to_all.model_copy(update={'reply_to': 'p-1'})) == {'ada'}
     # Nobody watches the person's thread by default, so an agent's note there wakes nobody.
     assert woken(own_thread, Message(id='p-2', thread='t-2', author='bo', text='On it.')) == set()
+
+
+def commented(record: RecordBuilder, thread: str = 't-1') -> tuple[tuple[str, ...] | None, tuple[str, ...], set[str]]:
+    """What the person's comment from the box under a thread does: whom the view lists, whom it names, whom it wakes."""
+    board = record.board()
+    request = addressed(board, PostRequest(kind='message', text='Try the 5090s.', thread=thread))
+    said = Message(
+        id=f'p-{len(board.posts) + 1}', thread=thread, author='person', text=request.text, mentions=request.mentions
+    )
+    return person_reaches(board, thread), request.mentions, woken(record, said)
+
+
+def test_the_persons_comment_names_the_agents_on_its_thread_and_reaches_no_other_agent() -> None:
+    # ada works in t-1, and cy watches it. bo does neither.
+    record = lab().post(Plan(id='p-1', thread='t-1', author='ada', text='I take the large models.')).watch('cy', 't-1')
+
+    assert commented(record) == (('ada', 'cy'), ('ada', 'cy'), {'ada', 'cy'})
+
+
+def test_the_persons_comment_in_a_thread_without_a_team_reaches_the_agents_that_watch_it() -> None:
+    # ada opened t-1 and works in t-2 now, so t-1 has no team. ada still watches the thread that it opened.
+    record = lab().thread('t-2', opened_by='bo').post(Plan(id='p-1', thread='t-1', author='ada', text='Plan.'))
+    record.post(Plan(id='p-2', thread='t-2', author='ada', text='I move to the small models.'))
+
+    assert commented(record) == (('ada',), ('ada',), {'ada'})
+
+
+def test_the_persons_comment_wakes_an_agent_on_call_only_when_the_agent_is_on_the_thread() -> None:
+    # cy works in t-1, and the comment names it. bo is on call and on no thread, so it hears nothing.
+    record = lab().on_call('cy').on_call('bo').post(Plan(id='p-1', thread='t-1', author='cy', text='Plan.'))
+
+    assert commented(record) == (('ada', 'cy'), ('ada', 'cy'), {'ada', 'cy'})
+    # An agent on call that watches the thread by its own word hears it as a watcher.
+    assert commented(lab().on_call('bo').watch('bo', 't-1')) == (('ada', 'bo'), ('ada', 'bo'), {'ada', 'bo'})
+
+
+def test_the_persons_comment_in_a_thread_with_nobody_on_it_reaches_every_agent_that_is_not_on_call() -> None:
+    record = lab().on_call('cy').thread('t-2', opened_by='person')
+    record.post(Message(id='p-1', thread='t-2', author='person', text='A new direction.'))
+
+    assert commented(record, 't-2') == ((), (), {'ada', 'bo'})
+
+
+def test_an_agent_that_stopped_watching_a_thread_or_left_the_lab_is_not_on_the_thread() -> None:
+    record = lab().post(Plan(id='p-1', thread='t-1', author='bo', text='Plan.')).watch('cy', 't-1')
+    record.watch('cy', 't-1', watching=False).leave('bo')
+
+    # ada opened t-1 and works nowhere else, so it is the thread's team.
+    assert commented(record) == (('ada',), ('ada',), {'ada'})
+
+
+def test_the_persons_other_posts_keep_their_audience() -> None:
+    record = lab().post(Plan(id='p-1', thread='t-1', author='ada', text='Plan.'))
+    record.thread('t-2', opened_by='ada', between=('ada', 'bo')).coordinator('cy')
+    record.thread('t-3', opened_by='person', conversation=True)
+    board = record.desk('dee').board()
+    comment = PostRequest(kind='message', text='Try the 5090s.', thread='t-1')
+    elsewhere = ('t-2', 't-3', 't-9', 't-8')
+
+    for kept in (
+        comment.model_copy(update={'reply_to': 'p-1'}),
+        comment.model_copy(update={'mentions': ('bo',)}),
+        comment.model_copy(update={'to_lab': True}),
+        comment.model_copy(update={'kind': 'ask'}),
+        PostRequest(kind='message', text='A new direction.', new_thread='Elsewhere'),
+        PostRequest(kind='message', text='Where are we?', conversation=True),
+        *(comment.model_copy(update={'thread': thread}) for thread in elsewhere),
+    ):
+        assert addressed(board, kept) == kept
+    # A side thread, the conversation, and the desk chat keep their own rules, and t-8 does not exist.
+    assert [person_reaches(board, thread) for thread in elsewhere] == [None] * 4
 
 
 def test_an_update_holds_the_agents_posts_and_lists_the_rest(record: RecordBuilder) -> None:

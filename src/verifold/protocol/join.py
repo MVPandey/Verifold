@@ -548,9 +548,12 @@ class ThreadView(Record):
     """The members of a side thread, in the order that they came. Empty for any other thread."""
     person_reaches: tuple[AgentId, ...] | None = None
     """
-    For the thread of the offers for a deliverable: the agents that a post of the person there reaches when it
-    names nobody and replies to no post. They offered files there or said that they watch the thread. When the
-    list is empty, such a post is for every agent that is not on call. `None` for any other thread.
+    The agents that a comment of the person in this thread reaches: a post of the person that replies to no post, as
+    the person's app sends it from the box under the thread. In the thread of the offers for a deliverable, they
+    offered files there or said that they watch the thread, and the comment names nobody. In any other thread for the
+    whole lab, they are the agents on the thread: its team and the agents that watch it. The comment names them in
+    `mentions`, so it is for them and for no other agent. When the list is empty, the comment names nobody, and it is
+    for every agent that is not on call. `None` for a side thread, the conversation, and the desk chat.
     """
     summary: PostId | None = Field(default=None, exclude_if=unset)
     """

@@ -81,6 +81,8 @@ import {
   takeBacks,
 } from '../src/model/identity.ts';
 import { betweenLine, isSide, sideHeading, sideLines, sideReplyHint } from '../src/model/side.ts';
+import { commentHint } from '../src/model/reach.ts';
+import { later } from '../src/model/deliverables.ts';
 import {
   ON_CALL,
   heldUntil,
@@ -2014,6 +2016,71 @@ describe('side threads', () => {
     assert.equal(
       sideReplyHint(true),
       'The members of this side thread get your reply. It does not open the lab again. For that, post in another thread.',
+    );
+  });
+});
+
+describe('the hint under the box of a thread for the whole lab', () => {
+  const named = (id: string, name: string, changes: Partial<AgentView> = {}): AgentView =>
+    agentView(id, { agent: { ...agentView(id).agent, name }, ...changes });
+  const agents = [
+    named('agent-1', 'Courtline'),
+    named('agent-2', 'Meridian'),
+    named('agent-3', 'Tessel'),
+  ];
+
+  it('names the agents on the thread that see the person’s comment', () => {
+    assert.equal(commentHint(['agent-1'], agents, 'open'), 'Courtline sees it.');
+    assert.equal(
+      commentHint(['agent-1', 'agent-2'], agents, 'open'),
+      'Courtline and Meridian see it.',
+    );
+    assert.equal(
+      commentHint(['agent-1', 'agent-2', 'agent-3'], agents, 'open'),
+      'Courtline, Meridian, and Tessel see it.',
+    );
+  });
+
+  it('says that every agent sees a comment in a thread with nobody on it, but an agent on call', () => {
+    assert.equal(
+      commentHint([], agents, 'open'),
+      'Nobody works on this thread or watches it, so every agent sees it.',
+    );
+    const onCall = [...agents.slice(0, 2), named('agent-3', 'Tessel', { on_call: true })];
+    assert.equal(
+      commentHint([], onCall, 'open'),
+      'Nobody works on this thread or watches it, so every agent that is not on call sees it.',
+    );
+    // An agent on call that left the lab misses nothing.
+    const left = { at: '2026-11-06T14:00:00Z', by: 'agent-3', reason: '' };
+    const gone = [...agents.slice(0, 2), named('agent-3', 'Tessel', { on_call: true, left })];
+    assert.equal(
+      commentHint([], gone, 'open'),
+      'Nobody works on this thread or watches it, so every agent sees it.',
+    );
+  });
+
+  it('says that a comment ends a close and opens a closed lab again', () => {
+    assert.equal(
+      commentHint(['agent-1'], agents, 'closing'),
+      'Courtline sees it. It ends the close, and the lab goes on.',
+    );
+    assert.equal(
+      commentHint(['agent-1'], agents, 'closed'),
+      'Courtline sees it. It opens the lab again.',
+    );
+  });
+
+  it('says when the agents get a post while they stop for the lab’s time or a limit', () => {
+    assert.equal(later({}), '');
+    assert.equal(later({ out_of_time: false, limit: null }), '');
+    assert.equal(
+      later({ out_of_time: true }),
+      ' The lab is out of time: the agents get the post when the lab has time again.',
+    );
+    assert.equal(
+      later({ out_of_time: false, limit: 'tokens' }),
+      ' The lab reached a limit: the agents get the post when you raise it.',
     );
   });
 });

@@ -4,6 +4,7 @@ import type { AgentView, Deliverable, DeliverableOffer, LabView, RerunLine } fro
 import { authorName } from './agents.ts';
 import type { Tab } from './coordinator.ts';
 import { dayClock } from './format.ts';
+import type { Stops } from './limits.ts';
 import { heldUntil } from './status.ts';
 
 /** The most characters in a deliverable's sentence, as `MAX_SENTENCE` in the server's `protocol/deliverables.py`. */
@@ -121,7 +122,8 @@ const LATER = ' The lab is out of time: the agents get the post when the lab has
 /** What a hint adds for a post in a lab at its budget or disk limit: no turn starts until the person raises it. */
 const AT_LIMIT = ' The lab reached a limit: the agents get the post when you raise it.';
 
-function later(lab: LabNow): string {
+/** Return what a hint adds for a post while the lab's agents stop: when they get it. Empty while they work. */
+export function later(lab: Partial<Stops>): string {
   if (lab.out_of_time) return LATER;
   return lab.limit ? AT_LIMIT : '';
 }
