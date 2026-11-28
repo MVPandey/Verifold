@@ -1,11 +1,14 @@
 """What the person's app shows of the lab's measures, its headline number, and its dashboard."""
 
+from decimal import localcontext
+
 from verifold.protocol.app import DashboardMeta, HeadlineView, MeasureView
 from verifold.protocol.events import Posted
+from verifold.protocol.measures import MAX_VALUE_DIGITS
 from verifold.protocol.posts import Dashboard, HeadlineNumber, Measure
 from verifold.society.board import Board
 from verifold.society.dashboards import standing_dashboard
-from verifold.society.measures import naming, newest_measure, reruns_of
+from verifold.society.measures import first_measure, naming, newest_measure, reruns_of
 from verifold.society.standing import standing
 
 
@@ -30,18 +33,31 @@ def measure_view(board: Board, entry: Posted) -> MeasureView:
 
 
 def headline_view(board: Board) -> HeadlineView | None:
-    """Return the lab's headline number with its newest measure, or `None` while nobody named one."""
+    """
+    Return the lab's headline number with its newest and its first measure, or `None` while nobody named one.
+
+    The change from the first measure to the newest is made only when the two have the same unit.
+    """
     named = naming(board)
     if named is None or not isinstance(named.post, HeadlineNumber) or not named.post.label:
         return None
-    newest = newest_measure(board, named.post.label)
+    newest, first = newest_measure(board, named.post.label), first_measure(board, named.post.label)
+    measure = measure_view(board, newest) if newest else None
+    start = measure_view(board, first) if first else None
+    change = None
+    if measure and start and measure.unit == start.unit:
+        # The precision has room for every digit of two values, so the difference is exact.
+        with localcontext(prec=2 * MAX_VALUE_DIGITS):
+            change = measure.value - start.value
     return HeadlineView(
         label=named.post.label,
         post=named.post.id,
         named_by=named.post.author,
         named_at=named.at,
         why=named.post.why or '',
-        measure=measure_view(board, newest) if newest else None,
+        measure=measure,
+        first=start,
+        change=change,
     )
 
 

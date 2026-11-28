@@ -11,6 +11,7 @@ import {
   allowanceHeading,
   allowanceKicker,
   allowanceOf,
+  closingLine,
   draftFacts,
   holderName,
   isAction,
@@ -298,7 +299,10 @@ export function ActionRequest(props: {
   );
 }
 
-/** The fold of the asks and actions that stopped waiting before the person answered. Nothing was done for them. */
+/**
+ * The fold of the asks and actions that stopped waiting before the person answered. Nothing was done for them. Each
+ * one shows its asker's own words after the end, when the asker wrote any.
+ */
 export function MissedFold(props: {
   readonly lab: LabView;
   readonly now: Date;
@@ -308,7 +312,7 @@ export function MissedFold(props: {
   return (
     <details className="a-fold">
       <summary>
-        <u>{missedHeading(missed)}</u>
+        <u>{missedHeading(missed, props.lab.person_wrote_at, props.now)}</u>
       </summary>
       <p className="a-fold-note">{NOTHING_DONE}</p>
       <ul>
@@ -317,6 +321,13 @@ export function MissedFold(props: {
             <a href={href({ page: 'thread', id: item.thread, post: item.post })}>
               {missedRow(item, props.lab.agents, props.now)}
             </a>
+            {item.closing ? (
+              <p className="a-fold-closing">
+                <a href={href({ page: 'thread', id: item.closing.thread, post: item.closing.id })}>
+                  {closingLine(item.closing, props.lab.agents)}
+                </a>
+              </p>
+            ) : null}
           </li>
         ))}
       </ul>
