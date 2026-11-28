@@ -21,6 +21,7 @@ import {
   actingSwitch,
   editLine,
   giveRole,
+  givenLine,
   outcomeLines,
   pictureBefore,
   seatBeside,
@@ -63,7 +64,8 @@ export function ProfileSheet(props: {
   const seat = seatBeside(view);
   const thread = props.threads.find((summary) => summary.thread.id === view.thread)?.thread;
   const member = agent.checks === null && !view.left;
-  const chose = seat !== null || view.about !== '' || view.picture !== null;
+  const chose = view.chosen_name !== '' || view.about !== '' || view.picture !== null;
+  const given = givenLine(view);
   const sheet = useRef<HTMLDivElement>(null);
   const closer = useRef<HTMLButtonElement>(null);
 
@@ -109,6 +111,7 @@ export function ProfileSheet(props: {
           <div>
             <p className="i-profile-name">{agent.name}</p>
             {seat ? <p className="i-prov">{seat}</p> : null}
+            {given ? <p className="i-prov">{given}</p> : null}
             <MarksAndRoles view={view} />
           </div>
           <button ref={closer} className="i-x" type="button" onClick={onClose}>
