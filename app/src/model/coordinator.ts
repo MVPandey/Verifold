@@ -520,3 +520,27 @@ export function minutesOf(typed: string): number | null {
   const minutes = Number(typed.trim());
   return Number.isInteger(minutes) && minutes >= 1 && minutes <= 7 * 24 * 60 ? minutes : null;
 }
+
+/** The answer that the person picked on a request that waits: the yes, the yes with another amount, or "Not now". */
+export type RequestPick = 'yes' | 'other' | 'no';
+
+/**
+ * Return what the person's answer to a request sends: the press, or `null` for words alone, and the minutes of
+ * another amount. Return `null` while the answer cannot go: nothing picked and only blanks written, or another
+ * amount that is no whole number in range. Only a picked yes is a yes.
+ */
+export function requestAnswer(
+  pick: RequestPick | null,
+  other: string,
+  words: string,
+): { readonly yes: boolean | null; readonly minutes?: number } | null {
+  if (pick === null) return words.trim() ? { yes: null } : null;
+  if (pick !== 'other') return { yes: pick === 'yes' };
+  const minutes = minutesOf(other);
+  return minutes === null ? null : { yes: true, minutes };
+}
+
+/** Return the note under the person's words on a request: where the words go, and what words alone do. */
+export function requestWordsNote(name: string): string {
+  return `Your words go to ${name} with the answer you pick. Words alone are not a yes: Verifold makes no move, and ${name} can ask again.`;
+}

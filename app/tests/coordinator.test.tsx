@@ -33,7 +33,9 @@ import {
   powerLine,
   powerOf,
   reportLine,
+  requestAnswer,
   requestState,
+  requestWordsNote,
   tabs,
   talkLabel,
   undoLabel,
@@ -587,9 +589,25 @@ describe('the panel for the coordinator', () => {
         '<p class="k-label">The coordinator’s reason</p><div class="k-reason"><p class="k-text">The depth run needs about 90 minutes.</p>',
       ),
     );
-    assert.ok(html.includes('<button type="button" class="go">Give 120 min</button>'));
-    assert.ok(html.includes('<button type="button">Give another amount</button>'));
-    assert.equal(html.split('<button type="button">Not now</button>').length - 1, 3);
+    // A press on an answer only picks it. "Send answer" sends it, with the person's own words when they wrote any.
+    assert.ok(html.includes('<button type="button" aria-pressed="false">Give 120 min</button>'));
+    assert.ok(
+      html.includes('<button type="button" aria-pressed="false">Give another amount</button>'),
+    );
+    assert.equal(
+      html.split('<button type="button" aria-pressed="false">Not now</button>').length - 1,
+      3,
+    );
+    assert.equal(html.split('>Answer in your own words</label>').length - 1, 3);
+    assert.ok(
+      html.includes(
+        'Your words go to Agent 1 with the answer you pick. Words alone are not a yes: Verifold makes no move, and Agent 1 can ask again.',
+      ),
+    );
+    assert.equal(
+      html.split('<button type="button" class="go" disabled="">Send answer</button>').length - 1,
+      3,
+    );
     // A command stands in the labeled box of the permission request that the move names.
     assert.ok(html.includes('The command, exactly as the harness of that agent sent it'));
     assert.ok(html.includes('<pre>kalshi orders list --paper</pre>'));
@@ -598,7 +616,9 @@ describe('the panel for the coordinator', () => {
         '<dt>The answer that the coordinator would give</dt><dd class="theirs">Allow once</dd>',
       ),
     );
-    assert.ok(html.includes('<button type="button" class="go">Give this answer</button>'));
+    assert.ok(
+      html.includes('<button type="button" aria-pressed="false">Give this answer</button>'),
+    );
     assert.ok(html.includes('href="#/thread/t-2/p-7"'));
     assert.ok(
       html.includes('<dt>The new question</dt><dd class="theirs">Does it hold at size?</dd>'),
@@ -625,7 +645,7 @@ describe('the panel for the coordinator', () => {
       assert.ok(html.includes(field), field);
     }
     assert.ok(html.includes('<p class="k-ask-head">Asks you to add one agent</p>'));
-    assert.ok(html.includes('<button type="button" class="go">Add the agent</button>'));
+    assert.ok(html.includes('<button type="button" aria-pressed="false">Add the agent</button>'));
   });
 
   it('says how a request ended, and offers the way back only where there is one', () => {
@@ -659,7 +679,8 @@ describe('the panel for the coordinator', () => {
     assert.ok(html.includes('Added an agent. The coordinator did it with the power “Add agents”.'));
     assert.ok(html.includes('<dt>The agent that joined</dt><dd class="theirs">Agent 2</dd>'));
     assert.ok(html.includes('<button type="button">Remove it</button>'));
-    assert.ok(html.includes('You said: not now.'));
+    // Neither a no nor an answer in words only is a yes, so the line holds for either.
+    assert.ok(html.includes('You did not say yes, so Verifold made no move.'));
     assert.ok(html.includes('This request ended when the coordinator seat changed.'));
     assert.ok(
       html.includes('This request ended, because the permission request got its answer or ended.'),
@@ -1209,8 +1230,26 @@ describe('the coordinator in the seat', () => {
 
     assert.ok(html.includes('<span class="kind">Asks you for a move</span>'));
     assert.ok(html.includes('Asks you for 120 more minutes'));
-    assert.ok(html.includes('<button type="button" class="go">Give 120 min</button>'));
-    assert.equal(html.includes('Send answer'), false);
+    assert.ok(html.includes('<button type="button" aria-pressed="false">Give 120 min</button>'));
+    // The person's own words stand beside the answers, and nothing goes before "Send answer".
+    assert.ok(html.includes('>Answer in your own words</label><textarea'));
+    assert.ok(html.includes('placeholder="Your answer"'));
+    assert.ok(html.includes('disabled="">Send answer</button>'));
+  });
+
+  it('sends a picked answer with the words, words alone as no press, and nothing without either', () => {
+    assert.deepEqual(requestAnswer('yes', '', 'Use it well.'), { yes: true });
+    assert.deepEqual(requestAnswer('no', '', ''), { yes: false });
+    assert.deepEqual(requestAnswer('other', ' 45 ', ''), { yes: true, minutes: 45 });
+    // Words that read as a yes are still no press: only a picked yes is a yes.
+    assert.deepEqual(requestAnswer(null, '', 'Yes, go ahead.'), { yes: null });
+    for (const blank of ['', '  ', '\n\t ']) assert.equal(requestAnswer(null, '', blank), null);
+    for (const amount of ['', '0', '1.5', 'soon', '20000'])
+      assert.equal(requestAnswer('other', amount, 'More.'), null);
+    assert.equal(
+      requestWordsNote('Maren'),
+      'Your words go to Maren with the answer you pick. Words alone are not a yes: Verifold makes no move, and Maren can ask again.',
+    );
   });
 
   it('marks a post that the coordinator wrote for the person, and a thread that it opened for the person', () => {
@@ -1282,6 +1321,9 @@ describe('the coordinator’s calls to the API', () => {
     await api.answerRequest('p 3', true);
     await api.answerRequest('p-3', true, 45);
     await api.answerRequest('p-3', false);
+    await api.answerRequest('p-3', true, 45, '  Then stop.\n');
+    await api.answerRequest('p-3', false, undefined, '   ');
+    await api.answerRequest('p-3', null, undefined, 'Yes, after the run.');
     await api.takeMinutesBack('p-3');
 
     assert.deepEqual(calls, [
@@ -1290,6 +1332,10 @@ describe('the coordinator’s calls to the API', () => {
       ['/api/requests/p%203', '{"yes":true}'],
       ['/api/requests/p-3', '{"yes":true,"minutes":45}'],
       ['/api/requests/p-3', '{"yes":false}'],
+      ['/api/requests/p-3', '{"yes":true,"words":"Then stop.","minutes":45}'],
+      // Blank words are none. Words alone send no press, so the server keeps a no.
+      ['/api/requests/p-3', '{"yes":false}'],
+      ['/api/requests/p-3', '{"words":"Yes, after the run."}'],
       ['/api/requests/p-3/minutes', '{}'],
     ]);
   });

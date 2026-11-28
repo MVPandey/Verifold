@@ -530,9 +530,10 @@ class MoveRequest(PostBase):
     The coordinator's request to the person for a move that only the person makes.
 
     `move` names the move, and `text` and `body` hold the coordinator's reason in its own words. The request is a
-    post in the conversation between the person and the coordinator. The person answers it with yes or no. A yes
-    makes the move, and the record says that the move came from this request. When the person switched on the
-    power for this kind of move, the move takes effect with the request.
+    post in the conversation between the person and the coordinator. The person answers it with yes or no, and can
+    add words of their own or answer with words only, which are not a yes. A yes makes the move, and the record says
+    that the move came from this request. When the person switched on the power for this kind of move, the move
+    takes effect with the request.
     """
 
     kind: Literal['request'] = 'request'

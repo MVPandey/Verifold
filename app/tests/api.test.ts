@@ -137,6 +137,9 @@ describe('the API client', () => {
     await api.endAllowance('a-1');
     await api.pauseActions(true);
     await api.decideAction('p-12', false);
+    await api.decideAction('p-12', true, ' Only this once. ');
+    await api.decideAction('p-12', false, '\n');
+    await api.decideAction('p-12', null, 'Yes, if the spread holds.');
     await api.changeSeat('agent-1', { acting: true, mode: 'plan' });
 
     assert.deepEqual(
@@ -146,6 +149,10 @@ describe('the API client', () => {
         ['/api/allowances/a-1/end', '{}'],
         ['/api/actions/pause', '{"paused":true}'],
         ['/api/actions/p-12/decision', '{"yes":false}'],
+        ['/api/actions/p-12/decision', '{"yes":true,"words":"Only this once."}'],
+        // Blank words are none. Words alone send no press, so the server keeps a no.
+        ['/api/actions/p-12/decision', '{"yes":false}'],
+        ['/api/actions/p-12/decision', '{"words":"Yes, if the spread holds."}'],
         ['/api/agents/agent-1/seat', '{"acting":true,"mode":"plan"}'],
       ],
     );

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { ReactElement } from 'react';
 
 import type { Api } from '../api/client.ts';
@@ -8,6 +8,7 @@ import {
   NOTHING_DONE,
   actionAmount,
   actionMark,
+  actionWordsNote,
   allowanceHeading,
   allowanceKicker,
   allowanceOf,
@@ -247,7 +248,11 @@ export function Allowances(props: {
   );
 }
 
-/** One action that waits for the person: what, what it can lose, why it needs the person, and when its offer ends. */
+/**
+ * One action that waits for the person: what, what it can lose, why it needs the person, and when its offer ends,
+ * with the answers and the person's own words. A press on an answer only picks it, and "Send answer" sends it with
+ * the words, because an action can spend money. Words without a pick are not a yes.
+ */
 export function ActionRequest(props: {
   readonly api: Api;
   readonly item: PostView & { readonly post: ActionPost };
@@ -257,10 +262,27 @@ export function ActionRequest(props: {
 }): ReactElement {
   const { item, lab, now } = props;
   const press = usePress();
+  const [pick, setPick] = useState<boolean | null>(null);
+  const [said, setSaid] = useState('');
+  const saidId = useId();
   const words = requestWords(item, allowanceOf(lab, item.post), lab.agents, now);
-  const answer = (yes: boolean): void => {
-    press.run(() => props.api.decideAction(item.post.id, yes).then(props.reload));
+  const ready = pick !== null || said.trim() !== '';
+  const send = (): void => {
+    if (ready) press.run(() => props.api.decideAction(item.post.id, pick, said).then(props.reload));
   };
+  const choice = (yes: boolean, label: string): ReactElement => (
+    <button
+      type="button"
+      className="btn"
+      aria-pressed={pick === yes}
+      disabled={press.busy}
+      onClick={() => {
+        setPick(pick === yes ? null : yes);
+      }}
+    >
+      {label}
+    </button>
+  );
   return (
     <section className="a-card a-need" aria-label={words.heading}>
       <h3>{words.heading}</h3>
@@ -270,25 +292,29 @@ export function ActionRequest(props: {
         <li className="a-ends">{words.ends}</li>
       </ul>
       <div className="a-row">
+        {choice(true, 'Allow this action')}
+        {choice(false, 'No')}
+      </div>
+      <div className="own">
+        <label htmlFor={saidId}>Answer in your own words</label>
+        <textarea
+          id={saidId}
+          value={said}
+          placeholder="Your answer"
+          onChange={(event) => {
+            setSaid(event.target.value);
+          }}
+        />
+        <p className="note">{actionWordsNote(holderName(lab.agents, item.post.author))}</p>
+      </div>
+      <div className="a-row">
         <button
           type="button"
           className="btn primary"
-          disabled={press.busy}
-          onClick={() => {
-            answer(true);
-          }}
+          disabled={press.busy || !ready}
+          onClick={send}
         >
-          Allow this action
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={press.busy}
-          onClick={() => {
-            answer(false);
-          }}
-        >
-          No
+          {press.busy ? 'Sending' : 'Send answer'}
         </button>
         <a href={href({ page: 'thread', id: item.post.thread, post: item.post.id })}>
           See the thread

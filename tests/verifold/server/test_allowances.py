@@ -13,7 +13,7 @@ from verifold.protocol.posts import Action, FileEvidence
 from verifold.protocol.settings import ReviewerSettings, Settings
 from verifold.protocol.usage import Usage
 from verifold.server.actions import allowance_views
-from verifold.server.lab import ACTION_YES, Lab, Said
+from verifold.server.lab import ACTION_NO, ACTION_WORDS, ACTION_YES, Lab, Said
 from verifold.server.member import Member
 from verifold.server.status import missed, waits
 from verifold.society.allowances import allowance_line, check_action_post, in_force, stopped
@@ -158,6 +158,44 @@ async def test_a_request_outlives_its_agents_turn_and_the_persons_yes_rings_the_
     assert needs_person(acting.board, acting.now()) == ()
     # A yes of the person draws nothing from the allowance.
     assert allowance_views(acting.board, acting.now())[0].drawn == 0
+
+
+async def test_the_persons_words_go_with_a_yes_a_no_or_alone_and_the_author_reads_them_as_the_persons(
+    acting: Lab,
+) -> None:
+    bo = Member(await started(acting), 'bo')
+    allowed = await bo.act(action('40'))
+    refused = await bo.act(action('41'))
+    worded = await bo.act(action('42'))
+    hears = Member(acting, 'bo')
+
+    yes = await acting.decide_action(allowed.action, yes=True, words='Only this once.')
+    no = await acting.decide_action(refused.action, yes=False, words='The spread is too wide.\n\nWait for 2 points.')
+    alone = await acting.decide_action(worded.action, yes=None, words='Yes, if the spread holds.')
+
+    assert (yes.yes, no.yes, alone.yes) == (True, False, False)
+    # Each answer is the person's post: Verifold's line is its headline, and the person's words are its body.
+    lines = [(line.author, line.reply_to, line.text, line.body) for line in hears.news().for_you]
+    assert lines == [
+        (PERSON, allowed.action, ACTION_YES, 'Only this once.'),
+        (PERSON, refused.action, ACTION_NO, 'The spread is too wide.\n\nWait for 2 points.'),
+        (PERSON, worded.action, ACTION_WORDS, 'Yes, if the spread holds.'),
+    ]
+    # Only a press is a yes. Words that read as a yes let no action go on, and nothing waits for the person.
+    states = {view.post: view.state for view in allowance_views(acting.board, acting.now())[0].actions}
+    assert [states[asked.action] for asked in (allowed, refused, worded)] == ['yes', 'no', 'no']
+    assert needs_person(acting.board, acting.now()) == ()
+    receipt = PostRequest(kind='receipt', text='Done.', reply_to=worded.action, thread='t-1', cost=Decimal(1))
+    with pytest.raises(RejectedEvent, match='the person did not say yes to it'):
+        await acting.post(receipt, 'bo', RECEIPT)
+    # A second answer decides nothing and records nothing, also the person's words.
+    seq = acting.board.seq
+    with pytest.raises(RejectedEvent, match=f'You answered the action {worded.action} already'):
+        await acting.decide_action(worded.action, yes=True, words='Go now.')
+    assert acting.board.seq == seq
+    # The seat can declare the action again, in the light of the person's words.
+    again = await bo.act(action('42'))
+    assert [view.post.id for view in needs_person(acting.board, acting.now())] == [again.action]
 
 
 async def test_a_yes_after_the_offer_ended_decides_nothing_and_says_so(acting: Lab, clock: Clock) -> None:

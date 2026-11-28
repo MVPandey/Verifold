@@ -1885,7 +1885,9 @@ class SteeringFacts(Sparse):
     actions_asked: int = 0
     """How many actions of the lab became requests to the person, because no allowance allowed them."""
     actions_refused: int = 0
-    """How many of those the person refused, or let pass until their offers ended."""
+    """
+    How many of those got no yes from the person: a no, an answer in words only, or no answer until the offer ended.
+    """
     new_ideas: int = 0
     """How many ideas agents posted in the last hour."""
     branches_without_idea: int = 0

@@ -15,6 +15,7 @@ import type {
 } from '../src/api/types.ts';
 import {
   actionIds,
+  actionWordsNote,
   allowanceHeading,
   amount,
   askEnds,
@@ -35,7 +36,7 @@ import { actionLine } from '../src/model/desk.ts';
 import { actingSwitch } from '../src/model/identity.ts';
 import { modelSummary, newSeat, seatChoice, withSeat } from '../src/model/setup.ts';
 import { act } from '../src/model/turns.ts';
-import { AllowanceCard, MissedFold } from '../src/ui/Allowances.tsx';
+import { ActionRequest, AllowanceCard, MissedFold } from '../src/ui/Allowances.tsx';
 import { DeskPanel } from '../src/ui/Desk.tsx';
 import { LabPage } from '../src/ui/LabPage.tsx';
 import { NeedsPage } from '../src/ui/NeedsPage.tsx';
@@ -426,6 +427,7 @@ describe('the cards of an allowance', () => {
       actions: [
         done(),
         done({ post: 'p-11', state: 'yes', real_cost: null, receipt: null, cost: '46.60' }),
+        done({ post: 'p-13', state: 'no', real_cost: null, receipt: null }),
       ],
     });
     const html = renderToStaticMarkup(
@@ -453,6 +455,8 @@ describe('the cards of an allowance', () => {
     assert.ok(html.includes('<span class="a-mark good">done</span>'));
     assert.ok(html.includes('<span class="a-amt">$3.73</span>'));
     assert.ok(html.includes('<span class="a-mark turn">you allowed it</span>'));
+    // Neither a no nor an answer in words only is a yes, so the mark holds for either.
+    assert.ok(html.includes('<span class="a-mark bad">you did not allow it</span>'));
     assert.ok(html.includes('<span class="a-amt">$46.60</span>'));
     assert.ok(html.includes('Pause all actions</button>'));
     assert.ok(html.includes('End allowance</button>'));
@@ -581,6 +585,35 @@ describe('the pages that show allowances and actions', () => {
     assert.ok(stopped > 0 && stopped < request && request < fold);
     assert.ok(html.includes('Allow this action</button>'));
     assert.ok(html.includes('<li class="a-ends">The offer ends at '));
+  });
+
+  it('lets the person pick an answer to an action, add their own words or answer in words only, and send', () => {
+    const html = renderToStaticMarkup(
+      <ActionRequest
+        api={{} as Api}
+        item={action()}
+        lab={labView({ agents })}
+        now={now}
+        reload={() => undefined}
+      />,
+    );
+
+    // A press on an answer only picks it. "Send answer" sends it, because an action can spend money.
+    assert.ok(
+      html.includes(
+        '<button type="button" class="btn" aria-pressed="false">Allow this action</button><button type="button" class="btn" aria-pressed="false">No</button>',
+      ),
+    );
+    assert.ok(html.includes('>Answer in your own words</label><textarea'));
+    assert.ok(
+      html.includes(
+        'Your words go to Rowan with the answer you pick. Words alone are not a yes: they do not allow the action, and Rowan can ask again.',
+      ),
+    );
+    assert.ok(
+      html.includes('<button type="button" class="btn primary" disabled="">Send answer</button>'),
+    );
+    assert.equal(actionWordsNote('Mar En').startsWith('Your words go to Mar En '), true);
   });
 
   it('shows an ask that ends with its end time', () => {

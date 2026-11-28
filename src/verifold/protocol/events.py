@@ -571,8 +571,9 @@ class ActionDecided(EventBase):
     The person's answer to an action that waits for them, before its offer ends.
 
     `post` is the person's post that replies to the action, which comes just before this event, so the action's
-    author hears the answer. A yes lets the author do the action, and it draws nothing from an allowance. No agent
-    tool records this event.
+    author hears the answer. The body of that post holds the person's own words, when they wrote any. A yes lets
+    the author do the action, and it draws nothing from an allowance. Only the person's press is a yes: an answer
+    in words only is a no here. No agent tool records this event.
     """
 
     type: Literal['action_decided'] = 'action_decided'
@@ -871,7 +872,9 @@ class RequestAnswered(EventBase):
     The answer to a coordinator's request for a move: the person's yes or no, or the yes of a power that is on.
 
     With a yes, the events that make the move follow this one in the record, so the record says that the move came
-    from the request. Without this event, a request changes nothing.
+    from the request. Without this event, a request changes nothing. The person's answer comes just after the
+    person's post that replies to the request. The body of that post holds the person's own words, when they
+    wrote any. Only the person's press is a yes: an answer in words only is a no here.
     """
 
     type: Literal['request_answered'] = 'request_answered'

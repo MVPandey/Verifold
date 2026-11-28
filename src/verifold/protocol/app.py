@@ -59,7 +59,7 @@ from verifold.protocol.join import (
 )
 from verifold.protocol.measures import HeadlineLabel, MeasureChange, MeasureValue
 from verifold.protocol.moves import SeatGrant
-from verifold.protocol.posts import MAX_HEADLINE, Body
+from verifold.protocol.posts import MAX_BODY, MAX_HEADLINE, Body
 from verifold.protocol.record import Record
 from verifold.protocol.settings import (
     MAX_BOARD_MINUTES,
@@ -662,10 +662,27 @@ class ActionsPause(Record):
     paused: bool
 
 
-class ActionAnswer(Record):
-    """The person's answer to an action that waits for them, before its offer ends."""
+class YesOrNo(Record):
+    """
+    The person's answer to a question that the record decides with a yes or a no: a press, words, or both.
 
-    yes: bool
+    `yes` is the press, and only `True` is a yes. `words` are the person's own, and they go as they are into the
+    body of the person's reply to the asking agent. Blank words are none. Without a press, the words alone are the
+    answer, and the record keeps a no.
+    """
+
+    yes: bool | None = None
+    words: Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_BODY)] = ''
+
+    @model_validator(mode='after')
+    def _answers(self) -> Self:
+        if self.yes is None and not self.words:
+            raise ValueError('An answer has a yes, a no, or words of your own.')
+        return self
+
+
+class ActionAnswer(YesOrNo):
+    """The person's answer to an action that waits for them, before its offer ends. Only a yes allows the action."""
 
 
 class AllowanceRequest(Record):
@@ -1076,10 +1093,9 @@ class PowerChange(Record):
     on: bool
 
 
-class RequestAnswer(Record):
-    """The person answers a request of the coordinator for a move."""
+class RequestAnswer(YesOrNo):
+    """The person answers a request of the coordinator for a move. Only a yes makes the move."""
 
-    yes: bool
     minutes: int | None = Field(default=None, ge=1, le=MAX_MINUTES)
     """With a yes to more time: another amount than the request names."""
 
