@@ -4,7 +4,7 @@ import type { ReactElement } from 'react';
 import type { Api } from '../api/client.ts';
 import { useLab, useNow, useRoute } from './hooks.ts';
 import { FilePage } from './FilePage.tsx';
-import { Home } from './Home.tsx';
+import { HomePage } from './Home.tsx';
 import { LabPage } from './LabPage.tsx';
 import { Manifold } from './Manifold.tsx';
 import { NeedsPage } from './NeedsPage.tsx';
@@ -62,7 +62,7 @@ export function App(props: { readonly api: Api; readonly token: string }): React
             {data.error}
           </p>
         ) : null}
-        <Home {...shared} />
+        <HomePage {...shared} place={route} />
       </Profiles>
     );
   }

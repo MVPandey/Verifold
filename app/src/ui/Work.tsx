@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 
 import { href } from '../model/route.ts';
 import { WORK_WORDS, quietWords, theWork } from '../model/work.ts';
-import type { WorkFacts, WorkRow, WorkState } from '../model/work.ts';
+import type { WorkFacts, WorkRow } from '../model/work.ts';
 import { Face } from './Plan.tsx';
 
 /** The most faces that a row shows. A count of the others follows them, such as "+2". */
@@ -49,12 +49,12 @@ export function Work(props: { readonly facts: WorkFacts; readonly now: Date }): 
   );
 }
 
-/** The mark and the word of a state. Only the mark has colour. */
-function State(props: { readonly state: WorkState }): ReactElement {
+/** The mark and the word of a state. Only the mark has colour, by the state's class on the element around it. */
+export function State(props: { readonly word: string }): ReactElement {
   return (
     <span className="w-state">
       <i className="w-mark" aria-hidden="true" />
-      {WORK_WORDS[props.state]}
+      {props.word}
     </span>
   );
 }
@@ -62,7 +62,7 @@ function State(props: { readonly state: WorkState }): ReactElement {
 /**
  * One line of work: its state, its name on one line, the faces of the agents on it, and at the right who posted
  * last and when. A dropped line has at the right the words of the reading that dropped it, as its author's. A press
- * leads to the line's place in the app.
+ * opens the line on the same page, or the thread of a line of one thread.
  */
 function Row(props: { readonly row: WorkRow }): ReactElement {
   const { row } = props;
@@ -70,7 +70,7 @@ function Row(props: { readonly row: WorkRow }): ReactElement {
   const more = row.on.length - faces.length;
   return (
     <a className={`w-row w-${row.state}`} href={href(row.line.to)}>
-      <State state={row.state} />
+      <State word={WORK_WORDS[row.state]} />
       <span className="w-name">{row.line.name}</span>
       <span className="w-faces">
         {faces.map((face) => (
@@ -105,7 +105,7 @@ function Fold(props: {
       aria-expanded={false}
       onClick={props.onUnfold}
     >
-      <State state="quiet" />
+      <State word={WORK_WORDS.quiet} />
       <span className="w-name">{words.names}</span>
       <span className="w-faces" />
       <span className="w-last">{words.nobody}</span>

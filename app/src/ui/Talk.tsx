@@ -5,7 +5,7 @@ import { PERSON } from '../api/types.ts';
 import type { AgentView, DeskAction, DeskView, PostView } from '../api/types.ts';
 import { actionsOn, deed, deskSeat } from '../model/desk.ts';
 import { dayClock } from '../model/format.ts';
-import { href } from '../model/route.ts';
+import { href, place } from '../model/route.ts';
 import { Words } from './Markdown.tsx';
 import { Face } from './Plan.tsx';
 
@@ -26,7 +26,10 @@ export function DeskFace(props: {
   return view ? <Face view={view} size={20} /> : null;
 }
 
-/** One action of the desk: "Desk posted it for you in The question", with the thread's title as the link to the post. */
+/**
+ * One action of the desk: "Desk posted it for you in The question", with the thread's title as the link that opens the
+ * post in its thread on the same page.
+ */
 export function DeedLine(props: {
   readonly action: DeskAction;
   readonly agents: readonly AgentView[];
@@ -39,7 +42,7 @@ export function DeedLine(props: {
       {said.place ? (
         <>
           {' '}
-          <a href={href({ page: 'thread', id: said.place.thread, post: said.place.post })}>
+          <a href={href(place(undefined, said.place.thread, said.place.post ?? undefined))}>
             {said.place.title}
           </a>
         </>
@@ -101,7 +104,7 @@ function Say(props: {
       </p>
       {post.about && about ? (
         <p className="t-about">
-          About <a href={href({ page: 'thread', id: post.about, post: null })}>{about}</a>
+          About <a href={href(place(undefined, post.about))}>{about}</a>
         </p>
       ) : null}
       <p className="t-text">{post.text}</p>

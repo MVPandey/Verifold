@@ -1,16 +1,17 @@
 import type {
   AgentView,
   BranchView,
-  ConversationView,
   LabView,
   MapView,
   PostView,
+  Retirement,
   ThreadSummary,
 } from '../api/types.ts';
 import { authorName, counted, members } from './agents.ts';
 import { ago, minutesBetween } from './format.ts';
-import { ended } from './home.ts';
-import type { Route } from './route.ts';
+import { ended, uncut } from './home.ts';
+import { place } from './route.ts';
+import type { HomeRoute } from './route.ts';
 import { questionThread } from './turns.ts';
 
 /** The state of a line of work, as one word on its row. */
@@ -36,10 +37,6 @@ export interface WorkFacts {
   /** The posts that wait for the person. */
   readonly needs: readonly PostView[];
   readonly map?: MapView | undefined;
-  /** The lab's newest reading. */
-  readonly reading?: PostView | null | undefined;
-  /** The log of the coordinator's moves holds its readings. */
-  readonly conversation?: ConversationView | null | undefined;
 }
 
 /** A line of work as the grouping gives it, before a rule gives it a state. */
@@ -53,10 +50,10 @@ export interface Line {
   readonly posts: ReadonlySet<string>;
   /** Whether a reading retired the line's branch. */
   readonly retired: boolean;
-  /** The reading that retired it, or `null`. */
-  readonly retiredBy: string | null;
-  /** Where a press on the row leads. */
-  readonly to: Route;
+  /** The reading that retired it, with its author, its time, and its reason, or `null`. */
+  readonly retirement: Retirement | null;
+  /** Where a press on the row leads: the line opened on the same page, or its thread for a line of one thread. */
+  readonly to: HomeRoute;
 }
 
 /** Return the number of a thread's ID, such as 12 for `t-12`. */
@@ -110,8 +107,8 @@ export function linesOf(
             threads: rest,
             posts: new Set(),
             retired: false,
-            retiredBy: null,
-            to: { page: 'lab' },
+            retirement: null,
+            to: place('other'),
           },
         ]
       : [];
@@ -122,15 +119,16 @@ export function linesOf(
   ];
 }
 
-function threadLine(summary: ThreadSummary): Line {
+/** Return the line of one thread: a row of a lab without a branch, and each thread for the rules of its state. */
+export function threadLine(summary: ThreadSummary): Line {
   return {
     key: summary.thread.id,
     name: summary.thread.title,
     threads: [summary],
     posts: new Set(),
     retired: false,
-    retiredBy: null,
-    to: { page: 'thread', id: summary.thread.id, post: null },
+    retirement: null,
+    to: place(undefined, summary.thread.id),
   };
 }
 
@@ -144,8 +142,8 @@ function branchLine(branch: BranchView, work: readonly ThreadSummary[]): Line {
     threads: work.filter((summary) => held.has(summary.thread.id)),
     posts: new Set([...ideas.map((idea) => idea.id), ...tries.map((item) => item.post)]),
     retired: branch.retired === true,
-    retiredBy: branch.retired_by ?? null,
-    to: { page: 'map' },
+    retirement: branch.retirement ?? null,
+    to: place(branch.id),
   };
 }
 
@@ -230,30 +228,27 @@ export function lastPost(line: Line, agents: readonly AgentView[], now: Date): s
   return `${authorName(agents, newest.latest.author)}, ${ago(newest.last_at, now)}`;
 }
 
-/** Why a line was dropped: the retiring reading's own words, with its author. */
+/** Why a line was dropped: the retiring reading's own words, with its author and its time. */
 export interface Reason {
   readonly author: string;
   readonly name: string;
   readonly words: string;
+  readonly at: string;
 }
 
 /**
- * Return the words of the reading that retired a line's branch: the coordinator's line of why, or else the reading's
- * headline. The app has the lab's newest reading and the coordinator's readings. An older reading of another agent is
- * in neither, and then the line has no reason.
+ * Return the words of the reading that retired a line's branch: its line of why, or else its headline, with its author
+ * and its time. The map gives them with the branch. The board's mark at the end of words that it cut is for agents, so
+ * the words end in "…" there.
  */
-export function reasonOf(line: Line, facts: WorkFacts): Reason | null {
-  if (line.retiredBy === null) return null;
-  const readings = [
-    facts.reading ?? null,
-    ...(facts.conversation?.moves ?? []).map((move) => move.post),
-  ];
-  const reading = readings.find((item) => item?.post.id === line.retiredBy)?.post;
+export function reasonOf(line: Line, agents: readonly AgentView[]): Reason | null {
+  const reading = line.retirement;
   if (!reading) return null;
   return {
     author: reading.author,
-    name: authorName(facts.lab.agents, reading.author),
-    words: reading.why || reading.text,
+    name: authorName(agents, reading.author),
+    words: uncut(reading.text),
+    at: reading.at,
   };
 }
 
@@ -290,7 +285,7 @@ export function theWork(facts: WorkFacts, now: Date): TheWork {
       state,
       on: onLine(line, facts.lab, now),
       last: lastPost(line, facts.lab.agents, now),
-      reason: state === 'dropped' ? reasonOf(line, facts) : null,
+      reason: state === 'dropped' ? reasonOf(line, facts.lab.agents) : null,
     };
   });
   const quiet = rows.filter((row) => row.state === 'quiet');

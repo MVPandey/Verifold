@@ -622,7 +622,7 @@ describe('the band above the box', () => {
     // Only the action on the newest message, with the title of its thread as the link to its post.
     assert.ok(
       html.includes(
-        '<span class="b-said">Desk posted it for you in <a href="#/thread/t-1/p-31">The question</a></span>',
+        '<span class="b-said">Desk posted it for you in <a href="#/home/thread/t-1/p-31">The question</a></span>',
       ),
     );
     assert.equal(html.split('posted it for you').length - 1, 1);
@@ -818,7 +818,7 @@ describe('the talk with the desk', () => {
     }
     // The desk's action stands under the message of the person that it rests on.
     const kept = html.indexOf('Keep the bids on paper.');
-    const action = html.indexOf('<a href="#/thread/t-1/p-30">The question</a>');
+    const action = html.indexOf('<a href="#/home/thread/t-1/p-30">The question</a>');
     assert.ok(kept < action && action < html.indexOf('I told the lab.'));
     assert.ok(html.includes('<li class="t-deed">'));
   });
@@ -834,7 +834,7 @@ describe('the talk with the desk', () => {
       <Talk desk={about} agents={AGENTS} titles={() => 'The question'} now={NOW} />,
     );
     assert.ok(
-      html.includes('<p class="t-about">About <a href="#/thread/t-1">The question</a></p>'),
+      html.includes('<p class="t-about">About <a href="#/home/thread/t-1">The question</a></p>'),
     );
   });
 });
