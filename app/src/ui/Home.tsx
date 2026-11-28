@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
 
 import type { Api } from '../api/client.ts';
-import type { AgentView, LabView } from '../api/types.ts';
+import type { AgentView } from '../api/types.ts';
 import { authorName } from '../model/agents.ts';
 import { isAction, stoppedAllowances } from '../model/allowances.ts';
 import {
@@ -14,17 +14,19 @@ import {
   hasMore,
   needItems,
   numberLine,
+  unseated,
 } from '../model/home.ts';
 import type { Closing, NeedItem } from '../model/home.ts';
 import { pauses } from '../model/needs.ts';
-import { choiceGroups, harnessRequest, personAnswer } from '../model/posts.ts';
+import { personAnswer } from '../model/posts.ts';
 import { href } from '../model/route.ts';
 import type { PageProps } from './hooks.ts';
 import { ActionRequest, AllowanceCard, Refusal, usePress } from './Allowances.tsx';
 import { RequestNeed } from './Coordinator.tsx';
 import { Words } from './Markdown.tsx';
-import { HarnessAsk } from './parts.tsx';
+import { NeedCard } from './NeedsPage.tsx';
 import { Asker, Plan, Sheet, WhatClosed } from './Plan.tsx';
+import { Work } from './Work.tsx';
 
 /** An answer that the person gave on this page. Its line stays until the person leaves the page. */
 export interface Answered {
@@ -37,7 +39,7 @@ export interface Answered {
 
 /**
  * The lab's first screen: the top with the question, the lab's age, "The plan", and the headline number, then what
- * needs the person. The rest of the lab is on the lab page for now.
+ * needs the person and the lab's lines of work. The rest of the lab is on the lab page for now.
  */
 export function Home(props: PageProps): ReactElement {
   const { data, now } = props;
@@ -69,6 +71,10 @@ export function Home(props: PageProps): ReactElement {
           {number ? (
             <p className="h-number">
               <b>{number.value}</b>
+              {number.change ? (
+                <span className={`h-change ${number.change.way}`}>{number.change.text}</span>
+              ) : null}
+              {number.start ? <span className="h-start">{number.start}</span> : null}
               <span>{number.checked}</span>
             </p>
           ) : null}
@@ -78,7 +84,7 @@ export function Home(props: PageProps): ReactElement {
             <Plan lab={lab} now={now} />
           </Sheet>
         ) : sheet === 'closed' ? (
-          <Sheet title={closedHeading((lab.missed ?? []).length)} onClose={close}>
+          <Sheet title={closedHeading(lab.missed ?? [])} onClose={close}>
             <WhatClosed lab={lab} now={now} />
           </Sheet>
         ) : null}
@@ -95,6 +101,7 @@ export function Home(props: PageProps): ReactElement {
             setSheet('closed');
           }}
         />
+        <Work facts={data} now={now} />
         <p className="h-more">
           <a href={href({ page: 'lab' })}>Go to the lab page</a>
         </p>
@@ -125,7 +132,7 @@ export function NeedsYou(
   const stopped = stoppedAllowances(lab);
   const open = items.find((need) => need.item.post.id === chosen) ?? items[0] ?? null;
   const waiting = items.length + stopped.length > 0;
-  const sentence = closedSentence((lab.missed ?? []).length, lab);
+  const sentence = closedSentence(lab, now);
   return (
     <section className="h-sec">
       <h2 className={`h-label${waiting ? ' waits' : ''}`}>Needs you</h2>
@@ -181,7 +188,7 @@ export function NeedsYou(
 /**
  * One item in full. An agent's own ask is the new card, which one press answers. A request of a harness, a request
  * for a move, and an action keep the step where the person reads it all and confirms: a permission can be broad,
- * and an action can spend money.
+ * and an action can spend money. Their cards are the ones of the Needs page and the lab page.
  */
 function Full(
   props: PageProps & { readonly need: NeedItem; readonly onAnswered: (answer: Answered) => void },
@@ -200,8 +207,24 @@ function Full(
         />
       );
     case 'harness':
+      // The Needs page's card, where a press on an answer only picks it and "Send answer" sends it.
       return (
-        <HarnessCard need={need} api={api} lab={data.lab} now={now} onAnswered={props.onAnswered} />
+        <NeedCard
+          item={item}
+          agents={unseated(data.lab.agents)}
+          paused={pauses(item, data.lab)}
+          now={now}
+          onAnswer={async (choice, words) => {
+            const request = personAnswer(item.post, choice, words);
+            if (request === null) return;
+            await api.post(request);
+            props.onAnswered({
+              post: item.post.id,
+              name: authorName(data.lab.agents, item.post.author),
+              text: request.text,
+            });
+          }}
+        />
       );
     case 'request':
       return <RequestNeed api={api} data={data} now={now} item={item} />;
@@ -369,115 +392,5 @@ export function AskCard(props: {
       ) : null}
       <Refusal error={press.error} />
     </article>
-  );
-}
-
-/**
- * A request of an agent's harness in full: what the harness asks, in the boxes of `HarnessAsk`, and its answers.
- * A press on an answer only picks it, and "Send answer" sends it, because a permission can be broad.
- */
-function HarnessCard(props: {
-  readonly need: NeedItem;
-  readonly api: Api;
-  readonly lab: LabView;
-  readonly now: Date;
-  readonly onAnswered: (answer: Answered) => void;
-}): ReactElement {
-  const { item } = props.need;
-  const { post, at } = item;
-  const [choice, setChoice] = useState<string | null>(null);
-  const [words, setWords] = useState('');
-  const press = usePress();
-  const wordsId = useId();
-  const name = authorName(props.lab.agents, post.author);
-  const permission = harnessRequest(post) === 'permission';
-  const choices = post.kind === 'ask' ? post.choices : [];
-  // A request of a harness shows from its recorded data, never from the body's text.
-  const shown = post.kind === 'ask' ? (post.shown ?? null) : null;
-  const send = (): void => {
-    const request = personAnswer(post, choice, words);
-    if (request === null) return;
-    press.run(async () => {
-      await props.api.post(request);
-      props.onAnswered({ post: post.id, name, text: request.text });
-    });
-  };
-  return (
-    <section className="nitem open h-harness" aria-label={`${name}: ${post.text}`}>
-      <div className="nh">
-        <Asker agents={props.lab.agents} id={post.author} />
-        <span className="kind">
-          {permission ? 'Permission request' : 'Question from its harness'}
-        </span>
-        <span className="grow" />
-        <When closing={closing(props.need.ends, at, props.now)} />
-      </div>
-      <div className="nbody">
-        <p className="nq">
-          {permission ? post.text.replace(/^Permission needed:\s*/, '') : post.text}
-        </p>
-        {shown ? (
-          <HarnessAsk shown={shown} name={name} />
-        ) : post.body ? (
-          <Words text={post.body} />
-        ) : null}
-        {pauses(item, props.lab) ? (
-          <p className="blocking">
-            <span className="dot wait" /> {name} is paused until you answer.
-          </p>
-        ) : null}
-        {choiceGroups(choices, shown).map((group) => (
-          <div key={group.label ?? 'choices'}>
-            {group.label ? <p className="says">{group.label}</p> : null}
-            <div className="opts">
-              {group.options.map((option) => (
-                <button
-                  key={option.key}
-                  type="button"
-                  aria-pressed={choice === option.label}
-                  onClick={() => {
-                    setChoice(choice === option.label ? null : option.label);
-                  }}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        ))}
-        <div className="own">
-          <label htmlFor={wordsId}>
-            {choices.length > 0 ? 'Or answer in your own words' : 'Your answer'}
-          </label>
-          <textarea
-            id={wordsId}
-            value={words}
-            placeholder="Your answer"
-            onChange={(event) => {
-              setWords(event.target.value);
-            }}
-          />
-          {permission ? (
-            <p className="note">
-              Your words go to {name} with the option you pick. Without an option, Verifold reads
-              your words: the name of an option picks it, a plain “yes” allows once, and a “no”
-              rejects. Any other answer leaves the request open.
-            </p>
-          ) : null}
-        </div>
-        <div className="nactions">
-          <button
-            className="btn primary"
-            type="button"
-            disabled={press.busy || (choice === null && !words.trim())}
-            onClick={send}
-          >
-            {press.busy ? 'Sending' : 'Send answer'}
-          </button>
-          <a href={href({ page: 'thread', id: post.thread, post: post.id })}>See the thread</a>
-        </div>
-        <Refusal error={press.error} />
-      </div>
-    </section>
   );
 }

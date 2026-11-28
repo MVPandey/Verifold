@@ -1,4 +1,12 @@
-import type { BudgetLine, HeadlineView, LabView, Missed, Post, PostView } from '../api/types.ts';
+import type {
+  AgentView,
+  BudgetLine,
+  HeadlineView,
+  LabView,
+  Missed,
+  Post,
+  PostView,
+} from '../api/types.ts';
 import { counted } from './agents.ts';
 import { shownValue } from './dashboard.ts';
 import { ago, duration, minutesBetween, money } from './format.ts';
@@ -105,9 +113,25 @@ export function ageLine(lab: LabView, now: Date): string {
   return ended(lab) ? 'ended' : `${duration(minutesBetween(lab.opened_at, now))} in`;
 }
 
-/** The number line of the top: the newest report of the headline number, and how old it is. */
+/** Which way the headline number moved since its first report. */
+export type Way = 'up' | 'down' | 'none';
+
+/** How the headline number moved since its first report, as "down $2.40 since the start". */
+export interface Change {
+  readonly text: string;
+  readonly way: Way;
+}
+
+/**
+ * The number line of the top: the newest report of the headline number, its change since the first report, where it
+ * began, and how old the newest report is.
+ */
 export interface NumberLine {
   readonly value: string;
+  /** `null` when the two reports have different units, and from an older server. */
+  readonly change: Change | null;
+  /** "It began at $400.", or `null` from an older server. */
+  readonly start: string | null;
   readonly checked: string;
 }
 
@@ -116,40 +140,97 @@ const JUST_NOW = 30;
 
 /**
  * Return the number line, or `null` for a lab with no headline number or no report of it yet. The age is the time
- * that the newest report holds for.
+ * that the newest report holds for. While the first report is the newest one, the line says so in place of the age.
  */
 export function numberLine(
   headline: HeadlineView | null | undefined,
   now: Date,
 ): NumberLine | null {
-  const measure = headline?.measure;
-  if (!measure) return null;
+  if (!headline?.measure) return null;
+  const { measure } = headline;
+  const first = headline.first ?? null;
   const minutes = minutesBetween(measure.as_of, now);
   return {
     value: shownValue(measure),
-    checked: minutes < JUST_NOW ? 'checked just now' : `last checked ${duration(minutes)} ago`,
+    change: typeof headline.change === 'string' ? changeSince(headline.change, measure.unit) : null,
+    start: first ? `It began at ${shownValue(first)}.` : null,
+    checked:
+      first?.post === measure.post
+        ? 'not checked since the start'
+        : minutes < JUST_NOW
+          ? 'checked just now'
+          : `last checked ${duration(minutes)} ago`,
   };
 }
 
+/** Return a change of the headline number, an exact decimal string such as "-2.40", in words with its unit. */
+function changeSince(change: string, unit: string): Change {
+  const size = change.replace(/^[-+]/, '');
+  if (!/[1-9]/.test(size)) return { text: 'no change since the start', way: 'none' };
+  const way = change.startsWith('-') ? 'down' : 'up';
+  return { text: `${way} ${shownValue({ value: size, unit })} since the start`, way };
+}
+
 /**
- * Return the sentence of "Nothing needs you now" about the questions that closed without the person's answer, or
- * `null` when none did. The second sentence shows only while the lab runs.
+ * Return the sentence of "Nothing needs you now" about what closed without the person's answer, or `null` when
+ * nothing did. While the lab runs, it counts what closed after the person's newest post. The server writes a post as
+ * the person for each answer that the person presses, so that post can be an answer. In a lab that ended, and from an
+ * older server, it counts everything that closed, and the second sentence is left out in a lab that ended.
  */
-export function closedSentence(count: number, lab: LabView): string | null {
-  if (count === 0) return null;
-  const first = `${closedHeading(count)}.`;
-  if (ended(lab)) return first;
-  return `${first} The lab went on without ${count === 1 ? 'it' : 'them'}.`;
+export function closedSentence(lab: LabView, now: Date): string | null {
+  const all = lab.missed ?? [];
+  const wrote = lab.person_wrote_at;
+  const over = ended(lab);
+  const since =
+    over || !wrote ? all : all.filter((item) => Date.parse(item.ended_at) > Date.parse(wrote));
+  if (since.length === 0) return null;
+  if (over) return `${closedHeading(since)}.`;
+  const when = wrote ? ` since you last wrote or answered, ${ago(wrote, now)}` : '';
+  return `${closedHeading(since)}${when}. The lab went on without ${since.length === 1 ? 'it' : 'them'}.`;
 }
 
-/** Return the heading of the list of what closed, as "25 questions closed without your answer". */
-export function closedHeading(count: number): string {
-  return `${count} ${count === 1 ? 'question' : 'questions'} closed without your answer`;
+/**
+ * Return what closed without the person's answer, as "25 questions and 2 requests closed without your answer". A
+ * question waits for an answer: an agent's own ask or its harness's question. A request waits for a yes: an action,
+ * or a permission that a harness asks for.
+ */
+export function closedHeading(missed: readonly Missed[]): string {
+  const questions = missed.filter((item) => item.kind === 'answer').length;
+  const requests = missed.length - questions;
+  const parts = [
+    questions > 0 ? `${questions} ${questions === 1 ? 'question' : 'questions'}` : null,
+    requests > 0 ? `${requests} ${requests === 1 ? 'request' : 'requests'}` : null,
+  ].filter((part) => part !== null);
+  return `${parts.join(' and ')} closed without your answer`;
 }
 
-/** Return the line under one question that closed without the person's answer. */
+/**
+ * Return the start of the line under one item that closed without the person's answer: "Closed 3 h ago." before the
+ * asker's closing words, or "Closed 3 h ago with no answer." when the asker wrote none.
+ */
 export function closedLine(item: Missed, now: Date): string {
-  return `Closed ${ago(item.ended_at, now)} with no answer.`;
+  const when = `Closed ${ago(item.ended_at, now)}`;
+  return item.closing ? `${when}.` : `${when} with no answer.`;
+}
+
+/**
+ * The board's mark at the end of a line that it cut: the cut text ends with "… [cut: 412 characters, `thread` shows
+ * all of it]". The words are for agents.
+ */
+const CUT_MARK = /…\s*\[cut: \d+ characters[^\]]*\]$/;
+
+/** Return an agent's line without the board's cut mark, ending in "…" where the board cut it. */
+export function uncut(text: string): string {
+  return text.replace(CUT_MARK, '…');
+}
+
+/**
+ * Return the agents with the label of each seat set to the agent's own name. The cards that this page takes from the
+ * Needs page show that label beside a name and in a picture's tooltip, and the label names the seat's harness and
+ * model, which this page never shows.
+ */
+export function unseated(agents: readonly AgentView[]): readonly AgentView[] {
+  return agents.map((view) => ({ ...view, seat: view.agent.name }));
 }
 
 /** Return a count of tokens in words, as "463,210", "74.2 million", or "2.3 billion". */

@@ -64,6 +64,24 @@
   font-size: 14px;
   color: var(--muted);
 }
+.h-number .h-change {
+  font-size: 16px;
+  font-weight: 600;
+}
+.h-number .h-change.down {
+  color: var(--bad);
+}
+.h-number .h-change.up {
+  color: var(--good);
+}
+.h-number .h-change.none {
+  font-weight: 400;
+  color: var(--ink2);
+}
+.h-number .h-start {
+  font-size: 16px;
+  color: var(--ink2);
+}
 
 /* A section: its label at the left, its body at the right. */
 .h-sec {
@@ -261,8 +279,23 @@
   padding: 10px 14px 10px 18px;
   border-left-color: var(--accent);
 }
-.h-harness .nh .h-when {
-  margin-left: auto;
+
+/* A face: the agent's picture, and a green dot at its foot while it is in a turn. */
+.h-face {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  line-height: 0;
+}
+.h-live {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--good);
+  box-shadow: 0 0 0 2px var(--bg);
 }
 
 /* Nothing waits. */
@@ -337,6 +370,13 @@
 .h-closed a {
   color: var(--ink);
 }
+.h-closed b {
+  font-weight: 600;
+  color: var(--ink2);
+}
+.h-closed a.h-closing {
+  color: var(--ink2);
+}
 .h-said {
   display: flex;
   align-items: center;
@@ -350,6 +390,132 @@
   margin: 2px 0;
 }
 
+/* The work: one row for a line of work. Only the mark has colour. */
+.w-list {
+  margin: -8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.w-list li + li {
+  border-top: 1px solid var(--line);
+}
+.w-row {
+  display: grid;
+  grid-template-columns: 152px minmax(0, 1fr) auto minmax(0, 14.5rem) 8px;
+  grid-template-areas: 'state name faces last go';
+  align-items: center;
+  gap: 4px 16px;
+  width: 100%;
+  min-height: 49px;
+  padding: 8px 4px 8px 0;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.w-row:hover {
+  background: var(--raise);
+}
+.w-state {
+  grid-area: state;
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.w-dropped .w-state,
+.w-quiet .w-state {
+  color: var(--muted);
+}
+.w-mark {
+  flex: none;
+  width: 9px;
+  height: 9px;
+}
+.w-needs .w-mark,
+.w-working .w-mark {
+  border-radius: 50%;
+  background: var(--good);
+}
+.w-needs .w-mark {
+  background: var(--turn);
+}
+.w-found .w-mark {
+  width: 8px;
+  height: 8px;
+  background: var(--good);
+  transform: rotate(45deg);
+}
+.w-dropped .w-mark {
+  height: 2px;
+  background: var(--muted);
+}
+.w-quiet .w-mark,
+.w-unfinished .w-mark {
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+}
+.w-name {
+  grid-area: name;
+  min-width: 0;
+  font: 600 17px/1.3 var(--head);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.w-dropped .w-name,
+.w-quiet .w-name {
+  color: var(--ink2);
+}
+.w-faces {
+  grid-area: faces;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.w-more {
+  font-size: 13px;
+  color: var(--muted);
+}
+.w-last {
+  grid-area: last;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.w-last b {
+  font-weight: 600;
+  color: var(--ink2);
+}
+.w-go {
+  grid-area: go;
+  width: 7px;
+  height: 7px;
+  border-top: 1.5px solid var(--muted);
+  border-right: 1.5px solid var(--muted);
+  transform: rotate(45deg);
+}
+.w-go.down {
+  transform: translateY(-2px) rotate(135deg);
+}
+.w-none {
+  font-size: 16px;
+  color: var(--ink2);
+}
+.w-early {
+  font-size: 14px;
+  color: var(--muted);
+}
+
 /* At 390 px: one column, the labels above their sections, and an item in one line on two. */
 @media (max-width: 600px) {
   .h-question {
@@ -360,6 +526,29 @@
   }
   .h-number span {
     flex-basis: 100%;
+  }
+  /* The change stays beside the number. */
+  .h-number .h-change {
+    flex-basis: auto;
+  }
+  /* A row on three lines: the state and the faces, the name, then who posted last. */
+  .w-row {
+    grid-template-columns: minmax(0, 1fr) auto 8px;
+    grid-template-areas:
+      'state faces go'
+      'name name go'
+      'last last go';
+    gap: 2px 12px;
+    padding: 12px 4px 12px 0;
+  }
+  .w-name {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .w-last {
+    text-align: left;
   }
   .h-sec {
     grid-template-columns: minmax(0, 1fr);

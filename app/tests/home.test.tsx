@@ -12,6 +12,7 @@ import type {
   Deliverable,
   HeadlineView,
   LabView,
+  MeasureView,
   Missed,
   Post,
   PostRequest,
@@ -21,6 +22,7 @@ import type {
 } from '../src/api/types.ts';
 import {
   ageLine,
+  closedHeading,
   closedSentence,
   closing,
   firstSentence,
@@ -29,6 +31,7 @@ import {
   soFarLine,
   spentWords,
   tokenCount,
+  uncut,
 } from '../src/model/home.ts';
 import type { NeedItem } from '../src/model/home.ts';
 import { personAnswer } from '../src/model/posts.ts';
@@ -127,26 +130,30 @@ function missed(id: string, changes: Partial<Missed> = {}): Missed {
   };
 }
 
-function headline(changes: Partial<NonNullable<HeadlineView['measure']>> = {}): HeadlineView {
+function measure(changes: Partial<MeasureView> = {}): MeasureView {
+  return {
+    post: 'p-30',
+    thread: 't-3',
+    by: 'agent-2',
+    label: 'Account value',
+    value: '397.6',
+    unit: '$',
+    as_of: at(-720),
+    rerun_by: [],
+    rerun_failed_by: [],
+    standing: 'open',
+    ...changes,
+  };
+}
+
+function headline(changes: Partial<MeasureView> = {}): HeadlineView {
   return {
     label: 'Account value',
     post: 'p-2',
     named_by: 'person',
     named_at: at(-900),
     why: '',
-    measure: {
-      post: 'p-30',
-      thread: 't-3',
-      by: 'agent-2',
-      label: 'Account value',
-      value: '397.6',
-      unit: '$',
-      as_of: at(-720),
-      rerun_by: [],
-      rerun_failed_by: [],
-      standing: 'open',
-      ...changes,
-    },
+    measure: measure(changes),
   };
 }
 
@@ -307,6 +314,8 @@ describe('the top of the first screen', () => {
     );
     assert.deepEqual(numberLine(headline({ as_of: at(-29) }), NOW), {
       value: '$397.60',
+      change: null,
+      start: null,
       checked: 'checked just now',
     });
     assert.equal(numberLine(headline({ as_of: at(-30) }), NOW)?.checked, 'last checked 30 min ago');
@@ -318,11 +327,57 @@ describe('the top of the first screen', () => {
       page(lab({ headline_number: { ...headline(), measure: null } })).includes('h-number'),
       false,
     );
-    // The start, the change since the start, and the milestone are not in the product yet.
+    // An older server sends no first report, so the line has no start and no change. No milestone is in the
+    // product yet.
     const html = page(lab({ headline_number: headline() }));
     for (const word of ['since the start', 'It began at', 'milestone']) {
       assert.equal(html.includes(word), false, word);
     }
+  });
+
+  it('says how the number moved since its first report, in three forms, and where it began', () => {
+    const first = measure({ post: 'p-12', value: '400', as_of: at(-960) });
+    const down = page(lab({ headline_number: { ...headline(), first, change: '-2.40' } }));
+    assert.ok(
+      down.includes(
+        '<p class="h-number"><b>$397.60</b><span class="h-change down">down $2.40 since the start</span><span class="h-start">It began at $400.</span><span>last checked 12 h ago</span></p>',
+      ),
+    );
+    const up = numberLine({ ...headline({ value: '412.4' }), first, change: '12.4' }, NOW);
+    assert.deepEqual(up?.change, { text: 'up $12.40 since the start', way: 'up' });
+    const same = numberLine({ ...headline({ value: '400' }), first, change: '0.00' }, NOW);
+    assert.deepEqual(same?.change, { text: 'no change since the start', way: 'none' });
+    // A number without a unit, and a change below 1.
+    const plain = numberLine(
+      {
+        ...headline({ value: '0.61', unit: '' }),
+        first: measure({ post: 'p-12', value: '0.6', unit: '' }),
+        change: '0.01',
+      },
+      NOW,
+    );
+    assert.equal(plain?.change?.text, 'up 0.01 since the start');
+    assert.equal(plain?.start, 'It began at 0.6.');
+  });
+
+  it('shows where the number began and no change when the two reports have different units', () => {
+    const first = measure({ post: 'p-12', value: '400', unit: 'USD' });
+    const line = numberLine({ ...headline(), first, change: null }, NOW);
+    assert.equal(line?.change, null);
+    assert.equal(line?.start, 'It began at 400 USD.');
+    const html = page(lab({ headline_number: { ...headline(), first, change: null } }));
+    assert.equal(html.includes('since the start'), false);
+    assert.ok(html.includes('<span class="h-start">It began at 400 USD.</span>'));
+  });
+
+  it('says “not checked since the start” while the first report is the only one', () => {
+    const only = headline({ value: '400', as_of: at(-6) });
+    const html = page(lab({ headline_number: { ...only, first: only.measure, change: '0' } }));
+    assert.ok(
+      html.includes(
+        '<p class="h-number"><b>$400</b><span class="h-change none">no change since the start</span><span class="h-start">It began at $400.</span><span>not checked since the start</span></p>',
+      ),
+    );
   });
 
   it('opens the plan beside the page, and “Close” closes it', () => {
@@ -470,25 +525,76 @@ describe('Needs you', () => {
     assert.equal(html.includes('See what closed'), false);
   });
 
-  it('counts the questions that closed without an answer and opens the list of them', () => {
-    const html = page(
-      lab({ missed: Array.from({ length: 25 }, (_, n) => missed(`p-${String(n + 1)}`)) }),
+  it('counts what closed without an answer since the person last wrote or answered, and opens the list of it all', () => {
+    // 25 closed after the person's newest post, 12 h ago, and 3 before it.
+    const after = Array.from({ length: 25 }, (_, n) =>
+      missed(`p-${String(n + 100)}`, { ended_at: at(-60 - n) }),
     );
+    const before = Array.from({ length: 3 }, (_, n) =>
+      missed(`p-${String(n + 10)}`, { ended_at: at(-800 - n) }),
+    );
+    const given = lab({ missed: [...after, ...before], person_wrote_at: at(-720) });
+    const html = page(given);
     assert.ok(
       html.includes(
-        '<p>25 questions closed without your answer. The lab went on without them.</p><button type="button" class="linkbtn h-link">See what closed</button>',
+        '<p>25 questions closed without your answer since you last wrote or answered, 12 h ago. The lab went on without them.</p><button type="button" class="linkbtn h-link">See what closed</button>',
       ),
     );
+    // The list holds everything that closed, so its heading counts all of it. "See what closed" opens it.
+    const opened = live([
+      {
+        render: () => Home({ api: {} as Api, data: data(given), now: NOW }),
+        then: (tree) => {
+          const needs = tree.find((element) => 'onClosed' in element.props);
+          assert.ok(needs);
+          (needs.props['onClosed'] as () => void)();
+        },
+      },
+      { render: () => Home({ api: {} as Api, data: data(given), now: NOW }) },
+    ]);
+    assert.ok(opened.includes('<h2>28 questions closed without your answer</h2>'));
+    assert.equal(opened.split('<li>').length - 1, 28);
     assert.equal(
-      closedSentence(1, lab()),
-      '1 question closed without your answer. The lab went on without it.',
+      closedSentence(lab({ missed: [missed('p-4')], person_wrote_at: at(-180) }), NOW),
+      '1 question closed without your answer since you last wrote or answered, 3 h ago. The lab went on without it.',
     );
+    // Nothing closed after the person's newest post.
+    assert.equal(closedSentence(lab({ missed: before, person_wrote_at: at(-720) }), NOW), null);
+    assert.equal(
+      page(lab({ missed: before, person_wrote_at: at(-720) })).includes('See what closed'),
+      false,
+    );
+    assert.equal(closedSentence(lab(), NOW), null);
+  });
+
+  it('counts everything that closed in a lab that ended, and from a server that does not say when the person wrote', () => {
+    const all = [missed('p-4'), missed('p-5'), missed('p-6')];
     // A lab that ended did not go on.
     assert.equal(
-      closedSentence(3, lab({ out_of_time: true })),
+      closedSentence(lab({ missed: all, out_of_time: true, person_wrote_at: at(-60) }), NOW),
       '3 questions closed without your answer.',
     );
-    assert.equal(closedSentence(0, lab()), null);
+    assert.equal(
+      closedSentence(lab({ missed: all }), NOW),
+      '3 questions closed without your answer. The lab went on without them.',
+    );
+  });
+
+  it('says “questions” only for questions, and “requests” for actions and permissions', () => {
+    const action = missed('p-7', { kind: 'approval', what: 'Asks you to allow an action' });
+    const permission = missed('p-8', { kind: 'approval', what: 'Asks to run a command' });
+    assert.equal(
+      closedSentence(lab({ missed: [missed('p-4'), missed('p-5'), action, permission] }), NOW),
+      '2 questions and 2 requests closed without your answer. The lab went on without them.',
+    );
+    assert.equal(
+      closedSentence(lab({ missed: [action], person_wrote_at: at(-720) }), NOW),
+      '1 request closed without your answer since you last wrote or answered, 12 h ago. The lab went on without it.',
+    );
+    assert.equal(
+      closedHeading([missed('p-4'), action]),
+      '1 question and 1 request closed without your answer',
+    );
   });
 
   it('lists what closed with who asked and when, its first sentence, and when it closed', () => {
@@ -507,6 +613,43 @@ describe('Needs you', () => {
     assert.ok(html.includes('<p class="h-dim">Closed 2 h 55 min ago with no answer.</p>'));
     assert.ok(html.indexOf('p-4') < html.indexOf('p-3'));
     assert.ok(html.includes('<b>Finch</b>'));
+  });
+
+  it('shows the asker’s closing words as its own, linked to the post, and cut where the board’s mark begins', () => {
+    const words =
+      'No answer came in time, so I left the three bids on paper and moved on to the SOFR ladder.';
+    const long = `${'The book moved before noon. '.repeat(11)}So the bids`;
+    const html = renderToStaticMarkup(
+      <WhatClosed
+        lab={lab({
+          missed: [
+            missed('p-4', {
+              closing: { id: 'p-41', thread: 't-2', author: 'agent-1', text: words },
+            }),
+            missed('p-5', {
+              agent: 'agent-2',
+              closing: {
+                id: 'p-52',
+                thread: 't-7',
+                author: 'agent-2',
+                text: `${long.slice(0, 300)}… [cut: 412 characters, \`thread\` shows all of it]`,
+              },
+            }),
+          ],
+        })}
+        now={NOW}
+      />,
+    );
+    assert.ok(
+      html.includes(
+        `<p class="h-dim">Closed 2 h 55 min ago. <b>Coordinator</b>: <a class="h-closing" href="#/thread/t-2/p-41">${words}</a></p>`,
+      ),
+    );
+    assert.ok(
+      html.includes(`<a class="h-closing" href="#/thread/t-7/p-52">${long.slice(0, 300)}…</a>`),
+    );
+    assert.equal(html.includes('[cut:'), false);
+    assert.equal(uncut('Plain words.'), 'Plain words.');
   });
 
   it('shows an agent’s ask with its choices as buttons, its own-words link, and its end', () => {
@@ -730,10 +873,47 @@ describe('Needs you', () => {
     const harness = page(lab(), [permission]);
     assert.ok(harness.includes('<span class="kind">Permission request</span>'));
     assert.ok(harness.includes('kalshi orders list --paper'));
-    // A press on an answer only picks it. "Send answer" sends it.
+    // A press on an answer only picks it. "Send answer" sends it. The card is the Needs page's own.
     assert.ok(harness.includes('<button type="button" aria-pressed="false">Allow once</button>'));
     assert.ok(harness.includes('disabled="">Send answer</button>'));
-    assert.ok(harness.includes('<span class="h-pill">waits until you answer</span>'));
+    assert.ok(harness.includes('<span class="wait">Waiting 3 min</span>'));
+  });
+
+  it('answers a request of a harness with the Needs page’s card, and shows the person’s answer after it', async () => {
+    const permission = {
+      ...postView(ask('p-10', 'agent-2', ['Allow once', 'Reject'], 'permission')),
+      at: at(-3),
+    };
+    const { api, posted } = recorder();
+    const answers: Answered[] = [];
+    let sent: Promise<void> = Promise.resolve();
+    const props = {
+      ...needsYou(lab(), [permission]),
+      api,
+      onAnswered: (answer: Answered) => answers.push(answer),
+    };
+    live([
+      {
+        render: () => NeedsYou(props),
+        then: (tree) => {
+          // The item in full, and the card that it renders, which holds no state of its own.
+          const full = tree.find(
+            (element) => 'need' in element.props && !('onOpen' in element.props),
+          );
+          assert.ok(full && typeof full.type === 'function');
+          const card = (full.type as (given: unknown) => Rendered)(full.props);
+          const onAnswer = card.props['onAnswer'] as (
+            choice: string | null,
+            words: string,
+          ) => Promise<void>;
+          sent = onAnswer('Allow once', '');
+        },
+      },
+      { render: () => NeedsYou(props) },
+    ]);
+    await sent;
+    assert.deepEqual(posted, [personAnswer(permission.post, 'Allow once', '')]);
+    assert.deepEqual(answers, [{ post: 'p-10', name: 'Finch', text: 'Allow once' }]);
   });
 
   it('shows an allowance that stopped its holder first', () => {
@@ -770,6 +950,15 @@ describe('Needs you', () => {
     assert.equal(html.includes('Codex'), false);
     assert.equal(html.includes('gpt-6.2'), false);
     assert.equal(html.includes('agent-2'), false);
+    // The Needs page's card for a request of a harness shows the label of the seat beside a name. Here it does not.
+    const permission = {
+      ...postView(ask('p-10', 'agent-2', ['Allow once', 'Reject'], 'permission')),
+      at: at(-3),
+    };
+    const card = page(lab(), [permission]);
+    assert.ok(card.includes('>Finch</button>'));
+    assert.equal(card.includes('Codex'), false);
+    assert.equal(card.includes('gpt-6.2'), false);
   });
 });
 
