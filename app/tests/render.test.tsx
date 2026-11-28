@@ -686,6 +686,76 @@ describe('an opened thread', () => {
     assert.ok(html.includes('>Post</button>'));
   });
 
+  it('says under the box who sees the person’s comment, from the agents that the server lists', () => {
+    const box = (
+      view: Partial<ThreadView>,
+      more: Partial<Parameters<typeof Turns>[0]> = {},
+    ): string =>
+      renderToStaticMarkup(
+        <Turns
+          view={{
+            thread: { id: 't-1', title: 'A', opened_by: 'agent-1' },
+            watching: false,
+            members: [],
+            posts: [postView(result('p-1'))],
+            ...view,
+          }}
+          agents={agents}
+          needs={[]}
+          question={null}
+          reruns={[]}
+          seats={0}
+          now={new Date('2026-11-06T14:26:00Z')}
+          onRerun={() => Promise.resolve()}
+          onSend={() => Promise.resolve()}
+          {...more}
+        />,
+      );
+    // The agents on the thread see it: its team, and an agent that watches it from outside the team.
+    assert.ok(box({ person_reaches: ['agent-1'] }).includes('Agent 1 sees it.'));
+    assert.ok(
+      box({ person_reaches: ['agent-1', 'agent-2'] }).includes('Agent 1 and Agent 2 see it.'),
+    );
+    // With nobody on the thread, every agent sees it, and an agent on call does not.
+    const nobody = 'Nobody works on this thread or watches it, so every agent sees it.';
+    assert.ok(box({ person_reaches: [] }).includes(nobody));
+    const called = agents.map((view) =>
+      view.agent.id === 'agent-2' ? { ...view, on_call: true } : view,
+    );
+    assert.ok(
+      box({ person_reaches: [] }, { agents: called }).includes(
+        'Nobody works on this thread or watches it, so every agent that is not on call sees it.',
+      ),
+    );
+    // An agent on call that is on the thread sees it as the others there do.
+    assert.ok(
+      box({ person_reaches: ['agent-1', 'agent-2'] }, { agents: called }).includes(
+        'Agent 1 and Agent 2 see it.',
+      ),
+    );
+    // A comment ends a close, and the agents get it later while the lab is out of time.
+    assert.ok(
+      box({ person_reaches: ['agent-1'] }, { state: 'closed', done: true }).includes(
+        'Agent 1 sees it. It opens the lab again.',
+      ),
+    );
+    assert.ok(
+      box({ person_reaches: ['agent-1'] }, { stops: { out_of_time: true } }).includes(
+        'Agent 1 sees it. The lab is out of time: the agents get the post when the lab has time again.',
+      ),
+    );
+    // A side thread and the thread of a deliverable's offers keep their own hints.
+    const side = box({ members: ['agent-1', 'agent-2'] }, { done: true });
+    assert.ok(side.includes('The members of this side thread get your reply. It does not open'));
+    const offers = box({
+      thread: { id: 't-2', title: 'Deliverable d-1', opened_by: 'agent-1', deliverable: 'd-1' },
+      person_reaches: ['agent-1'],
+    });
+    assert.ok(offers.includes('Your post goes to Agent 1: the agents that offered files here'));
+    // The old hint, which said that a thread with no watcher sends the comment to every agent, is gone.
+    assert.equal(html.includes('When nobody watches it'), false);
+  });
+
   it('links a post to the posts that it builds on and that build on it', () => {
     assert.ok(
       html.includes(
@@ -2159,7 +2229,7 @@ describe('the lab page', () => {
     // A thread that is no side thread says neither.
     const other = wall('t-2', none, thread('t-2', 'agent-1', []));
     assert.equal(other.includes('A side thread between'), false);
-    assert.ok(other.includes('When nobody watches it, every agent does.'));
+    assert.ok(other.includes('so every agent sees it.'));
   });
 
   it('shows on a side thread’s line what is open in it, and says what a reply does in a lab that is done', () => {
