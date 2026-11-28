@@ -444,11 +444,13 @@ class Lab:
         board = await self._commit(build)
         return board.posts[-1]
 
-    async def decide_action(self, action_id: PostId, *, yes: bool) -> ActionDecided:
+    async def decide_action(self, action_id: PostId, *, yes: bool | None, words: str = '') -> ActionDecided:
         """
         Record the person's answer to an action that waits for them, with the person's reply to it, and return it.
 
-        The reply is a post of the person that replies to the action, so its author hears the answer.
+        The reply is a post of the person that replies to the action, so its author hears the answer. Its headline
+        is Verifold's line for the answer, and its body is the person's `words`. `yes` is the person's press, and
+        `None` means none: the words alone are the answer, and the record keeps a no.
 
         Raises:
             RejectedEvent: The action waits for no answer, or its offer ended, as `check_decided` says.
@@ -457,13 +459,12 @@ class Lab:
         entry = self._board.post(action_id)
         if entry is None or not isinstance(entry.post, Action):
             raise RejectedEvent(f'Post {action_id} is no action.')
-        said = PostRequest(
-            kind='message', text=ACTION_YES if yes else ACTION_NO, thread=entry.post.thread, reply_to=action_id
-        )
+        line = ACTION_WORDS if yes is None else ACTION_YES if yes else ACTION_NO
+        said = PostRequest(kind='message', text=line, body=words, thread=entry.post.thread, reply_to=action_id)
         board = await self._commit(
             _add_post(said, PERSON, ()),
             lambda board, seq, at: ActionDecided(
-                seq=seq, at=at, action=action_id, yes=yes, post=board.posts[-1].post.id
+                seq=seq, at=at, action=action_id, yes=yes is True, post=board.posts[-1].post.id
             ),
         )
         return board.action_decisions[-1]
@@ -1380,17 +1381,20 @@ class Lab:
         self,
         request_id: PostId,
         *,
-        yes: bool,
+        yes: bool | None,
         minutes: int | None = None,
+        words: str = '',
         adds: Adds | None = None,
     ) -> RequestAnswered:
         """
         Record the person's answer to a request of the coordinator for a move, and with a yes make the move.
 
         The person's answer is also a post of the person that replies to the request, so the coordinator hears it
-        as it hears the person's other words in the conversation. With a yes, the events of the move follow the
-        answer in the same step, so that either all of it is in the record or none of it is. `minutes` gives
-        another amount than the request names, for a request for more time.
+        as it hears the person's other words in the conversation. Its headline is Verifold's line for the answer,
+        and its body is the person's `words`. `yes` is the person's press, and `None` means none: the words alone
+        are the answer, and the record keeps a no. With a yes, the events of the move follow the answer in the same
+        step, so that either all of it is in the record or none of it is. `minutes` gives another amount than the
+        request names, for a request for more time.
 
         Raises:
             RejectedEvent: The post is no request that can take this answer, or the move cannot be made any more.
@@ -1400,9 +1404,10 @@ class Lab:
         board = self._board
         entry = board.post(request_id)
         request = entry.post if entry and isinstance(entry.post, MoveRequest) else None
-        builds: tuple[Build, ...] = (_answered(request_id, PERSON, yes=yes, minutes=minutes),)
+        builds: tuple[Build, ...] = (_answered(request_id, PERSON, yes=yes is True, minutes=minutes),)
         if request:
-            said = PostRequest(kind='answer', text=YES if yes else NO, thread=request.thread, reply_to=request_id)
+            line = WORDS if yes is None else YES if yes else NO
+            said = PostRequest(kind='answer', text=line, body=words, thread=request.thread, reply_to=request_id)
             builds = (_add_post(said, PERSON, ()), *builds)
         if not yes or request is None:
             await self._commit(*builds)
@@ -1499,11 +1504,16 @@ REVISED_BY_DESK: Final = 'The desk revised the question for the person: '
 
 YES: Final = 'Yes'
 NO: Final = 'Not now'
-"""The person's answer to a request for a move, as the conversation shows it."""
+WORDS: Final = 'The person answered in words only and did not say yes.'
+"""
+The headline of the person's answer to a request for a move, as the conversation shows it. The person's own words
+are its body. No word of the person stands in the headline, so no words can read as a yes there.
+"""
 
 ACTION_YES: Final = 'The person said yes to this action.'
 ACTION_NO: Final = 'The person said no to this action.'
-"""The person's reply to an action that waited for them, which its author hears."""
+ACTION_WORDS: Final = 'The person answered in words only and did not say yes to this action.'
+"""The headline of the person's reply to an action that waited for them, which its author hears, as `WORDS` says."""
 
 
 STATED: Final = 'The person stated a deliverable, {id}: '

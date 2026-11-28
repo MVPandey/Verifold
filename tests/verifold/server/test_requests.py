@@ -20,7 +20,7 @@ from verifold.protocol.moves import (
     SettingMove,
     TimeMove,
 )
-from verifold.protocol.posts import Answer, Message, MoveRequest
+from verifold.protocol.posts import MAX_BODY, Answer, Message, MoveRequest
 from verifold.protocol.settings import AtExit, AtTimeLimit
 from verifold.runner.messages import start_message
 from verifold.runner.permissions import ask_the_person
@@ -29,7 +29,7 @@ from verifold.server.activity import Activity
 from verifold.server.app_api import app_api
 from verifold.server.errors import HasLeft, OutOfTime, SetupRejected
 from verifold.server.join import join_server
-from verifold.server.lab import Build, Lab
+from verifold.server.lab import NO, WORDS, YES, Build, Lab
 from verifold.server.member import Member
 from verifold.society.attention import update
 from verifold.society.errors import RejectedEvent
@@ -148,6 +148,67 @@ async def test_a_no_is_recorded_and_makes_no_move(led: Lab, record_file: RecordF
     assert update(led.board, 'ada', seen).posts[0].post.text == 'Not now'
     with pytest.raises(RejectedEvent, match='p-9 is no request for a move'):
         await led.answer_request('p-9', yes=True)
+
+
+async def test_the_persons_words_go_with_a_yes_or_a_no_and_the_coordinator_reads_them_as_the_persons(
+    led: Lab,
+) -> None:
+    ends_at = led.board.ends_at
+    assert ends_at is not None
+    more = await led.request(MORE, 'The depth run needs it.', '', 'ada')
+    removal = await led.request(RemoveMove(agent='bo'), 'Bo repeats the same run.', '', 'ada')
+    ada = Member(led, 'ada')
+
+    yes = await led.answer_request(more.post.id, yes=True, minutes=30, words='Thirty is enough.\n\nThen stop.')
+    no = await led.answer_request(removal.post.id, yes=False, words='Bo checks the runs.')
+
+    assert (yes.yes, yes.minutes, no.yes) == (True, 30, False)
+    assert (led.board.ends_at, led.board.gone('bo')) == (ends_at + timedelta(minutes=30), None)
+    # Each answer is the person's post: Verifold's line is its headline, and the person's words are its body.
+    lines = [(line.author, line.kind, line.reply_to, line.text, line.body) for line in ada.news().for_you]
+    assert lines == [
+        ('person', 'answer', more.post.id, YES, 'Thirty is enough.\n\nThen stop.'),
+        ('person', 'answer', removal.post.id, NO, 'Bo checks the runs.'),
+    ]
+
+
+async def test_words_alone_are_no_yes_and_the_coordinator_can_ask_again(led: Lab, record_file: RecordFile) -> None:
+    ends_at = led.board.ends_at
+    asked = await led.request(MORE, 'More time.', '', 'ada')
+    seen = led.board.seq
+
+    answered = await led.answer_request(asked.post.id, yes=None, words='Yes, after the depth run ends.')
+
+    # Only a press is a yes. Words that read as a yes make no move, and the record keeps a no.
+    assert (answered.yes, answered.minutes, led.board.ends_at) == (False, None, ends_at)
+    assert kinds(led, record_file, seen) == [Posted, RequestAnswered]
+    reply = update(led.board, 'ada', seen).posts[0].post
+    assert (reply.author, reply.text, reply.body) == ('person', WORDS, 'Yes, after the depth run ends.')
+    assert needs_person(led.board) == ()
+    # A second answer decides nothing and records nothing, also the person's words.
+    with pytest.raises(RejectedEvent, match='has its answer already'):
+        await led.answer_request(asked.post.id, yes=True, words='Now it is a yes.')
+    assert len(record_file.read()) == seen + 2
+    again = await led.request(MORE, 'The depth run ended.', '', 'ada')
+    assert [item.post.id for item in needs_person(led.board)] == [again.post.id]
+
+
+async def test_words_alone_leave_the_permission_request_waiting_as_a_no_does(led: Lab) -> None:
+    seq = led.board.seq
+    deciding = asyncio.create_task(ask_the_person(Member(led, 'bo'), COMMAND))
+    await led.wait_for_change(seq)
+    ask = led.board.posts[-1].post
+    asked = await led.request(PermissionMove(ask=ask.id, option='once'), 'It only reads.', '', 'ada')
+
+    await led.answer_request(asked.post.id, yes=None, words='Allow it.')
+    # A short sleep shows that the harness gets no answer.
+    await asyncio.sleep(0.05)
+
+    assert not deciding.done()
+    assert [item.post.id for item in needs_person(led.board)] == [ask.id]
+    again = await led.request(PermissionMove(ask=ask.id, option='once'), 'It reads the logs only.', '', 'ada')
+    assert again.post.id in [item.post.id for item in needs_person(led.board)]
+    deciding.cancel()
 
 
 async def test_with_a_power_the_move_takes_effect_with_the_request_and_without_it_does_not(
@@ -624,6 +685,46 @@ async def test_the_person_reads_the_conversation_switches_powers_and_answers_req
     ]
     power = next(power for power in done['powers'] if power['power'] == 'time')
     assert (power['on'], power['used'], power['since'] is not None) == (True, 1, True)
+
+
+async def test_the_person_answers_with_words_and_the_server_refuses_an_answer_without_a_press_or_words(
+    led: Lab, record_file: RecordFile
+) -> None:
+    api = app_api(Host(led), Activity(), SecretStr('secret'))  # ty: ignore[invalid-argument-type]
+    first = await led.request(MORE, 'More time.', '', 'ada')
+    second = await led.request(MORE, 'Even more.', '', 'ada')
+    third = await led.request(MORE, 'Much more.', '', 'ada')
+    seen = led.board.seq
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=api), base_url='http://lab', headers={'Authorization': 'Bearer secret'}
+    ) as client:
+        nothing = await client.post(f'/requests/{first.post.id}', json={})
+        blank = await client.post(f'/requests/{first.post.id}', json={'yes': None, 'words': ' \n\t '})
+        long = await client.post(f'/requests/{first.post.id}', json={'words': 'x' * (MAX_BODY + 1)})
+        timed = await client.post(f'/requests/{first.post.id}', json={'words': 'Take 30.', 'minutes': 30})
+        refused = led.board.seq
+        yes = await client.post(f'/requests/{first.post.id}', json={'yes': True, 'words': '  Go.  '})
+        no = await client.post(f'/requests/{second.post.id}', json={'yes': False, 'words': '   '})
+        whole = await client.post(f'/requests/{third.post.id}', json={'words': 'w' * MAX_BODY})
+        again = await client.post(f'/requests/{third.post.id}', json={'words': 'Wait.'})
+
+    assert (nothing.status_code, blank.status_code, long.status_code) == (422, 422, 422)
+    assert 'An answer has a yes, a no, or words of your own.' in nothing.json()['detail'][0]['msg']
+    assert (timed.status_code, timed.json()['detail']) == (
+        400,
+        "Only the person's yes to a request for more time names minutes.",
+    )
+    assert refused == seen
+    assert (yes.status_code, no.status_code, whole.status_code) == (200, 200, 200)
+    replies = [entry.post for entry in led.board.posts if entry.post.author == 'person']
+    assert [(post.reply_to, post.text, post.body) for post in replies] == [
+        (first.post.id, YES, 'Go.'),
+        (second.post.id, NO, ''),
+        (third.post.id, WORDS, 'w' * MAX_BODY),
+    ]
+    assert [answered.yes for answered in led.board.answers] == [True, False, False]
+    assert (again.status_code, again.json()['detail']) == (400, f'The request {third.post.id} has its answer already.')
+    assert len(record_file.read()) == led.board.seq == seen + 7
 
 
 async def test_the_conversation_names_the_permission_requests_that_its_requests_decide(led: Lab) -> None:

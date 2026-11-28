@@ -405,8 +405,11 @@ def _coordinator_routes(api: FastAPI, host: Host, authorized: params.Depends) ->
     @api.post('/requests/{post_id}', dependencies=[authorized])
     async def answer_request(post_id: PostId, answer: RequestAnswer) -> ConversationView:
         # A yes makes the move as the person's own: the same events that the person's own move records.
+        # Only a press is a yes. Words alone make no move, and the record keeps a no.
         lab = _lab(host)
-        await lab.answer_request(post_id, yes=answer.yes, minutes=answer.minutes, adds=host.add_seat)
+        await lab.answer_request(
+            post_id, yes=answer.yes, minutes=answer.minutes, words=answer.words, adds=host.add_seat
+        )
         return conversation_view(lab.board)
 
     @api.post('/requests/{post_id}/minutes', dependencies=[authorized])
@@ -535,9 +538,9 @@ def _allowance_routes(api: FastAPI, host: Host, activity: Activity, authorized: 
 
     @api.post('/actions/{post_id}/decision', dependencies=[authorized])
     async def decide_action(post_id: PostId, answer: ActionAnswer) -> LabView:
-        # The answer is also the person's reply to the action, so its author hears it.
+        # The answer is also the person's reply to the action, so its author hears it. Only a press is a yes.
         lab = _lab(host)
-        await lab.decide_action(post_id, yes=answer.yes)
+        await lab.decide_action(post_id, yes=answer.yes, words=answer.words)
         return _view_of(lab, activity)
 
 

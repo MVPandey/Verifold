@@ -47,14 +47,20 @@ from verifold.runner.messages import (
 from verifold.server.join import DESK_READS, DESK_TOOLS, INSTRUCTIONS, join_server
 from verifold.server.lab import (
     ACCEPTED,
+    ACTION_NO,
+    ACTION_WORDS,
+    ACTION_YES,
     CHANGED,
     CHANGED_FOR_PERSON,
+    NO,
     REMOVED,
     REMOVED_FOR_PERSON,
     REVISED_BY_DESK,
     STATED,
     STATED_FOR_PERSON,
     TAKEN_BACK,
+    WORDS,
+    YES,
     Lab,
 )
 from verifold.server.member import Member
@@ -194,6 +200,18 @@ def messages() -> dict[str, str]:
                 ('accepted', ACCEPTED),
                 ('taken back', TAKEN_BACK),
                 ('thread', OFFERS_TITLE),
+            )
+        },
+        # The headline of the person's answer to a request or an action is Verifold's. The person's words are its body.
+        **{
+            f'answer {name}': text
+            for name, text in (
+                ('yes to a request', YES),
+                ('no to a request', NO),
+                ('words to a request', WORDS),
+                ('yes to an action', ACTION_YES),
+                ('no to an action', ACTION_NO),
+                ('words to an action', ACTION_WORDS),
             )
         },
         'start with a seat': start_message(

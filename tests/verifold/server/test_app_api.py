@@ -34,7 +34,7 @@ from verifold.protocol.events import Posted, TurnSummary
 from verifold.protocol.ids import PERSON
 from verifold.protocol.join import ActRequest, FileText, PostRequest
 from verifold.protocol.moves import AddSeat
-from verifold.protocol.posts import Ask, FileEvidence, Message, Objection, PermissionShown, Result
+from verifold.protocol.posts import MAX_BODY, Ask, FileEvidence, Message, Objection, PermissionShown, Result
 from verifold.protocol.settings import Settings
 from verifold.protocol.usage import DiskUse, LimitWindow, SeatLimits, Usage
 from verifold.server import status as status_module
@@ -42,7 +42,7 @@ from verifold.server.activity import Activity
 from verifold.server.app_api import _changes, _lab_view, app_api
 from verifold.server.errors import LabExists, NoLab, SetupRejected
 from verifold.server.join import join_server
-from verifold.server.lab import Build, Lab
+from verifold.server.lab import ACTION_NO, ACTION_WORDS, ACTION_YES, Build, Lab
 from verifold.server.member import Member
 from verifold.society import board as board_module
 from verifold.society.board import Board
@@ -1481,6 +1481,39 @@ async def test_the_person_confirms_an_allowance_answers_an_action_pauses_actions
     assert paused.actions_paused is not None
     assert ended.allowances[0].state == 'ended'
     assert unknown.status_code == 400
+
+
+async def test_the_person_answers_an_action_with_words_and_the_server_refuses_one_without_a_press_or_words(
+    lab: Lab, client: httpx2.AsyncClient
+) -> None:
+    await lab.set_acting('bo', acting=True)
+    ends = lab.now() + timedelta(hours=1)
+    bo = Member(lab, 'bo')
+    first, second, third = [
+        await bo.act(ActRequest(what=f'Buy {size}', cost=40, undoable=False, rests_on=('p-1',), offer_ends=ends))
+        for size in (100, 200, 300)
+    ]
+    seen = lab.board.seq
+    nothing = await client.post(f'/actions/{first.action}/decision', json={})
+    blank = await client.post(f'/actions/{first.action}/decision', json={'words': '  \n '})
+    long = await client.post(f'/actions/{first.action}/decision', json={'words': 'x' * (MAX_BODY + 1)})
+    refused = lab.board.seq
+    yes = await client.post(f'/actions/{first.action}/decision', json={'yes': True, 'words': ' Once. '})
+    no = await client.post(f'/actions/{second.action}/decision', json={'yes': False, 'words': ''})
+    alone = await client.post(f'/actions/{third.action}/decision', json={'yes': None, 'words': 'Fine by me.'})
+    again = await client.post(f'/actions/{third.action}/decision', json={'yes': True})
+
+    assert (nothing.status_code, blank.status_code, long.status_code, refused) == (422, 422, 422, seen)
+    assert (yes.status_code, no.status_code, alone.status_code) == (200, 200, 200)
+    replies = [entry.post for entry in lab.board.posts if entry.post.author == PERSON]
+    assert [(post.reply_to, post.text, post.body) for post in replies] == [
+        (first.action, ACTION_YES, 'Once.'),
+        (second.action, ACTION_NO, ''),
+        (third.action, ACTION_WORDS, 'Fine by me.'),
+    ]
+    assert [decided.yes for decided in lab.board.action_decisions] == [True, False, False]
+    assert (again.status_code, 'answered the action' in again.json()['detail']) == (400, True)
+    assert lab.board.seq == seen + 6
 
 
 async def test_the_person_reads_the_whole_map_also_an_idea_that_is_sealed_for_the_agents(
