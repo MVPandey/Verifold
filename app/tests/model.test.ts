@@ -1414,7 +1414,6 @@ describe('seen', () => {
         text: 'Go on.',
         reply_to: null,
         seq: 9,
-        at: '2026-11-06T14:10:00Z',
         by: null,
       },
     });

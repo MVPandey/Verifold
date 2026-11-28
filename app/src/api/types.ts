@@ -138,6 +138,56 @@ export interface Missed extends Wait {
   readonly closing?: Closing | null;
 }
 
+/** A post by its ID, its thread, its author, and its time, so that the app can link to it and name who wrote it. */
+export interface PostMark extends PostRef {
+  readonly author: string;
+  readonly at: string;
+}
+
+/** A result whose state changed in the period of `Changes`, and the check that decides its state now. */
+export interface ResultCheck {
+  readonly result: PostMark;
+  /**
+   * The newest check of the result that counts and has the outcome of the result's state now: one that holds for a
+   * confirmed result, and one that fails for a result that did not hold. A check counts while its own author has not
+   * conceded an objection to it. It is in the result's thread.
+   */
+  readonly check: PostMark;
+}
+
+/**
+ * What changed in one thread in the period of `Changes`, counted from the record. A result is confirmed while its
+ * standing is `checked` or `held_up`, the rule of `ThreadSummary.checked`. It did not hold while a check of it that
+ * fails counts. An objection alone is no test, so a result that only an objection disputes is neither. A result
+ * counts in its state now when that state is not its state at the start of the period.
+ */
+export interface ThreadChanges {
+  readonly thread: string;
+  /** How many results were posted in the thread in the period, also the ones that their authors conceded since. */
+  readonly results: number;
+  /** How many results of the thread are confirmed now and were not confirmed at the start. */
+  readonly confirmed: number;
+  /** How many results of the thread did not hold now and had not failed a check at the start. */
+  readonly failed: number;
+  /** The confirmed results whose checks are the newest, at most three, oldest check first. */
+  readonly confirmed_posts: readonly ResultCheck[];
+  /** The results that did not hold, chosen and ordered as `confirmed_posts`. */
+  readonly failed_posts: readonly ResultCheck[];
+}
+
+/**
+ * What changed in the lab's threads since the person last wrote: counts of the record, and posts by reference. The
+ * period starts after the person's newest post, or after the lab's opening while the person wrote none, and ends
+ * now. Each result counts once at most, in its state now: one that held and then failed a check in the period did
+ * not hold. Nothing here ranks a thread or a post.
+ */
+export interface Changes {
+  /** When the period starts: `person_wrote_at`, or the lab's opening while the person wrote none. */
+  readonly start: string;
+  /** Each thread with a count that is not zero, in the order that the threads opened. */
+  readonly threads: readonly ThreadChanges[];
+}
+
 /**
  * Where an action stands. `allowed`: its allowance allowed it. `waits`: it waits for the person until its offer
  * ends. `yes` and `no`: the person answered. `missed`: its offer ended without an answer, so nothing was done.
@@ -646,6 +696,8 @@ export interface LabView {
    * An older server sends none.
    */
   readonly person_wrote_at?: string | null;
+  /** What changed in the lab's threads since `person_wrote_at`, or since the lab opened. An older server sends none. */
+  readonly changes?: Changes;
   /** The lab's headline number, or `null` while nobody named one. An older server sends none. */
   readonly headline_number?: HeadlineView | null;
   /** The version of the dashboard that stands, or `null` while the lab has none. */
@@ -1683,8 +1735,13 @@ export interface PostLine {
   readonly text: string;
   /** A line leaves out each field that holds nothing, so the post that it replies to and its author's line can be absent. */
   readonly reply_to?: string | null;
+  /** The post's place in the record. A line has no time: a thread's `last_at` dates its newest post. */
   readonly seq: number;
-  readonly at: string;
+  /**
+   * The server sends no time on a line, so this is always absent. It stays declared, as optional, only because a
+   * fixture in `tests/work.test.tsx` sets it. Remove it with that line.
+   */
+  readonly at?: string;
   /** Who the author is. Absent for a post of the person. */
   readonly by?: Byline | null;
 }
@@ -1732,6 +1789,10 @@ export interface ThreadSummary {
   readonly crossed: number;
   /** When the newest result of a line of work came. `null` without one, and for any other thread. */
   readonly last_result_at: string | null;
+  /** When the newest plan of a line of work came. `null` without one, and for any other thread. */
+  readonly last_plan_at: string | null;
+  /** When each author's newest post in the thread was written, by author, the person among them, the newest first. */
+  readonly newest_post_at: Readonly<Record<string, string>>;
   /** How many obstacles of a line of work are open: ruled-out posts that no plan and no result builds on. */
   readonly open_obstacles: number;
   /** The thread's tasks that are open, claimed, or handed back, oldest first. */
@@ -1871,10 +1932,22 @@ export interface IdeaView {
   readonly sealed?: boolean;
 }
 
+/** The reading that retired a branch: the post, its author, its time, and the reading's own reason. */
+export interface Retirement {
+  readonly id: string;
+  readonly thread: string;
+  readonly author: string;
+  readonly at: string;
+  /** The reading's `why` when it has one, or else its headline: whole, or cut to 300 characters with a mark. */
+  readonly text: string;
+}
+
 /** A branch on the map: its counts, the readings that added and retired it, and its ideas in the order posted. */
 export interface BranchView extends BranchLine {
   readonly added_by: string;
   readonly retired_by?: string | null;
+  /** The reading in `retired_by`, with its author, its time, and its reason. Absent while the branch is in force. */
+  readonly retirement?: Retirement | null;
   readonly idea_list?: readonly IdeaView[];
 }
 
