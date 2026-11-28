@@ -215,6 +215,71 @@ class Missed(Wait):
     """The asker's own words after the end, or `None` when no post of the asker replies to it after the end."""
 
 
+class PostMark(PostRef):
+    """A post by its ID, its thread, its author, and its time, so that the app can link to it and name who wrote it."""
+
+    author: AgentId
+    at: AwareDatetime
+
+
+class ResultCheck(Record):
+    """A result whose state changed in the period of `Changes`, and the check that decides its state now."""
+
+    result: PostMark
+    check: PostMark
+    """
+    The newest check of the result that counts and has the outcome of the result's state now: `holds` for a result
+    that is confirmed, and `fails` for a result that did not hold. A check counts while its own author has not
+    conceded an objection to it. It replies to the result, so it is in the result's thread.
+    """
+
+
+MAX_TESTED = 3
+"""The most results of each state that one thread's changes name by reference."""
+
+
+class ThreadChanges(Record):
+    """
+    What changed in one thread in the period of `Changes`, counted from the record.
+
+    A result is confirmed while its standing is `checked` or `held_up`, by the rule of `ThreadSummary.checked`. A
+    result did not hold while a check of it that fails counts, as `ResultCheck.check` says. An objection alone is no
+    test, so a result that only an objection disputes is in neither state. A result counts in its state now when that
+    state is not its state at the start of the period. A result that came after the start had no state then.
+    """
+
+    thread: ThreadId
+    results: int = 0
+    """How many results were posted in the thread in the period, also the ones that their authors conceded since."""
+    confirmed: int = 0
+    """How many results of the thread are confirmed now and were not confirmed at the start."""
+    failed: int = 0
+    """How many results of the thread did not hold now and had not failed a check at the start."""
+    confirmed_posts: tuple[ResultCheck, ...] = ()
+    """
+    The confirmed results with the newest checks in `ResultCheck.check`, at most `MAX_TESTED`, in the order of those
+    checks, oldest first.
+    """
+    failed_posts: tuple[ResultCheck, ...] = ()
+    """The results that did not hold, chosen and ordered as `confirmed_posts`."""
+
+
+class Changes(Record):
+    """
+    What changed in the lab's threads since the person last wrote: counts of the record, and posts by reference.
+
+    The period starts after the person's newest post, the one that `LabView.person_wrote_at` dates, or after the
+    lab's opening while the person wrote none. It ends now. Each result counts once at most, in its state now. So a
+    result that held and then failed a check in the period counts as one that did not hold. Nothing here ranks a
+    thread or a post.
+    """
+
+    start: AwareDatetime
+    """When the period starts: `LabView.person_wrote_at`, or the lab's opening while the person wrote none."""
+    threads: tuple[ThreadChanges, ...] = ()
+    """Each thread with a count that is not zero, in the order that the threads opened."""
+
+
 class Outcomes(Record):
     """What became of an agent's posts, as lists of posts. It is no score and ranks nobody."""
 
@@ -362,12 +427,17 @@ class TaskCard(Record):
 
 
 class ThreadCard(ThreadSummary):
-    """A thread's summary as the person's app shows it on its card, with the times of the line's newest result and plan."""
+    """A thread's summary as the person's app shows it on its card, with the times of some of its newest posts."""
 
     last_result_at: AwareDatetime | None = None
     """When the newest result of the line of work was posted. `None` without one, and for any other thread."""
     last_plan_at: AwareDatetime | None = None
     """When the newest plan of the line of work was posted. `None` without one, and for any other thread."""
+    newest_post_at: dict[AgentId, AwareDatetime] = Field(default_factory=dict)
+    """
+    When each author's newest post in the thread was written, by author, the person among them, the newest first.
+    It has one entry for each author, so it grows with the authors of the thread and not with its posts.
+    """
     tasks: tuple[TaskCard, ...] = ()
     """The thread's tasks that are open, claimed, or handed back, oldest first. A done or withdrawn task is not here."""
 
@@ -621,6 +691,8 @@ class LabView(Record):
     counts: the question that opens the lab, a message, an answer, and the post that records a press of the
     person, such as a yes to a request.
     """
+    changes: Changes
+    """What changed in the lab's threads since `person_wrote_at`, or since the lab opened while the person wrote none."""
     headline_number: HeadlineView | None = None
     """The lab's headline number, or `None` while nobody named one."""
     dashboard: DashboardMeta | None = None
