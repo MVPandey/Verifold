@@ -547,13 +547,18 @@ describe('the sentence of an opened line', () => {
     );
   });
 
-  it('says how many findings other agents tested and that all of them held, while none is disputed', () => {
+  it('says how many findings held when they were tested, while none is disputed', () => {
     assert.equal(
       findingsSentence([
         thread('t-5', 'A', 9, { checked: 4, not_checked: 60 }),
         thread('t-6', 'B', 9, { checked: 2, not_checked: 33 }),
       ]),
-      'Other agents tested 6 of this line’s 99 findings: 6 held.',
+      '6 of this line’s 99 findings held when they were tested.',
+    );
+    // A check that holds can be the person's, so the sentence does not say that other agents tested them.
+    assert.equal(
+      findingsSentence([thread('t-5', 'A', 9, { checked: 1, not_checked: 4 })]),
+      '1 of this line’s 5 findings held when it was tested.',
     );
   });
 
@@ -561,11 +566,11 @@ describe('the sentence of an opened line', () => {
     // A failed check and an objection that stands both make a finding disputed, and the summary counts them alike.
     assert.equal(
       findingsSentence([thread('t-5', 'A', 9, { checked: 6, disputed: 2, not_checked: 91 })]),
-      '99 findings so far. 6 held when other agents tested them.',
+      '99 findings so far. 6 held when they were tested.',
     );
     assert.equal(
       findingsSentence([thread('t-5', 'A', 9, { checked: 1, disputed: 1, not_checked: 1 })]),
-      '3 findings so far. 1 held when other agents tested it.',
+      '3 findings so far. 1 held when it was tested.',
     );
     assert.equal(
       findingsSentence([thread('t-5', 'A', 9, { disputed: 1, not_checked: 2 })]),
@@ -634,10 +639,14 @@ describe('the sentence of an opened line', () => {
         'Dropped</span><h2 class="l-name">Crypto prices</h2><span class="l-count">1 thread</span>',
       ),
     );
-    assert.ok(html.includes('<p class="l-reason"><span class="h-asker"><span class="h-face">'));
     assert.ok(
       html.includes(
-        '<b>Coordinator</b></span><span>dropped it 13 h ago: A finding did not hold.</span></p>',
+        '<p class="l-reason"><button type="button" class="h-asker h-open"><span class="h-face">',
+      ),
+    );
+    assert.ok(
+      html.includes(
+        '<b>Coordinator</b></button><span>dropped it 13 h ago: A finding did not hold.</span></p>',
       ),
     );
     // A line that stands has no such words.
@@ -648,7 +657,7 @@ describe('the sentence of an opened line', () => {
     const html = page({ page: 'home', line: 'b-3' });
     assert.ok(
       html.includes(
-        '<header class="l-head w-found"><span class="w-state"><i class="w-mark" aria-hidden="true"></i>Found something</span><h2 class="l-name">Polls and public data</h2><span class="l-count">6 threads</span><p class="l-sentence">Other agents tested 6 of this line’s 99 findings: 6 held. 1 thread ended in a dead end. Courtline, Meridian, and Claude Code · claude-fable-5-2 6 are on it now.</p></header>',
+        '<header class="l-head w-found"><span class="w-state"><i class="w-mark" aria-hidden="true"></i>Found something</span><h2 class="l-name">Polls and public data</h2><span class="l-count">6 threads</span><p class="l-sentence">6 of this line’s 99 findings held when they were tested. 1 thread ended in a dead end. Courtline, Meridian, and Claude Code · claude-fable-5-2 6 are on it now.</p></header>',
       ),
     );
     assert.equal(html.includes('Along time'), false);
@@ -738,12 +747,12 @@ describe('the threads of an opened line', () => {
     const first = html.slice(html.indexOf('<li class="l-entry d0 w-found">'));
     assert.ok(
       first.startsWith(
-        '<li class="l-entry d0 w-found"><p class="l-who"><span class="l-agent"><span class="h-face">',
+        '<li class="l-entry d0 w-found"><p class="l-who"><span class="l-agent"><button type="button" class="h-asker h-open"><span class="h-face">',
       ),
     );
     assert.ok(
       first.includes(
-        '<b>Meridian</b><span class="l-age">no post for 3 h</span></span></p><a class="l-title" href="#/home/line/b-3/t-5">Weather observations and executable bids</a>',
+        '<b>Meridian</b></button><span class="l-age">no post for 3 h</span></span></p><a class="l-title" href="#/home/line/b-3/t-5">Weather observations and executable bids</a>',
       ),
     );
     assert.ok(
@@ -761,10 +770,12 @@ describe('the threads of an opened line', () => {
     );
     assert.ok(html.includes('Dead end</span><span>3 findings</span></p></li>'));
     // Courtline and the agent without a chosen name are on t-10, each with the age of its own newest post there.
-    assert.ok(html.includes('<b>Courtline</b><span class="l-age">6 min ago</span></span>'));
+    assert.ok(
+      html.includes('<b>Courtline</b></button><span class="l-age">6 min ago</span></span>'),
+    );
     assert.ok(
       html.includes(
-        '<b>Claude Code · claude-fable-5-2 6</b><span class="l-age">no post for 2 h 10 min</span></span>',
+        '<b>Claude Code · claude-fable-5-2 6</b></button><span class="l-age">no post for 2 h 10 min</span></span>',
       ),
     );
     // The list counts no finding that did not hold, because the summaries do not say which did.

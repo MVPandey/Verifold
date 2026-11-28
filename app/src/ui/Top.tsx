@@ -152,7 +152,7 @@ export function Top(props: {
  * last. A row shows who the member is, the seats that it holds, its roles, its status in its own words, and what
  * it does now. A press on a row opens the member's profile, where the person's actions are.
  */
-function Members(props: {
+export function Members(props: {
   readonly api: Api;
   readonly onChange: () => void;
   readonly lab: LabView;
@@ -439,7 +439,7 @@ function InviteAgent(props: {
 }
 
 /** The lab's time: when it ends, more time, and the stop with its confirmation. Its budget and disk limit follow. */
-function TimePanel(props: {
+export function TimePanel(props: {
   readonly lab: LabView;
   readonly now: Date;
   readonly api: Api;

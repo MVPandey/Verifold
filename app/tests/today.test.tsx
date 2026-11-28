@@ -374,11 +374,11 @@ describe('the sentences of Today', () => {
     ]);
     const html = renderToStaticMarkup(<Today facts={facts()} now={NOW} />);
     assert.ok(
-      html.includes('<b>Coordinator</b></span> dropped it 2 h ago: A finding did not hold.</p>'),
+      html.includes('<b>Coordinator</b></button> dropped it 2 h ago: A finding did not hold.</p>'),
     );
     assert.ok(
       html.includes(
-        '<p class="t-line"><a href="#/home/line/b-4">Crypto prices</a>: <span class="h-asker"><span class="h-face">',
+        '<p class="t-line"><a href="#/home/line/b-4">Crypto prices</a>: <button type="button" class="h-asker h-open"><span class="h-face">',
       ),
     );
     // A line that a finding failed on and that was dropped names the line once as a link.

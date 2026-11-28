@@ -56,9 +56,7 @@ export function todayOf(facts: WorkFacts, now: Date): Today {
   const lines = [...work.rows, ...work.quiet].flatMap(({ line }): readonly TodayLine[] => {
     const said = sentenceOf(line, countsOf(line, changes.threads));
     const dropped =
-      line.retirement && Date.parse(line.retirement.at) >= start
-        ? reasonOf(line, facts.lab.agents)
-        : null;
+      line.retirement && Date.parse(line.retirement.at) >= start ? reasonOf(line) : null;
     return said.length > 0 || dropped ? [{ line, said, dropped }] : [];
   });
   return { lines, from: periodLine(facts.lab, changes, now) };

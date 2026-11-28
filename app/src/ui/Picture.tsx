@@ -4,6 +4,8 @@ import type { ReactElement } from 'react';
 import type { AgentView, Picture as PictureChoice } from '../api/types.ts';
 import { author } from '../model/agents.ts';
 import { GONE_COLOR, pictureLook, roles, seatBeside, seatMarks } from '../model/identity.ts';
+import { shownAs } from '../model/roles.ts';
+import type { SeatRole } from '../model/roles.ts';
 
 /** The agent whose profile shows, and the way to show another one or none. */
 export interface ProfileDoor {
@@ -14,7 +16,7 @@ export interface ProfileDoor {
 /** The profile sheet's door. The app provides it, and a press on any name or picture goes through it. */
 export const Profiles = createContext<ProfileDoor>({ shown: null, show: () => undefined });
 
-const SHAPES: Readonly<Record<string, ReactElement>> = {
+export const SHAPES: Readonly<Record<string, ReactElement>> = {
   square: <rect x="1.5" y="1.5" width="21" height="21" rx="4" />,
   circle: <circle cx="12" cy="12" r="10.8" />,
   hex: <polygon points="12,1 21.6,6.5 21.6,17.5 12,23 2.4,17.5 2.4,6.5" />,
@@ -32,7 +34,7 @@ const FIT: Readonly<Record<string, string>> = {
   triangle: 'translate(0 4.2) scale(.62)',
 };
 
-const SYMBOLS: Readonly<Record<string, ReactElement>> = {
+export const SYMBOLS: Readonly<Record<string, ReactElement>> = {
   wave: <path d="M5 12q3.5-6 7 0t7 0" />,
   dots: (
     <g stroke="none" fill="currentColor">
@@ -97,13 +99,68 @@ export function Picture(props: {
 }
 
 /**
+ * The picture of each role of the first screen: a shape and a symbol that are in neither `SHAPES` nor `SYMBOLS`, in
+ * the page's own ink and not in a color of an agent. So no agent can choose a picture that looks like a role's.
+ */
+const ROLE_DRAWINGS: Readonly<
+  Record<SeatRole, { readonly shape: ReactElement; readonly symbol: ReactElement }>
+> = {
+  // A speech bubble with two lines of text: the desk answers the person in their chat.
+  desk: {
+    shape: (
+      <path d="M5 2h14a3 3 0 0 1 3 3v9.5a3 3 0 0 1-3 3h-8.5L5 22.5v-5A3 3 0 0 1 2 14.5V5a3 3 0 0 1 3-3z" />
+    ),
+    symbol: <path d="M7 7.6h10M7 11.8h6.5" />,
+  },
+  // An octagon with a hub and four spokes: the coordinator keeps the lab's process.
+  coordinator: {
+    shape: <polygon points="7.6,1 16.4,1 23,7.6 23,16.4 16.4,23 7.6,23 1,16.4 1,7.6" />,
+    symbol: (
+      <>
+        <circle cx="12" cy="12" r="2.4" />
+        <path d="M12 4.6v3.2M12 16.2v3.2M4.6 12h3.2M16.2 12h3.2" />
+      </>
+    ),
+  },
+};
+
+/** The picture of a role of the first screen. Its colors come from the page's theme, in `home.css`. */
+export function RolePicture(props: {
+  readonly role: SeatRole;
+  readonly size: number;
+}): ReactElement {
+  const drawing = ROLE_DRAWINGS[props.role];
+  return (
+    <svg
+      className={`i-pic i-role ${props.role}`}
+      width={props.size}
+      height={props.size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
+      <g className="i-role-shape">{drawing.shape}</g>
+      <g
+        className="i-role-symbol"
+        fill="none"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        {drawing.symbol}
+      </g>
+    </svg>
+  );
+}
+
+/**
  * A member's picture: the one that it chose, or else the one that Verifold gave it when it joined. An agent with
  * neither, of a lab from before given pictures, has a dashed outline with the number of its ID. An on-call agent's
  * picture is an outline, and the picture of an agent that left is gray. With `dot`, a green dot says that the
  * agent is in a turn, and a yellow dot that it waits for the person.
  *
  * The picture is for the eye. The name beside it, or the button around it, says who it is. `ghost` is the small
- * faint picture of an author who posted before the latest one.
+ * faint picture of an author who posted before the latest one. On the lab's first screen, the holder of the desk or
+ * the coordinator seat has the picture of its role.
  */
 export function Mark(props: {
   readonly view: AgentView;
@@ -113,6 +170,7 @@ export function Mark(props: {
 }): ReactElement {
   const { view } = props;
   const look = pictureLook(view);
+  const role = shownAs(view);
   const size = props.size ?? (props.ghost ? 18 : 26);
   const seat = seatBeside(view);
   const name = seat ? `${view.agent.name}, ${seat}` : view.agent.name;
@@ -120,7 +178,9 @@ export function Mark(props: {
   const dot = props.dot === false || props.ghost ? null : look.dot;
   return (
     <span className={`i-mark${props.ghost ? ' ghost' : ''}`} title={name} aria-hidden="true">
-      {look.picture ? (
+      {role ? (
+        <RolePicture role={role} size={size} />
+      ) : look.picture ? (
         <Picture
           picture={look.gone ? { ...look.picture, color: GONE_COLOR } : look.picture}
           size={size}

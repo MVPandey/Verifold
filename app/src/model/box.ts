@@ -114,12 +114,12 @@ export function boxWords(target: Target, lab: LabView): BoxWords {
 
 /**
  * Return the line under the box that writes to the desk. A desk that is stopped hears nothing, so the line says so.
- * The words of a stopped harness can name the harness, so they stay out.
+ * The words of a stopped harness can name the harness, so they stay out. "Needs you" holds the way to start it again.
  */
 function deskHint(lab: LabView): string {
   const holder = deskOf(lab.agents);
   if (holder?.stopped) {
-    return 'Verifold stopped Desk, because its harness failed too often. You can start it again in the member list of the lab page.';
+    return 'Verifold stopped Desk, because its harness failed too often. You can start it again under Needs you.';
   }
   if (holder?.activity.state === 'stopped') return 'Desk is stopped, so no message wakes it.';
   return `Desk answers here and passes your word on to the lab.${later(lab)}`;

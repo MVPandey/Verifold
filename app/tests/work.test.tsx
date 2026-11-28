@@ -444,10 +444,10 @@ describe('the row of a line', () => {
   it('shows the state word and its mark, the name, the faces with the live dot, and who posted last', () => {
     const page = html(busy());
     assert.ok(page.includes('<h2 class="h-label">The work</h2>'));
-    const row = page.slice(page.indexOf('<a class="w-row w-found" href="#/home/line/b-1">'));
+    const row = page.slice(page.indexOf('<div class="w-row w-found">'));
     assert.ok(
       row.startsWith(
-        '<a class="w-row w-found" href="#/home/line/b-1"><span class="w-state"><i class="w-mark" aria-hidden="true"></i>Found something</span><span class="w-name">Sports scores</span><span class="w-faces"><span class="h-face">',
+        '<div class="w-row w-found"><span class="w-state"><i class="w-mark" aria-hidden="true"></i>Found something</span><a class="w-name" href="#/home/line/b-1">Sports scores</a><span class="w-faces"><button type="button" class="h-open" aria-label="Finch"><span class="h-face">',
       ),
     );
     // Finch is in a turn, so its face has the dot. Meridian is not, and its face has none.
@@ -456,14 +456,14 @@ describe('the row of a line', () => {
     assert.equal(faces.split('<i class="h-live"></i>').length - 1, 1);
     assert.ok(
       row.includes(
-        '<span class="w-last">Finch, 6 min ago</span><i class="w-go" aria-hidden="true"></i></a>',
+        '<span class="w-last"><button type="button" class="h-open h-name">Finch</button>, 6 min ago</span><i class="w-go" aria-hidden="true"></i></div>',
       ),
     );
   });
 
   it('names each agent by its name, and shows no harness, no model, and no tooltip on a face', () => {
     const page = html(busy());
-    assert.ok(page.includes('Finch, 6 min ago'));
+    assert.ok(page.includes('>Finch</button>, 6 min ago'));
     assert.equal(page.includes('Codex'), false);
     assert.equal(page.includes('gpt-6.2'), false);
     assert.equal(page.includes('title='), false);
@@ -481,7 +481,9 @@ describe('the row of a line', () => {
       }),
     );
     assert.ok(
-      unnamed.includes('<span class="w-last">Claude Code · claude-fable-5-2 3, 2 min ago</span>'),
+      unnamed.includes(
+        '<span class="w-last"><button type="button" class="h-open h-name">Claude Code · claude-fable-5-2 3</button>, 2 min ago</span>',
+      ),
     );
     assert.ok(unnamed.includes('<svg class="i-pic none" width="24" height="24"'));
   });
@@ -521,7 +523,7 @@ describe('the row of a line', () => {
     });
     assert.ok(
       html(dropped(why('agent-1', 'a finding did not hold'))).includes(
-        '<span class="w-name">Crypto prices</span><span class="w-faces"></span><span class="w-last"><b>Coordinator</b>: a finding did not hold</span>',
+        '<a class="w-name" href="#/home/line/b-4">Crypto prices</a><span class="w-faces"></span><span class="w-last"><button type="button" class="h-open h-name">Coordinator</button>: a finding did not hold</span>',
       ),
     );
     // The reading of any agent gives its words, and the board's mark at the end of cut words is for agents.
@@ -533,12 +535,12 @@ describe('the row of a line', () => {
             'Nothing on the line stands… [cut: 412 characters, `thread` shows all of it]',
           ),
         ),
-      ).includes('<b>Meridian</b>: Nothing on the line stands…</span>'),
+      ).includes('>Meridian</button>: Nothing on the line stands…</span>'),
     );
     // Without the reading, the row says who posted last.
     assert.ok(
       html(dropped(null)).includes(
-        '<span class="w-name">Crypto prices</span><span class="w-faces"></span><span class="w-last">Finch, 6 min ago</span>',
+        '<a class="w-name" href="#/home/line/b-4">Crypto prices</a><span class="w-faces"></span><span class="w-last"><button type="button" class="h-open h-name">Finch</button>, 6 min ago</span>',
       ),
     );
   });
@@ -570,7 +572,7 @@ describe('the row of a line', () => {
     ]) {
       assert.ok(
         opened.includes(
-          `<a class="w-row w-quiet" href="${key}"><span class="w-state"><i class="w-mark" aria-hidden="true"></i>Quiet</span><span class="w-name">${name}</span>`,
+          `<div class="w-row w-quiet"><span class="w-state"><i class="w-mark" aria-hidden="true"></i>Quiet</span><a class="w-name" href="${key}">${name}</a>`,
         ),
         name,
       );

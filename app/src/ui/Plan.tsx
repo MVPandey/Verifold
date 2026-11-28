@@ -1,24 +1,34 @@
-import { useEffect } from 'react';
-import type { ReactElement, ReactNode } from 'react';
+import { useContext, useEffect, useRef } from 'react';
+import type { MouseEvent, ReactElement, ReactNode } from 'react';
 
-import type { AgentView, LabView, QuestionVersion } from '../api/types.ts';
-import { author, authorName } from '../model/agents.ts';
+import type { Api } from '../api/client.ts';
+import type {
+  AgentView,
+  HarnessOption,
+  Invitation,
+  LabView,
+  QuestionVersion,
+  ThreadSummary,
+} from '../api/types.ts';
+import { author } from '../model/agents.ts';
 import { allowanceHeading, usedLine } from '../model/allowances.ts';
 import { inForce } from '../model/dashboard.ts';
 import { stateLine } from '../model/deliverables.ts';
 import { dayClock } from '../model/format.ts';
-import { asked, closedLine, firstSentence, soFarLine, spentWords, uncut } from '../model/home.ts';
+import { asked, closedLine, firstSentence, soFarLine, uncut } from '../model/home.ts';
+import type { NextStep } from '../model/home.ts';
 import { pictureLook } from '../model/identity.ts';
 import { noteLabel, revisedBy } from '../model/question.ts';
+import { shownAs } from '../model/roles.ts';
 import { href, place } from '../model/route.ts';
-import { endLine } from '../model/time.ts';
 import { Exact } from './parts.tsx';
-import { Picture } from './Picture.tsx';
+import { Picture, Profiles, RolePicture } from './Picture.tsx';
+import { Members, TimePanel } from './Top.tsx';
 
 /**
- * A member's face: the picture that it chose, or a dashed square with the number of its ID. It has no tooltip,
- * because the tooltip of `Mark` holds the label of the agent's seat, which names its harness and model. `live` puts
- * a green dot at its foot.
+ * A member's face: the picture of its role on this page, the picture that it chose or that Verifold gave it, or a
+ * dashed square with the number of its ID. It has no tooltip, because the tooltip of `Mark` holds the label of the
+ * agent's seat, which names its harness and model. `live` puts a green dot at its foot.
  */
 export function Face(props: {
   readonly view: AgentView;
@@ -26,10 +36,13 @@ export function Face(props: {
   readonly live?: boolean;
 }): ReactElement {
   const look = pictureLook(props.view);
+  const role = shownAs(props.view);
   const { size } = props;
   return (
     <span className="h-face">
-      {look.picture ? (
+      {role ? (
+        <RolePicture role={role} size={size} />
+      ) : look.picture ? (
         <Picture picture={look.picture} size={size} hollow={look.hollow} faded={look.gone} />
       ) : (
         <svg
@@ -50,17 +63,67 @@ export function Face(props: {
   );
 }
 
-/** Who asks: the agent's face and its name. An author that is no member shows its name alone. */
+/** Return a press that opens an agent's profile over the page, and goes no further, so no row around it opens. */
+function useOpen(agentId: string): (event: MouseEvent) => void {
+  const { show } = useContext(Profiles);
+  return (event) => {
+    event.stopPropagation();
+    show(agentId);
+  };
+}
+
+/**
+ * An agent's face and its name, as one button that opens its profile. An author that is no member, such as the
+ * person or a blind rerun, shows its name alone.
+ */
 export function Asker(props: {
+  readonly agents: readonly AgentView[];
+  readonly id: string;
+  readonly live?: boolean;
+}): ReactElement {
+  const who = author(props.agents, props.id);
+  const open = useOpen(props.id);
+  if (who.kind !== 'member') {
+    return (
+      <span className="h-asker">
+        <b>{who.name}</b>
+      </span>
+    );
+  }
+  return (
+    <button type="button" className="h-asker h-open" onClick={open}>
+      <Face view={who.view} size={20} live={props.live === true} />
+      <b>{who.name}</b>
+    </button>
+  );
+}
+
+/** A member's face alone, as a button that opens its profile. The button's name is the agent's. */
+export function FaceButton(props: {
+  readonly view: AgentView;
+  readonly size: number;
+  readonly live?: boolean;
+}): ReactElement {
+  const open = useOpen(props.view.agent.id);
+  return (
+    <button type="button" className="h-open" aria-label={props.view.agent.name} onClick={open}>
+      <Face view={props.view} size={props.size} live={props.live === true} />
+    </button>
+  );
+}
+
+/** An author's name alone: for a member, a button that opens its profile. */
+export function NameButton(props: {
   readonly agents: readonly AgentView[];
   readonly id: string;
 }): ReactElement {
   const who = author(props.agents, props.id);
+  const open = useOpen(props.id);
+  if (who.kind !== 'member') return <b>{who.name}</b>;
   return (
-    <span className="h-asker">
-      {who.kind === 'member' ? <Face view={who.view} size={20} /> : null}
-      <b>{who.name}</b>
-    </span>
+    <button type="button" className="h-open h-name" onClick={open}>
+      {who.name}
+    </button>
   );
 }
 
@@ -91,7 +154,8 @@ export function Sheet(props: {
   const { onClose } = props;
   useEffect(() => {
     const close = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose();
+      // While a profile is open over the page, Escape closes the profile and leaves the sheet.
+      if (event.key === 'Escape' && !document.querySelector('.i-over')) onClose();
     };
     document.addEventListener('keydown', close);
     return () => {
@@ -113,7 +177,8 @@ export function Sheet(props: {
 
 /**
  * The plan: the person's question in full with its earlier versions, the deliverables, the allowances in force, and
- * what the lab has used so far. The lab has no milestones yet, so the plan has none.
+ * what the lab has used so far. The lab has no milestones yet, so the plan has none. What the lab spent and when it
+ * ends are in the controls under the plan.
  */
 export function Plan(props: { readonly lab: LabView; readonly now: Date }): ReactElement {
   const { lab, now } = props;
@@ -121,7 +186,6 @@ export function Plan(props: { readonly lab: LabView; readonly now: Date }): Reac
   const current = lab.versions.at(-1);
   const earlier = lab.versions.slice(0, -1).reverse();
   const allowances = inForce(lab);
-  const spent = spentWords(lab.budget);
   return (
     <>
       <h3 className="h-kicker">Your question</h3>
@@ -171,9 +235,64 @@ export function Plan(props: { readonly lab: LabView; readonly now: Date }): Reac
       ) : null}
       <h3 className="h-kicker">So far</h3>
       <p className="h-fact">{soFarLine(lab, now)}</p>
-      {spent ? <p className="h-fact">{spent}</p> : null}
-      <p className="h-fact">{endLine(lab, now)}</p>
     </>
+  );
+}
+
+/** Where each control that a lab that ended needs is in the panels of the lab page, which this page reuses as they are. */
+const STEP_CONTROLS: Readonly<Record<NextStep, string>> = {
+  time: '.timeacts button',
+  budget: '.limits input',
+  disk: '.limits input[id$="-disk"]',
+};
+
+/**
+ * The controls that run the lab, under the plan. They are the panels of the lab page's top bar, as they are there:
+ * the lab's end with more time and the stop, its budget and its disk limit, and its limits of tokens per hour, then the
+ * member list with the seats and the ways to add and to invite an agent. A press on a member opens its profile.
+ *
+ * `lab` names the agents as the first screen does. `step` is the control that a press elsewhere on the page opened
+ * the plan for: it scrolls into view and takes the focus.
+ */
+export function Running(props: {
+  readonly lab: LabView;
+  readonly threads: readonly ThreadSummary[];
+  readonly harnesses: readonly HarnessOption[];
+  readonly now: Date;
+  readonly api: Api;
+  readonly onChange: () => void;
+  readonly invitation: Invitation | null;
+  readonly onInvitation: (invitation: Invitation | null) => void;
+  readonly step: NextStep | null;
+}): ReactElement {
+  const { lab, api, onChange, now, step } = props;
+  const part = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // On the lab page the member list is a fold of the top bar. Here it is open, one press from the first screen.
+    part.current?.querySelector('details.f-members')?.setAttribute('open', '');
+  }, []);
+  useEffect(() => {
+    if (step === null) return;
+    const control = part.current?.querySelector<HTMLElement>(STEP_CONTROLS[step]);
+    control?.scrollIntoView({ block: 'center' });
+    control?.focus();
+  }, [step]);
+  return (
+    <div ref={part} className="h-run">
+      <h3 className="h-kicker">Time and limits</h3>
+      <TimePanel lab={lab} now={now} api={api} onChange={onChange} />
+      <h3 className="h-kicker">Agents</h3>
+      <Members
+        api={api}
+        onChange={onChange}
+        lab={lab}
+        threads={props.threads}
+        harnesses={props.harnesses}
+        now={now}
+        invitation={props.invitation}
+        onInvitation={props.onInvitation}
+      />
+    </div>
   );
 }
 
@@ -200,7 +319,7 @@ export function WhatClosed(props: { readonly lab: LabView; readonly now: Date })
             {item.closing ? (
               <>
                 {' '}
-                <b>{authorName(lab.agents, item.closing.author)}</b>:{' '}
+                <NameButton agents={lab.agents} id={item.closing.author} />:{' '}
                 <a
                   className="h-closing"
                   href={href(place(undefined, item.closing.thread, item.closing.id))}

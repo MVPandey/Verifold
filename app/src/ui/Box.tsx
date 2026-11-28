@@ -205,7 +205,7 @@ function Band(props: {
       ))}
       {band.reply ? (
         <li>
-          <DeskFace agents={agents} id={band.reply.post.author} />
+          <DeskFace agents={agents} />
           <b>Desk</b>
           <span className="b-said b-reply">{band.reply.post.text}</span>
           <time dateTime={band.reply.at}>{ago(band.reply.at, now)}</time>

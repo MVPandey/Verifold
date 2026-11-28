@@ -131,10 +131,13 @@ export function entriesOf(line: Line, facts: WorkFacts, now: Date): readonly Ent
 
 /**
  * Return what the findings of a line come to, in one or two sentences, counted over its threads. A finding is a
- * result that its author did not concede. One held when another agent's check of it holds and no check of it failed
- * and no objection to it stands. The threads' summaries count the other findings as disputed, a failed check and a
- * standing objection alike, so the sentence counts no finding that did not hold. While a finding is disputed, it says
- * only how many held.
+ * result that its author did not concede. One held when a check of it from someone other than its author holds and
+ * no check of it failed and no objection to it stands. The threads' summaries count the other findings as disputed,
+ * a failed check and a standing objection alike, so the sentence counts no finding that did not hold. While a finding
+ * is disputed, it says only how many held.
+ *
+ * A check that holds can be the person's, and the summaries do not say whose checks they count, so the sentence does
+ * not say who tested the findings that held.
  */
 export function findingsSentence(threads: readonly ThreadSummary[]): string {
   const sum = (field: (summary: ThreadSummary) => number): number =>
@@ -146,15 +149,12 @@ export function findingsSentence(threads: readonly ThreadSummary[]): string {
   ];
   if (findings === 0) return 'Nothing found yet.';
   const all = count(findings, 'finding');
-  if (disputed > 0) {
-    return held > 0
-      ? `${all} so far. ${held} held when other agents tested ${held === 1 ? 'it' : 'them'}.`
-      : `${all} so far.`;
-  }
+  const tested = `when ${held === 1 ? 'it was' : 'they were'} tested`;
+  if (disputed > 0) return held > 0 ? `${all} so far. ${held} held ${tested}.` : `${all} so far.`;
   if (held === 0) {
     return `${all} so far. No other agent has tested ${findings === 1 ? 'it' : 'one'} yet.`;
   }
-  return `Other agents tested ${held} of this line’s ${all}: ${held} held.`;
+  return `${held} of this line’s ${all} held ${tested}.`;
 }
 
 /**
