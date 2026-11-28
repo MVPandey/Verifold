@@ -2,12 +2,12 @@ import { useEffect } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 
 import type { AgentView, LabView, QuestionVersion } from '../api/types.ts';
-import { author } from '../model/agents.ts';
+import { author, authorName } from '../model/agents.ts';
 import { allowanceHeading, usedLine } from '../model/allowances.ts';
 import { inForce } from '../model/dashboard.ts';
 import { stateLine } from '../model/deliverables.ts';
 import { dayClock } from '../model/format.ts';
-import { asked, closedLine, firstSentence, soFarLine, spentWords } from '../model/home.ts';
+import { asked, closedLine, firstSentence, soFarLine, spentWords, uncut } from '../model/home.ts';
 import { pictureLook } from '../model/identity.ts';
 import { noteLabel, revisedBy } from '../model/question.ts';
 import { href } from '../model/route.ts';
@@ -16,27 +16,49 @@ import { Exact } from './parts.tsx';
 import { Picture } from './Picture.tsx';
 
 /**
- * Who asks: the agent's picture and its name. An author that is no member shows its name alone. The picture has no
- * tooltip, because the tooltip of `Mark` holds the label of the agent's seat, which names its harness and model.
+ * A member's face: the picture that it chose, or a dashed square with the number of its ID. It has no tooltip,
+ * because the tooltip of `Mark` holds the label of the agent's seat, which names its harness and model. `live` puts
+ * a green dot at its foot.
  */
-export function Asker(props: {
-  readonly agents: readonly AgentView[];
-  readonly id: string;
+export function Face(props: {
+  readonly view: AgentView;
+  readonly size: number;
+  readonly live?: boolean;
 }): ReactElement {
-  const who = author(props.agents, props.id);
-  const look = who.kind === 'member' ? pictureLook(who.view) : null;
+  const look = pictureLook(props.view);
+  const { size } = props;
   return (
-    <span className="h-asker">
-      {look?.picture ? (
-        <Picture picture={look.picture} size={20} hollow={look.hollow} faded={look.gone} />
-      ) : look ? (
-        <svg className="i-pic none" width={20} height={20} viewBox="0 0 24 24" aria-hidden="true">
+    <span className="h-face">
+      {look.picture ? (
+        <Picture picture={look.picture} size={size} hollow={look.hollow} faded={look.gone} />
+      ) : (
+        <svg
+          className="i-pic none"
+          width={size}
+          height={size}
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+        >
           <rect x="2" y="2" width="20" height="20" rx="4" />
           <text x="12" y="16" textAnchor="middle">
             {look.number}
           </text>
         </svg>
-      ) : null}
+      )}
+      {props.live ? <i className="h-live" /> : null}
+    </span>
+  );
+}
+
+/** Who asks: the agent's face and its name. An author that is no member shows its name alone. */
+export function Asker(props: {
+  readonly agents: readonly AgentView[];
+  readonly id: string;
+}): ReactElement {
+  const who = author(props.agents, props.id);
+  return (
+    <span className="h-asker">
+      {who.kind === 'member' ? <Face view={who.view} size={20} /> : null}
       <b>{who.name}</b>
     </span>
   );
@@ -156,8 +178,9 @@ export function Plan(props: { readonly lab: LabView; readonly now: Date }): Reac
 }
 
 /**
- * The questions that closed without the person's answer, newest first: who asked and when, the first sentence, and
- * when it closed. The first sentence leads to the question in its thread.
+ * What closed without the person's answer, newest first: who asked and when, the first sentence, and when it closed
+ * with the asker's closing words as the asker's own. The first sentence leads to the item in its thread, and the
+ * closing words lead to their post.
  */
 export function WhatClosed(props: { readonly lab: LabView; readonly now: Date }): ReactElement {
   const { lab, now } = props;
@@ -174,7 +197,21 @@ export function WhatClosed(props: { readonly lab: LabView; readonly now: Date })
               {firstSentence(item.what)}
             </a>
           </p>
-          <p className="h-dim">{closedLine(item, now)}</p>
+          <p className="h-dim">
+            {closedLine(item, now)}
+            {item.closing ? (
+              <>
+                {' '}
+                <b>{authorName(lab.agents, item.closing.author)}</b>:{' '}
+                <a
+                  className="h-closing"
+                  href={href({ page: 'thread', id: item.closing.thread, post: item.closing.id })}
+                >
+                  {uncut(item.closing.text)}
+                </a>
+              </>
+            ) : null}
+          </p>
         </li>
       ))}
     </ul>

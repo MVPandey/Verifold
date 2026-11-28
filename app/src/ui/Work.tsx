@@ -1,0 +1,115 @@
+import { useState } from 'react';
+import type { ReactElement } from 'react';
+
+import { href } from '../model/route.ts';
+import { WORK_WORDS, quietWords, theWork } from '../model/work.ts';
+import type { WorkFacts, WorkRow, WorkState } from '../model/work.ts';
+import { Face } from './Plan.tsx';
+
+/** The most faces that a row shows. A count of the others follows them, such as "+2". */
+const MOST_FACES = 5;
+
+/**
+ * "The work": one row for each line of the lab's work, in the order of the lines. Two or more Quiet lines fold into
+ * one row, which a press unfolds. In the lab's first half hour, a line under the list says when the lab began and
+ * how many of its agents have started.
+ */
+export function Work(props: { readonly facts: WorkFacts; readonly now: Date }): ReactElement {
+  const work = theWork(props.facts, props.now);
+  const [unfolded, setUnfolded] = useState(false);
+  const rows = unfolded ? [...work.rows, ...work.quiet] : work.rows;
+  return (
+    <section className="h-sec">
+      <h2 className="h-label">The work</h2>
+      <div className="h-body">
+        {rows.length + work.quiet.length === 0 ? (
+          <p className="w-none">No line of work yet.</p>
+        ) : (
+          <ul className="w-list">
+            {rows.map((row) => (
+              <li key={row.line.key}>
+                <Row row={row} />
+              </li>
+            ))}
+            {unfolded || work.quiet.length === 0 ? null : (
+              <li>
+                <Fold
+                  rows={work.quiet}
+                  onUnfold={() => {
+                    setUnfolded(true);
+                  }}
+                />
+              </li>
+            )}
+          </ul>
+        )}
+        {work.early ? <p className="w-early">{work.early}</p> : null}
+      </div>
+    </section>
+  );
+}
+
+/** The mark and the word of a state. Only the mark has colour. */
+function State(props: { readonly state: WorkState }): ReactElement {
+  return (
+    <span className="w-state">
+      <i className="w-mark" aria-hidden="true" />
+      {WORK_WORDS[props.state]}
+    </span>
+  );
+}
+
+/**
+ * One line of work: its state, its name on one line, the faces of the agents on it, and at the right who posted
+ * last and when. A dropped line has at the right the words of the reading that dropped it, as its author's. A press
+ * leads to the line's place in the app.
+ */
+function Row(props: { readonly row: WorkRow }): ReactElement {
+  const { row } = props;
+  const faces = row.on.slice(0, MOST_FACES);
+  const more = row.on.length - faces.length;
+  return (
+    <a className={`w-row w-${row.state}`} href={href(row.line.to)}>
+      <State state={row.state} />
+      <span className="w-name">{row.line.name}</span>
+      <span className="w-faces">
+        {faces.map((face) => (
+          <Face key={face.view.agent.id} view={face.view} size={24} live={face.live} />
+        ))}
+        {more > 0 ? <span className="w-more">+{more}</span> : null}
+      </span>
+      <span className="w-last">
+        {row.reason ? (
+          <>
+            <b>{row.reason.name}</b>: {row.reason.words}
+          </>
+        ) : (
+          row.last
+        )}
+      </span>
+      <i className="w-go" aria-hidden="true" />
+    </a>
+  );
+}
+
+/** The Quiet lines as one row: their names, and that nobody is on them. A press unfolds them. */
+function Fold(props: {
+  readonly rows: readonly WorkRow[];
+  readonly onUnfold: () => void;
+}): ReactElement {
+  const words = quietWords(props.rows);
+  return (
+    <button
+      type="button"
+      className="w-row w-quiet w-fold"
+      aria-expanded={false}
+      onClick={props.onUnfold}
+    >
+      <State state="quiet" />
+      <span className="w-name">{words.names}</span>
+      <span className="w-faces" />
+      <span className="w-last">{words.nobody}</span>
+      <i className="w-go down" aria-hidden="true" />
+    </button>
+  );
+}
