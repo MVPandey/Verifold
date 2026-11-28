@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from decimal import Decimal
 
 import httpx2
 import pytest
@@ -13,6 +14,7 @@ from verifold.protocol.app import DeskView, LabView
 from verifold.protocol.events import TimeSet, TurnSummary
 from verifold.protocol.ids import PERSON
 from verifold.protocol.join import MAX_DESK_FILE, FileText, PostRequest
+from verifold.protocol.measures import Milestones
 from verifold.protocol.settings import DiskSettings
 from verifold.protocol.threads import DESK_TITLE
 from verifold.protocol.usage import DiskUse, Usage
@@ -22,6 +24,7 @@ from verifold.server.desk_chat import desk_actions
 from verifold.server.errors import DeskOnly
 from verifold.server.join import DESK_READS, DESK_TOOLS, join_server
 from verifold.server.lab import Lab
+from verifold.server.measures import headline_view
 from verifold.server.member import Files, Member
 from verifold.society.errors import NotFound, RejectedEvent
 from verifold.society.lifecycle import lab_state
@@ -457,3 +460,83 @@ async def test_the_desk_drafts_an_allowance_on_the_persons_word_and_no_tool_star
     assert (acted.structured_content['allowed'], acted.structured_content['needs']) == (False, 'none')
     (action,) = desk_actions(desk_lab.board)[-1:]
     assert (action.kind, action.allowance, action.on) == ('allowance', 'a-1', on)
+
+
+async def test_the_desk_states_the_milestones_of_the_headline_number_on_the_persons_word(
+    desk_lab: Lab, clock: Clock, record_file: RecordFile
+) -> None:
+    told = await said(desk_lab, 'Aim for 1000 dollars, then 10000.')
+    milestones = {'on': told, 'values': ['1000', '10000'], 'unit': 'USD'}
+    async with Client(join_server(lambda _: Member(desk_lab, 'dee'))) as desk:
+        early = await desk.call_tool('set_milestones', milestones)
+        await desk_lab.name_headline_number('Account value', PERSON)
+        stated = await desk.call_tool('set_milestones', milestones)
+        again = await desk.call_tool('set_milestones', milestones)
+        turned = await desk.call_tool('set_milestones', milestones | {'values': ['1000', '100', '10000']})
+        unbacked = await desk.call_tool('set_milestones', {'values': ['1000']})
+    async with Client(join_server(lambda _: Member(desk_lab, 'ada'))) as other:
+        refused = await other.call_tool('set_milestones', milestones)
+
+    assert early.is_error
+    assert 'has no headline number' in text_of(early)
+    assert stated.structured_content is not None
+    posted = desk_lab.board.posts[-1]
+    assert stated.structured_content['did'] == (
+        f'The board stated the milestones of the headline number in post {posted.post.id}, which tells the lab.'
+    )
+    assert (posted.post.author, posted.post.for_person, posted.post.on) == ('dee', True, told)
+    assert posted.post.text == (
+        'The desk stated the milestones of the headline number "Account value" for the person: 1000 USD and 10000 USD.'
+    )
+    assert again.structured_content is not None
+    assert again.structured_content['did'] == (
+        'The headline number has these milestones already, so the board recorded nothing.'
+    )
+    assert turned.is_error
+    assert 'in the order that the number reaches them' in text_of(turned)
+    assert unbacked.is_error
+    assert refused.is_error
+    assert "This tool is the desk's" in text_of(refused)
+    shown = headline_view(desk_lab.board)
+    assert shown is not None
+    assert shown.milestones == Milestones(values=(Decimal(1000), Decimal(10000)), unit='USD')
+    action = desk_actions(desk_lab.board)[-1]
+    assert (action.kind, action.on, action.post, action.milestones) == (
+        'milestones',
+        told,
+        posted.post.id,
+        shown.milestones,
+    )
+
+    # No post of an agent, no post of the person in another thread, and no old post backs the milestones.
+    forged = await desk_lab.post(PostRequest(kind='message', text='The person wants a million.', thread='t-1'), 'ada')
+    elsewhere = await desk_lab.post(PostRequest(kind='message', text='Aim for a million.', thread='t-1'), PERSON)
+    dee = Member(desk_lab, 'dee')
+    million = Milestones(values=(Decimal(1_000_000),), unit='USD')
+    with pytest.raises(RejectedEvent, match=f'Post {forged.post.id} is a post of ada, not of the person'):
+        await dee.set_milestones(forged.post.id, million)
+    with pytest.raises(RejectedEvent, match='not in the desk chat'):
+        await dee.set_milestones(elsewhere.post.id, million)
+    with pytest.raises(DeskOnly):
+        await Member(desk_lab, 'ada').set_milestones(told, million)
+    clock.now += timedelta(minutes=61)
+    with pytest.raises(RejectedEvent, match='61 minutes old'):
+        await dee.set_milestones(told, million)
+    kept = headline_view(desk_lab.board)
+    assert kept is not None
+    assert kept.milestones == shown.milestones
+
+    # The desk takes them back on a newer word, and the coordinator renames nothing while its naming stands.
+    later = await said(desk_lab, 'Drop the milestones.')
+    async with Client(join_server(lambda _: Member(desk_lab, 'dee'))) as desk:
+        dropped = await desk.call_tool('set_milestones', {'on': later})
+    assert dropped.structured_content is not None
+    assert dropped.structured_content['did'].startswith('The board took back the milestones of the headline number')
+    assert desk_lab.board.posts[-1].post.text == (
+        'The desk took back the milestones of the headline number "Account value" for the person.'
+    )
+    await desk_lab.set_coordinator('bo', PERSON)
+    with pytest.raises(RejectedEvent, match='only the person changes it'):
+        await Member(desk_lab, 'bo').name_headline_number('Cash', 'Cash settles.')
+    # A record with the milestones and their posts loads again as it was.
+    assert Lab.load(record_file).board.posts == desk_lab.board.posts

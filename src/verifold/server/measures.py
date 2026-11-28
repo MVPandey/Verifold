@@ -4,7 +4,7 @@ from decimal import localcontext
 
 from verifold.protocol.app import DashboardMeta, HeadlineView, MeasureView
 from verifold.protocol.events import Posted
-from verifold.protocol.measures import MAX_VALUE_DIGITS
+from verifold.protocol.measures import MAX_VALUE_DIGITS, Milestones
 from verifold.protocol.posts import Dashboard, HeadlineNumber, Measure
 from verifold.society.board import Board
 from verifold.society.dashboards import standing_dashboard
@@ -36,7 +36,8 @@ def headline_view(board: Board) -> HeadlineView | None:
     """
     Return the lab's headline number with its newest and its first measure, or `None` while nobody named one.
 
-    The change from the first measure to the newest is made only when the two have the same unit.
+    The change from the first measure to the newest is made only when the two have the same unit. So is the count of
+    the person's milestones that the newest measure reached, as `HeadlineView.reached` says.
     """
     named = naming(board)
     if named is None or not isinstance(named.post, HeadlineNumber) or not named.post.label:
@@ -49,6 +50,9 @@ def headline_view(board: Board) -> HeadlineView | None:
         # The precision has room for every digit of two values, so the difference is exact.
         with localcontext(prec=2 * MAX_VALUE_DIGITS):
             change = measure.value - start.value
+    milestones = named.post.milestones
+    reached = milestones_reached(milestones, measure, start) if milestones is not None else None
+    ahead = milestones is not None and reached is not None and reached < len(milestones.values)
     return HeadlineView(
         label=named.post.label,
         post=named.post.id,
@@ -58,6 +62,33 @@ def headline_view(board: Board) -> HeadlineView | None:
         measure=measure,
         first=start,
         change=change,
+        milestones=milestones,
+        reached=reached,
+        next_milestone=reached if ahead else None,
+    )
+
+
+def milestones_reached(milestones: Milestones, measure: MeasureView | None, start: MeasureView | None) -> int | None:
+    """
+    Return how many of the milestones the newest measure reached, counted from the first, or `None`.
+
+    The count needs the newest measure in the milestones' unit. Two or more milestones rise or fall in their order.
+    One milestone rises when the start is at it or below it, so it needs a start in its unit. A milestone is reached
+    when the newest value is at it or beyond it in that direction. The milestones go one way, so the ones reached
+    come first, and the count stops at the first one that is not.
+    """
+    values = milestones.values
+    if measure is None or measure.unit != milestones.unit:
+        return None
+    if len(values) > 1:
+        rises = values[1] > values[0]
+    elif start is not None and start.unit == milestones.unit:
+        rises = start.value <= values[0]
+    else:
+        return None
+    return next(
+        (index for index, value in enumerate(values) if (measure.value < value if rises else measure.value > value)),
+        len(values),
     )
 
 

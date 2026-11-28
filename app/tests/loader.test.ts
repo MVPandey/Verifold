@@ -47,6 +47,7 @@ function slowServer(): {
     candidates: () => answer('candidates', NO_CANDIDATES),
     dashboard: () => answer('dashboard', null),
     nameHeadline: () => answer('nameHeadline', labView()),
+    setMilestones: () => Promise.reject(new Error('unused')),
     map: () => answer('map', NO_MAP),
     conversation: () =>
       answer('conversation', {

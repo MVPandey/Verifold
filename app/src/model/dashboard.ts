@@ -187,9 +187,54 @@ export function headlineMark(
 
 /** Return who named the headline number, and why when the coordinator named it. */
 export function namedLine(headline: HeadlineView, agents: readonly AgentView[], now: Date): string {
-  if (headline.named_by === 'person') return `You named it ${dayClock(headline.named_at, now)}.`;
+  const when = dayClock(headline.named_at, now);
+  if (headline.named_by === 'person') return `You named it ${when}.`;
+  const who = authorName(agents, headline.named_by);
+  // The desk's naming states the person's milestones on the person's word.
+  if (agents.some((view) => view.agent.id === headline.named_by && view.desk === true))
+    return `${who}, the desk, named it for you ${when}.`;
   const why = headline.why ? ` Why: ${headline.why}` : '';
-  return `${authorName(agents, headline.named_by)}, the coordinator, named it ${dayClock(headline.named_at, now)}.${why}`;
+  return `${who}, the coordinator, named it ${when}.${why}`;
+}
+
+/** What the app says when the field of milestones holds something other than numbers. */
+export const MILESTONES_FORM =
+  'Write the milestones as numbers in the order that the number reaches them, such as 1000, 10000, 100000.';
+
+/** A number as the person writes it in the field of milestones: plain digits, with commas between groups of three. */
+const NUMBER = /^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/;
+
+/**
+ * Return the values that the person wrote in the field of milestones, as plain decimal strings in their order, or
+ * `null` when the text holds anything but numbers. Spaces, semicolons, and commas that are not between groups of
+ * three digits separate the numbers, so "1,000, 10,000" and "1000 10000" are two values. The server checks that they
+ * go one way.
+ */
+export function milestoneValues(text: string): readonly string[] | null {
+  const numbers = text
+    .split(/[\s;]+|,(?!\d{3}(?:\D|$))/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (numbers.length === 0 || !numbers.every((part) => NUMBER.test(part))) return null;
+  return numbers.map((part) => part.replaceAll(',', ''));
+}
+
+/**
+ * Return the line that says the person's milestones and which one is next, or `null` while the person stated none.
+ * The app counts nothing itself: `next_milestone` and `reached` are the server's.
+ */
+export function milestonesLine(headline: HeadlineView): string | null {
+  const stated = headline.milestones ?? null;
+  if (!stated) return null;
+  const shown = stated.values.map((value) => shownValue({ value, unit: stated.unit }));
+  const next = headline.next_milestone ?? null;
+  const where =
+    next !== null
+      ? ` Next: ${shown[next] ?? ''}.`
+      : headline.reached === stated.values.length
+        ? ' The newest measure reached all of them.'
+        : '';
+  return `Your milestones: ${shown.join(', ')}.${where}`;
 }
 
 /** Return the facts of a measure, a version of the dashboard, or a naming of the headline number, for its turn. */

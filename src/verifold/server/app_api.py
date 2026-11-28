@@ -40,6 +40,7 @@ from verifold.protocol.app import (
     Invitation,
     InviteRequest,
     LabView,
+    MilestonesRequest,
     Need,
     NormsChange,
     NormsView,
@@ -375,6 +376,13 @@ def _dashboard_routes(api: FastAPI, host: Host, activity: Activity, authorized: 
         # The same label again records nothing. The person's naming tells the lab in the question's thread.
         lab = _lab(host)
         await lab.name_headline_number(request.label, PERSON)
+        return _view_of(lab, activity)
+
+    @api.post('/headline/milestones', dependencies=[authorized])
+    async def milestones(request: MilestonesRequest) -> LabView:
+        # The milestones go with the label that stands, and the post that states them tells the lab.
+        lab = _lab(host)
+        await lab.set_milestones(request.milestones)
         return _view_of(lab, activity)
 
 

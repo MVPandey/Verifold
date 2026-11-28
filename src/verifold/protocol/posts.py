@@ -25,7 +25,14 @@ from pydantic import AfterValidator, AwareDatetime, Field, StringConstraints, Wi
 from verifold.protocol.agents import one_line
 from verifold.protocol.allowances import ActionNeed, AllowanceId, Amount
 from verifold.protocol.ids import UNSIGNED, AgentId, BranchId, CommitId, DeliverableId, Parent, PostId, ThreadId
-from verifold.protocol.measures import MAX_PAGE_BYTES, HeadlineLabel, MeasureLabel, MeasureUnit, MeasureValue
+from verifold.protocol.measures import (
+    MAX_PAGE_BYTES,
+    HeadlineLabel,
+    MeasureLabel,
+    MeasureUnit,
+    MeasureValue,
+    Milestones,
+)
 from verifold.protocol.moves import Move
 from verifold.protocol.record import Record, unset
 
@@ -684,7 +691,8 @@ class HeadlineNumber(PostBase):
     The newest measure with that label is the headline number's value, and the person's app shows it at the top of
     the lab's page. An empty `label` leaves the lab without one. Verifold writes `text`. `why` is the coordinator's
     reason, as one line, which the coordinator's naming needs. The coordinator names no label while one that the
-    person named stands.
+    person named stands. The desk's post of this kind has `for_person` and `on`. It names the label that stands
+    again, with the person's milestones, and it counts as the person's naming.
     """
 
     kind: Literal['headline_number'] = 'headline_number'
@@ -692,6 +700,18 @@ class HeadlineNumber(PostBase):
     why: Why | None = Field(default=None, exclude_if=unset)
     """The coordinator's reason, as one line, which shows in the log of its moves. `None` for the person's naming."""
     reply_to: None = None
+    milestones: Milestones | None = Field(default=None, exclude_if=unset)
+    """
+    The person's milestones for the label, as `Milestones` says. Only a naming of the person, or the desk's naming
+    for the person, holds them. They stand while this naming stands, so a naming of another label ends them. `None`
+    for a naming without them, for every naming of the coordinator, and in a record from before them.
+    """
+
+    @model_validator(mode='after')
+    def _milestones_of_a_label(self) -> Self:
+        if self.milestones is not None and not self.label:
+            raise ValueError('Milestones go with a label. An empty `label` takes the headline number back.')
+        return self
 
 
 class Dashboard(PostBase):

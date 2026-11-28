@@ -71,7 +71,14 @@ from verifold.protocol.join import (
     VoteResult,
     WatchResult,
 )
-from verifold.protocol.measures import HeadlineLabel, MeasureLabel, MeasureUnit, MeasureValue
+from verifold.protocol.measures import (
+    MAX_MILESTONES,
+    HeadlineLabel,
+    MeasureLabel,
+    MeasureUnit,
+    MeasureValue,
+    Milestones,
+)
 from verifold.protocol.moves import LabSetting, Note, Question
 from verifold.protocol.moves import Why as PaceWhy
 from verifold.protocol.posts import (
@@ -370,7 +377,11 @@ a close stands or such a post went out in the minute before.
   `measure`. A measure has files, so another agent reruns it as any post with files, and its line names in
   `rerun_by` the agents whose check of an independent rerun of it holds and in `rerun_failed_by` the ones whose
   such check fails. The person, or the coordinator with `headline_number`, names one label as the lab's headline
-  number, and `headline_number` in `brief` has that label and the newest measure with it. The dashboard is one page
+  number, and `headline_number` in `brief` has that label and the newest measure with it. The person can state
+  milestones with the label: the values that the person aims at for the number, in the order that the number
+  reaches them. `milestones` on that line holds them. Only the person states them, in the app or through the desk,
+  and a naming of another label ends them. They are the person's aim and give no agent work. The board checks no
+  measure against them, ranks nothing by them, and wakes nobody when the number reaches one. The dashboard is one page
   of HTML of an agent's folder, which `dashboard` offers as a post of the kind `dashboard`. The newest version that
   its author did not concede stands, the person's app shows it on the lab's page in a frame that is sealed from the
   app, and `dashboard` in `brief` names it. The page is one agent's at a time. The author of the version that
@@ -663,9 +674,10 @@ a close stands or such a post went out in the minute before.
   lab, it is for every agent that is not on call, a line of the news holds its headline and its body, and in the
   conversation it is for the coordinator and waits for its reply. It opens a closed lab again as a post of the
   person does: with no `reply_to`, in a thread for the whole lab other than the conversation, and in a thread of
-  offers only while it is for every agent. So do the desk's round and its posts for a revision of the question
-  and a new deliverable. The desk's `reply` in the desk chat does not. The desk can also open a round, revise the
-  question, state, change, or remove a deliverable, set the lab's time, and end an agent's turn. Verifold cancels such a turn as it cancels a turn at the limit for one turn, and the agent then
+  offers only while it is for every agent. So do the desk's round, its posts for a revision of the question and a
+  new deliverable, and its naming of the headline number with the person's milestones. The desk's `reply` in the
+  desk chat does not. The desk can also open a round, revise the question, state, change, or remove a deliverable,
+  state the person's milestones of the headline number, set the lab's time, and end an agent's turn. Verifold cancels such a turn as it cancels a turn at the limit for one turn, and the agent then
   starts one more turn, whose message says why.
 """
 """
@@ -716,7 +728,8 @@ more than its total in `stopped`. `actions_paused` says that the person paused e
 either.
 
 `headline_number` is the lab's headline number: the label that the person or the coordinator named, who named it,
-and the newest measure with that label, with the time that it holds for, its age, and who reran it. `dashboard` is
+the person's milestones for it in `milestones` while the person stated some, and the newest measure with that label,
+with the time that it holds for, its age, and who reran it. `dashboard` is
 the version of the dashboard that stands, with its author, its age, its standing, and in `held_until` the end of its
 author's lease on the page while that lease stands. Each is left out while the lab has none.
 
@@ -1487,7 +1500,8 @@ number.
 
 The person, or the coordinator with `headline_number`, names one label as the lab's headline number. Its value is the
 newest measure with that label, unless the measure's author conceded an objection to it. `headline_number` in `brief`
-has it, and the person's app shows it at the top of the lab's page.
+has it, and the person's app shows it at the top of the lab's page. `milestones` there holds the values that the
+person aims at for it, while the person stated some. The board checks no measure against them.
 """
 
 DASHBOARD_TOOL = """\
@@ -1530,7 +1544,8 @@ The headline number is the number that the person's app shows at the top of the 
 that label, unless the measure's author conceded an objection to it. `label` is the label, as a measure has it, and
 an empty `label` takes the headline number back. `why` says why, in one line of at most 200 characters, and the board
 needs it. The board takes the call from the agent that holds the coordinator seat, and refuses it while a label that
-the person named stands: only the person changes that one. The person names a label in the app too. A naming is a
+the person named stands: only the person changes that one. The desk's naming for the person counts as the person's.
+The person names a label in the app too, and only the person states milestones with it. A naming is a
 post of the kind `headline_number` in the question's thread, which reaches every agent that is not on call, and an
 agent objects to it as to any post. A label that the coordinator named and that stands records nothing again, and
 the result's `post` is then empty.
@@ -1564,7 +1579,8 @@ has `rests_on`, as in `brief`.
 
 `dashboard` is the version of the dashboard that stands, with its author, its age in `minutes_ago`, and its
 standing, and it is empty while no version stands. `headline_number` is the label of the lab's headline number, who
-named it, and its newest measure with its value, its unit, its age, and who reran it in `rerun_by` and
+named it, the person's milestones in `milestones`, and its newest measure with its value, its unit, its age, and who
+reran it in `rerun_by` and
 `rerun_failed_by`, and it is empty while nobody named one. `branches` counts the branches of the question in force,
 `ideas` the lab's ideas, `ideas_without_branch` the ideas that hang on no branch, and `unowned_tasks` the open tasks
 that nobody holds. The tool `map` shows the branches and the ideas, and `thread` shows each task. The result has
@@ -1666,6 +1682,22 @@ disk limit is a setting of the person's, and the desk has no tool for it. While 
 of the person in the desk chat still starts a turn of the desk, and that turn counts toward what the lab spent.
 """
 
+SET_MILESTONES_TOOL = f"""\
+States the milestones of the lab's headline number for the person: the values that the person aims at for the number.
+
+The desk alone has this tool. {ON}
+
+`values` holds at most {MAX_MILESTONES} numbers as exact decimals, in the order that the number reaches them. Each one
+is above the one before it for a number that rises, or below it for a number that falls. `unit` is their unit, as the
+measures of the headline number write it, and it can be empty. An empty `values` takes the milestones back. The
+milestones go with the label of the headline number that stands. While the lab has none, the board refuses the call,
+and the person names the label in the app. A naming of another label ends them. The board records them in a post
+of the kind `headline_number` with that label, `for_person`, and `on`, in the question's thread. The post reaches
+every agent that is not on call, as the person's naming does. The milestones are the person's aim and give no agent
+work. The board checks no measure against them, ranks nothing by them, and wakes nobody when the number reaches one.
+Milestones that stand already record nothing.
+"""
+
 DRAFT_ALLOWANCE_TOOL = f"""\
 Drafts an allowance for the person: what an acting seat may do in the world without a question to the person.
 
@@ -1704,6 +1736,7 @@ DESK_TOOLS = frozenset(
         'deliverable',
         'set_time',
         'set_budget',
+        'set_milestones',
         'interrupt',
         'draft_allowance',
     }
@@ -2076,6 +2109,12 @@ def _desk_tools(server: MCPServer, acting: Acting) -> None:
             did = await member.deliverable(on, change, deliverable, text)
             return DeskDone(did=did, on=on, news=member.news())
 
+    _desk_moves(server, acting)
+
+
+def _desk_moves(server: MCPServer, acting: Acting) -> None:
+    """Add the desk's moves of the lab on the person's word: its time, its budget, and its headline's milestones."""
+
     @server.tool(description=SET_TIME_TOOL)
     async def set_time(on: PostId, minutes: Annotated[int, Field(ge=0, le=MAX_MINUTES)], ctx: Context) -> DeskDone:
         """Set the time that the lab has left for the person."""
@@ -2094,6 +2133,20 @@ def _desk_tools(server: MCPServer, acting: Acting) -> None:
         """Set the lab's budget for the person."""
         async with acting(ctx, 'set_budget') as member:
             did = await member.set_budget(on, tokens, dollars)
+            return DeskDone(did=did, on=on, news=member.news())
+
+    @server.tool(description=SET_MILESTONES_TOOL)
+    async def set_milestones(
+        on: PostId,
+        ctx: Context,
+        *,
+        values: Annotated[tuple[MeasureValue, ...], Field(max_length=MAX_MILESTONES)] = (),
+        unit: MeasureUnit = '',
+    ) -> DeskDone:
+        """State the person's milestones of the headline number, or take them back."""
+        async with acting(ctx, 'set_milestones') as member:
+            milestones = Milestones(values=values, unit=unit) if values else None
+            did = await member.set_milestones(on, milestones)
             return DeskDone(did=did, on=on, news=member.news())
 
     @server.tool(description=INTERRUPT_TOOL)

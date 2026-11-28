@@ -7,8 +7,9 @@ there. A post of the person there is for the desk alone, and a post of the desk 
 
 The desk is no part of the lab's work. No news, call, round, or wanted rerun wakes it, and it counts for no round, no
 close, and no reviewer seat. The board takes from it a `message` in the desk chat, and outside the desk chat only a
-post for the person: a `message` or a `round`. It takes no vote, no badge, no rerun request, no take of a rerun, no
-alarm, and no seat from it.
+post for the person: a `message`, a `round`, or a `headline_number` that states the person's milestones with the
+label that stands, as `society.measures` checks. It takes no vote, no badge, no rerun request, no take of a rerun,
+no alarm, and no seat from it.
 
 Each action of the desk names in `on` the person's post in the desk chat that it rests on, and the record keeps
 `on` with the action. These rules hold for every event, so no tool can go around them: `on` names a post of the
@@ -29,7 +30,7 @@ from verifold.protocol.events import (
     TurnInterrupted,
 )
 from verifold.protocol.ids import PERSON, AgentId, PostId, ThreadId
-from verifold.protocol.posts import Close, Entry, Idea, Message, Post, Proposal, Round
+from verifold.protocol.posts import Close, Entry, HeadlineNumber, Idea, Message, Post, Proposal, Round
 from verifold.protocol.threads import Thread
 from verifold.society.board import Board
 from verifold.society.errors import RejectedEvent
@@ -160,10 +161,11 @@ def check_desk_post(board: Board, event: Posted) -> None:
                 'In the desk chat, the desk posts a `message` to the person, with no `for_person` and no `on`.'
             )
         return
-    if not isinstance(post, Message | Round):
+    if not isinstance(post, Message | Round | HeadlineNumber):
         raise RejectedEvent(
             f"The desk is no part of the lab's work, so the board takes no {post.kind} from it. Outside the desk "
-            'chat, the desk posts for the person a `message` or a `round`.'
+            "chat, the desk posts for the person a `message`, a `round`, or the person's milestones of the headline "
+            'number.'
         )
     if not post.for_person or post.on is None:
         raise RejectedEvent(
