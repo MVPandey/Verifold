@@ -547,13 +547,18 @@ describe('the sentence of an opened line', () => {
     );
   });
 
-  it('says how many findings other agents tested and that all of them held, while none is disputed', () => {
+  it('says how many findings held when they were tested, while none is disputed', () => {
     assert.equal(
       findingsSentence([
         thread('t-5', 'A', 9, { checked: 4, not_checked: 60 }),
         thread('t-6', 'B', 9, { checked: 2, not_checked: 33 }),
       ]),
-      'Other agents tested 6 of this line’s 99 findings: 6 held.',
+      '6 of this line’s 99 findings held when they were tested.',
+    );
+    // A check that holds can be the person's, so the sentence does not say that other agents tested them.
+    assert.equal(
+      findingsSentence([thread('t-5', 'A', 9, { checked: 1, not_checked: 4 })]),
+      '1 of this line’s 5 findings held when it was tested.',
     );
   });
 
@@ -561,11 +566,11 @@ describe('the sentence of an opened line', () => {
     // A failed check and an objection that stands both make a finding disputed, and the summary counts them alike.
     assert.equal(
       findingsSentence([thread('t-5', 'A', 9, { checked: 6, disputed: 2, not_checked: 91 })]),
-      '99 findings so far. 6 held when other agents tested them.',
+      '99 findings so far. 6 held when they were tested.',
     );
     assert.equal(
       findingsSentence([thread('t-5', 'A', 9, { checked: 1, disputed: 1, not_checked: 1 })]),
-      '3 findings so far. 1 held when other agents tested it.',
+      '3 findings so far. 1 held when it was tested.',
     );
     assert.equal(
       findingsSentence([thread('t-5', 'A', 9, { disputed: 1, not_checked: 2 })]),
@@ -652,7 +657,7 @@ describe('the sentence of an opened line', () => {
     const html = page({ page: 'home', line: 'b-3' });
     assert.ok(
       html.includes(
-        '<header class="l-head w-found"><span class="w-state"><i class="w-mark" aria-hidden="true"></i>Found something</span><h2 class="l-name">Polls and public data</h2><span class="l-count">6 threads</span><p class="l-sentence">Other agents tested 6 of this line’s 99 findings: 6 held. 1 thread ended in a dead end. Courtline, Meridian, and Claude Code · claude-fable-5-2 6 are on it now.</p></header>',
+        '<header class="l-head w-found"><span class="w-state"><i class="w-mark" aria-hidden="true"></i>Found something</span><h2 class="l-name">Polls and public data</h2><span class="l-count">6 threads</span><p class="l-sentence">6 of this line’s 99 findings held when they were tested. 1 thread ended in a dead end. Courtline, Meridian, and Claude Code · claude-fable-5-2 6 are on it now.</p></header>',
       ),
     );
     assert.equal(html.includes('Along time'), false);
