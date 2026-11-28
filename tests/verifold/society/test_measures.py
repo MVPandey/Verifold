@@ -9,7 +9,7 @@ from verifold.protocol.join import PostRequest
 from verifold.protocol.posts import Answer, Check, FileEvidence, HeadlineNumber, Measure, Message, Objection
 from verifold.society.attention import news, wakes
 from verifold.society.errors import RejectedEvent
-from verifold.society.measures import headline_label, headline_line, newest_measure, reruns_of
+from verifold.society.measures import first_measure, headline_label, headline_line, newest_measure, reruns_of
 from verifold.society.views import brief
 
 SOURCE = (FileEvidence(path='value.py', commit='c' * 40), FileEvidence(path='value.out', commit='c' * 40))
@@ -140,6 +140,20 @@ def test_the_newest_measure_with_the_label_is_the_headline_number_unless_its_aut
     assert line.measure is not None
     assert (line.measure.post, line.measure.value) == ('p-1', Decimal('400.21'))
     assert headline_line(record.post(naming('p-7', 'Win rate')).board(), board.posts[-1].at) is not None
+
+
+def test_the_first_measure_is_the_oldest_with_the_label_that_its_author_did_not_concede(record: RecordBuilder) -> None:
+    record.post(measure('p-1', '500')).post(measure('p-2', '7', label='Orders')).post(measure('p-3', '400'))
+    board = record.board()
+    assert first_measure(board, 'ACCOUNT  value') == board.posts[0]
+    assert first_measure(board, 'Cash') is None
+
+    record.post(Objection(id='p-4', thread='t-1', author='bo', text='A test order.', reply_to='p-1'))
+    # An objection alone withdraws nothing. Its author's concession does.
+    assert first_measure(record.board(), 'Account value') == board.posts[0]
+    record.post(Answer(id='p-5', thread='t-1', author='ada', text='Yes.', reply_to='p-4', accepts=True))
+
+    assert first_measure(record.board(), 'Account value') == board.posts[2]
 
 
 def test_the_person_names_the_headline_number_and_the_coordinator_names_one_with_a_why_where_the_person_named_none(

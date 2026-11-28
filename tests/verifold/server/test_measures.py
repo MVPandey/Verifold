@@ -3,12 +3,13 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from builders import START, RecordBuilder
 from conftest import agent
 from mcp import Client
 
 from verifold.protocol.ids import PERSON
 from verifold.protocol.join import MeasureRequest, PostRequest
-from verifold.protocol.posts import Dashboard, FileEvidence, HeadlineNumber, Measure
+from verifold.protocol.posts import Answer, Dashboard, FileEvidence, HeadlineNumber, Measure, Objection
 from verifold.server.conversation import conversation_view
 from verifold.server.errors import EvidenceRejected
 from verifold.server.join import join_server
@@ -205,3 +206,73 @@ async def test_the_coordinator_names_the_headline_number_with_its_tool_as_a_move
         None,
         "The person took back the lab's headline number.",
     )
+
+
+SOURCE = (FileEvidence(path='value.py', commit='c' * 40), FileEvidence(path='value.out', commit='c' * 40))
+
+
+def measured(post_id: str, value: str, unit: str = 'USD', label: str = 'Account value') -> Measure:
+    text = f'{label}: {value} {unit}'
+    return Measure(
+        id=post_id,
+        thread='t-1',
+        author='ada',
+        text=text,
+        label=label,
+        value=Decimal(value),
+        unit=unit,
+        as_of=START,
+        script='value.py',
+        output='value.out',
+        evidence=SOURCE,
+    )
+
+
+def named(post_id: str, label: str) -> HeadlineNumber:
+    return HeadlineNumber(id=post_id, thread='t-1', author=PERSON, text='Named.', label=label)
+
+
+def test_the_headline_number_shows_where_it_began_and_its_change_only_within_one_unit(record: RecordBuilder) -> None:
+    record.post(named('p-1', 'Account value'))
+    shown = headline_view(record.board())
+    assert shown is not None
+    assert (shown.measure, shown.first, shown.change) == (None, None, None)
+
+    record.post(measured('p-2', '500')).post(measured('p-3', '400.00')).post(measured('p-4', '397.60'))
+    # The author of the oldest measure conceded it, so the number began at the next one.
+    record.post(Objection(id='p-5', thread='t-1', author='bo', text='A test order.', reply_to='p-2'))
+    record.post(Answer(id='p-6', thread='t-1', author='ada', text='Yes.', reply_to='p-5', accepts=True))
+    shown = headline_view(record.board())
+    assert shown is not None
+    assert shown.measure is not None
+    assert shown.first is not None
+    assert (shown.first.post, shown.first.value, shown.measure.post, shown.change) == (
+        'p-3',
+        Decimal('400.00'),
+        'p-4',
+        Decimal('-2.40'),
+    )
+    assert shown.model_dump(mode='json')['change'] == '-2.40'
+
+    # A measure in another unit is the newest, and no difference is made across the two units.
+    shown = headline_view(record.copy().post(measured('p-7', '12.5', unit='%')).board())
+    assert shown is not None
+    assert shown.first is not None
+    assert (shown.first.post, shown.first.unit, shown.change) == ('p-3', 'USD', None)
+
+    # After a renaming, the number begins at the oldest measure with the new label.
+    record.post(named('p-7', 'Cash')).post(measured('p-8', '120', label='Cash'))
+    shown = headline_view(record.board())
+    assert shown is not None
+    assert shown.first is not None
+    assert (shown.first.post, shown.change) == ('p-8', Decimal(0))
+
+
+def test_the_change_of_the_headline_number_is_exact_for_any_two_values(record: RecordBuilder) -> None:
+    record.post(measured('p-1', '-9999999999999999.999999999999')).post(
+        measured('p-2', '9999999999999999.999999999999')
+    )
+    shown = headline_view(record.post(named('p-3', 'Account value')).board())
+
+    assert shown is not None
+    assert shown.model_dump(mode='json')['change'] == '19999999999999999.999999999998'

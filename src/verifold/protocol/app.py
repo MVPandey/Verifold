@@ -57,7 +57,7 @@ from verifold.protocol.join import (
     ThreadSummary,
     ThreadView,
 )
-from verifold.protocol.measures import HeadlineLabel, MeasureValue
+from verifold.protocol.measures import HeadlineLabel, MeasureChange, MeasureValue
 from verifold.protocol.moves import SeatGrant
 from verifold.protocol.posts import MAX_HEADLINE, Body
 from verifold.protocol.record import Record
@@ -181,6 +181,26 @@ class Wait(Record):
     thread: ThreadId
 
 
+class PostRef(Record):
+    """A post by its ID and its thread, so that the app can link to it."""
+
+    id: PostId
+    thread: ThreadId
+
+
+class Closing(PostRef):
+    """
+    The asker's own words after its ask or action for the person stopped waiting.
+
+    They are the asker's first post that replies to the ask or the action after its end. The answer that Verifold
+    writes in the asker's name when a request of a harness ends is not the asker's words, so it is never one.
+    """
+
+    author: AgentId
+    text: str
+    """The post's headline as a post's line shows it: whole, or cut to `MAX_LINE` characters with a mark that says so."""
+
+
 class Missed(Wait):
     """
     An ask or an action for the person that stopped waiting before the person answered, so nothing was done for it.
@@ -191,13 +211,8 @@ class Missed(Wait):
 
     ended_at: AwareDatetime
     """When it stopped waiting."""
-
-
-class PostRef(Record):
-    """A post by its ID and its thread, so that the app can link to it."""
-
-    id: PostId
-    thread: ThreadId
+    closing: Closing | None = None
+    """The asker's own words after the end, or `None` when no post of the asker replies to it after the end."""
 
 
 class Outcomes(Record):
@@ -483,6 +498,20 @@ class HeadlineView(Record):
     """The coordinator's one line of why. Empty for the person's naming."""
     measure: MeasureView | None = None
     """The newest measure with the label that its author did not concede. `None` while no measure has the label."""
+    first: MeasureView | None = None
+    """
+    The oldest measure with the label that its author did not concede, whatever its unit. It is `measure` itself
+    while the label has one such measure, and `None` while it has none.
+
+    Only a measure with the label that stands now counts, as `same_label` compares two labels. After a renaming, a
+    measure with the earlier label does not count, because the board does not know whether two labels name one
+    number.
+    """
+    change: MeasureChange | None = None
+    """
+    The value of `measure` minus the value of `first`, exactly. `None` when the two units are not the same text, so
+    that no difference is made between two units.
+    """
 
 
 class DashboardMeta(Record):
@@ -586,6 +615,12 @@ class LabView(Record):
     """When the person paused every action, while the pause stands. `None` while actions may go on."""
     missed: tuple[Missed, ...] = ()
     """The asks and actions for the person that stopped waiting before the person answered, the newest first."""
+    person_wrote_at: AwareDatetime | None = None
+    """
+    When the person's newest post was written, or `None` while the person wrote none. Every post of the person
+    counts: the question that opens the lab, a message, an answer, and the post that records a press of the
+    person, such as a yes to a request.
+    """
     headline_number: HeadlineView | None = None
     """The lab's headline number, or `None` while nobody named one."""
     dashboard: DashboardMeta | None = None

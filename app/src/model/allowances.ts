@@ -3,13 +3,14 @@ import type {
   AgentView,
   AllowanceTerms,
   AllowanceView,
+  Closing,
   LabView,
   Missed,
   Post,
   PostView,
 } from '../api/types.ts';
 import { authorName } from './agents.ts';
-import { dayClock, duration, minutesBetween, readable } from './format.ts';
+import { ago, dayClock, duration, minutesBetween, readable } from './format.ts';
 
 /** An action post as the server sends it. */
 export type ActionPost = Extract<Post, { kind: 'action' }>;
@@ -210,9 +211,27 @@ export function stoppedAllowances(lab: LabView): readonly AllowanceView[] {
   return (lab.allowances ?? []).filter((view) => view.stopped);
 }
 
-/** Return the line of the fold of what the person missed: how many, and that nothing was done. */
-export function missedHeading(missed: readonly Missed[]): string {
-  return `Missed while you were away · ${String(missed.length)}`;
+/**
+ * Return the line of the fold of what the person missed: how many. When the server sends when the person last wrote,
+ * the line counts what stopped waiting after that, says how long ago that was, and adds the count of all of them
+ * when it is larger.
+ */
+export function missedHeading(
+  missed: readonly Missed[],
+  wroteAt: string | null | undefined,
+  now: Date,
+): string {
+  const all = String(missed.length);
+  if (!wroteAt) return `Missed while you were away · ${all}`;
+  const wrote = Date.parse(wroteAt);
+  const since = missed.filter((item) => Date.parse(item.ended_at) > wrote).length;
+  const line = `${String(since)} missed since you last wrote, ${ago(wroteAt, now)}`;
+  return since === missed.length ? line : `${line} · ${all} in all`;
+}
+
+/** Return the asker's closing words on what the person missed, as the asker's own. */
+export function closingLine(closing: Closing, agents: readonly AgentView[]): string {
+  return `After it ended, ${holderName(agents, closing.author)} wrote: ${closing.text}`;
 }
 
 /** The line under that heading. */

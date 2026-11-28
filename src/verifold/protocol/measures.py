@@ -58,6 +58,14 @@ type MeasureValue = Annotated[
 ]
 """A measure's value, as an exact decimal. A record keeps it as a string of plain digits, with no exponent."""
 
+type MeasureChange = Annotated[
+    Decimal, PlainSerializer(lambda value: format(value, 'f'), return_type=str, when_used='json')
+]
+"""
+The difference of two measures' values, as an exact decimal. JSON holds it as a string of plain digits, with no
+exponent. It can have one digit more than a value, so it has no bound of digits.
+"""
+
 
 def same_label(first: str, second: str) -> bool:
     """Return whether two labels name the same measure: the same words, whatever their capitals and spaces."""

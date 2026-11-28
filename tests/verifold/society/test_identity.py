@@ -118,6 +118,9 @@ def test_a_name_that_only_begins_like_another_name_is_free(held: str, name: str)
         *((name, 'person') for name in ('person', 'The Person', 'ThePerson', 'Person2', 'Per5on', 'Persons')),
         *((name, 'reviewer') for name in ('Reviewer 1', 'Reviewer2', 'Rev1ewer')),
         *((name, 'coordinator') for name in ('Coordinator 2', 'Coordinator2', 'The Coordinator', 'LabCoordinator')),
+        # The app names the desk's holder by its role, so a name that reads as "desk" passes as that seat.
+        *((name, 'desk') for name in ('Desk', 'DESK', 'The Desk', 'TheDesk', 'Desk 2', 'Desk2', 'Desks', 'LabDesk')),
+        *((name, 'desk') for name in ('Des-k', "Desk's", 'De5k', 'De5k 2', '2 De5k')),
         *((name, 'verifold') for name in ('Verifold', 'Verif0ld', 'Verifold Server', 'VerifoldServer')),
         *(('System', 'system'), ('Admin1', 'admin'), ('Human', 'human'), ('User', 'user'), ('Everyone', 'everyone')),
         *(('Lab', 'lab'), ('Moderator', 'moderator'), ('You', 'you'), ('Agent', 'agent'), ('Agents', 'agent')),
@@ -161,6 +164,7 @@ def test_a_name_that_is_or_holds_a_harness_or_a_model_is_refused_and_the_refusal
     'name',
     [
         *('Maren', 'Quill', 'We', 'Plan', 'Result', 'The', "O'Neil-2", 'Ali', 'Systemic', 'Personable', 'Allison'),
+        *('Desktop', 'Deskmate', 'Dusk'),
         # A short fragment of a model's ID is no model.
         *('Sol', 'Max', 'Pro', 'Mini', 'GPT', 'Maren 5'),
     ],
@@ -186,6 +190,11 @@ def test_a_record_keeps_a_name_that_todays_rules_refuse() -> None:
     assert [name_of(board, agent) for agent in ('agent-1', 'agent-2')] == ['Coordinator', 'coordinator 2']
     with pytest.raises(RejectedEvent, match='made of the word "coordinator"'):
         check_name(board, 'agent-3', 'The Coordinators')
+    # "desk" became a reserved word after agents could choose names. An agent that holds it keeps it.
+    desk = seats().profile('agent-3', name='Desk').board()
+    assert name_of(desk, 'agent-3') == 'Desk'
+    with pytest.raises(RejectedEvent, match='made of the word "desk"'):
+        check_name(desk, 'agent-3', 'Desk 2')
 
 
 def test_a_post_shows_the_seats_label_as_it_was_when_the_post_was_written() -> None:

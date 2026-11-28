@@ -19,8 +19,11 @@ from verifold.society.errors import RejectedEvent
 MAX_CHOSEN_NAMES = 5
 """How many times an agent can choose a name in one lab."""
 
-LOOKED_ALIKE = ('person', 'verifold', 'system', 'admin', 'coordinator', 'reviewer')
-"""The reserved words that a name does not look like either: a look-alike of one of them is the attack."""
+LOOKED_ALIKE = ('person', 'verifold', 'system', 'admin', 'coordinator', 'desk', 'reviewer')
+"""
+The reserved words that a name does not look like either: a look-alike of one of them is the attack. The app names
+the holders of the coordinator seat and of the desk by their roles, so a name such as "Desk" would pass as that seat.
+"""
 
 RESERVED_WORDS = (
     *LOOKED_ALIKE,
