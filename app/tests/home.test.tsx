@@ -33,12 +33,11 @@ import {
   tokenCount,
   uncut,
 } from '../src/model/home.ts';
-import type { NeedItem } from '../src/model/home.ts';
+import type { Answered, NeedItem } from '../src/model/home.ts';
 import { personAnswer } from '../src/model/posts.ts';
 import { href, parseRoute } from '../src/model/route.ts';
 import type { PageProps } from '../src/ui/hooks.ts';
 import { AskCard, Home, NeedsYou } from '../src/ui/Home.tsx';
-import type { Answered } from '../src/ui/Home.tsx';
 import { Plan, Sheet, WhatClosed } from '../src/ui/Plan.tsx';
 import { DEFAULTS, FINDINGS, HARNESSES, agentView, ask, labView, postView } from './fixtures.ts';
 
@@ -203,7 +202,26 @@ function needsYou(
     now: NOW,
     answered,
     onAnswered: () => undefined,
+    writing: null,
+    onWrite: () => undefined,
     onClosed: () => undefined,
+  };
+}
+
+/** The props of one ask's card, which a test changes where it needs. */
+function askCard(
+  need: NeedItem,
+  changes: Partial<Parameters<typeof AskCard>[0]> = {},
+): Parameters<typeof AskCard>[0] {
+  return {
+    need,
+    api: {} as Api,
+    agents: AGENTS,
+    now: NOW,
+    onAnswered: () => undefined,
+    writing: false,
+    onWrite: () => undefined,
+    ...changes,
   };
 }
 
@@ -691,13 +709,7 @@ describe('Needs you', () => {
     const { api, posted } = recorder();
     const answers: Answered[] = [];
     const card = (): ReactElement =>
-      AskCard({
-        need,
-        api,
-        agents: AGENTS,
-        now: NOW,
-        onAnswered: (answer) => answers.push(answer),
-      });
+      AskCard(askCard(need, { api, onAnswered: (answer) => answers.push(answer) }));
     live([
       { render: card, then: (tree) => press(tree, 'Keep these three on paper') },
       { render: card },
@@ -718,45 +730,23 @@ describe('Needs you', () => {
     assert.ok(html.includes('Nothing needs you now.'));
   });
 
-  it('takes an answer in the person’s own words on every ask', async () => {
-    const item = agentAsk('p-5', { ends_at: at(13) });
-    const need = only(needItems([item], lab()), 'p-5');
-    const { api, posted } = recorder();
-    const card = (): ReactElement =>
-      AskCard({ need, api, agents: AGENTS, now: NOW, onAnswered: () => undefined });
-    const words = 'Only the Hunger Games bid.';
-    const html = live([
-      { render: card, then: (tree) => press(tree, 'Answer in your own words') },
-      {
-        render: card,
-        then: (tree) => {
-          const box = tree.find((element) => element.type === 'textarea');
-          assert.ok(box);
-          (box.props['onChange'] as (event: { target: { value: string } }) => void)({
-            target: { value: words },
-          });
-        },
-      },
-      {
-        render: card,
-        then: (tree) => {
-          const form = tree.find((element) => element.type === 'form');
-          assert.ok(form);
-          (form.props['onSubmit'] as (event: { preventDefault: () => void }) => void)({
-            preventDefault: () => undefined,
-          });
-        },
-      },
-      { render: card },
-    ]);
-    assert.ok(html.includes('Your answer to Coordinator: <b>'));
-    assert.ok(html.includes('class="linkbtn h-link">Cancel</button>'));
-    assert.ok(html.includes('placeholder="Your answer"'));
-    assert.ok(html.includes('<span>It goes to Coordinator.</span>'));
-    // The answer is on its way, so its button waits.
-    assert.ok(html.includes('class="btn primary" disabled="">Answer</button>'));
-    await settle();
-    assert.deepEqual(posted, [personAnswer(item.post, null, words)]);
+  it('sets the box at the foot to answer in the person’s own words, and has no box of its own', () => {
+    const chosen = only(needItems([agentAsk('p-5', { ends_at: at(13) })], lab()), 'p-5');
+    const open = only(needItems([agentAsk('p-6', { choices: [] })], lab()), 'p-6');
+    for (const [need, label] of [
+      [chosen, 'Answer in your own words'],
+      [open, 'Answer'],
+    ] as const) {
+      let wrote = 0;
+      const card = (): ReactElement => AskCard(askCard(need, { onWrite: () => (wrote += 1) }));
+      const html = live([{ render: card, then: (tree) => press(tree, label) }, { render: card }]);
+      assert.equal(wrote, 1, label);
+      assert.equal(html.includes('<textarea'), false, label);
+      assert.equal(html.includes('<form'), false, label);
+      // While the box answers this ask, the card does not offer it again.
+      const writing = renderToStaticMarkup(<AskCard {...askCard(need, { writing: true })} />);
+      assert.equal(writing.includes(`>${label}</button>`), false, label);
+    }
   });
 
   it('shows the whole ask after “read it all”', () => {
@@ -765,17 +755,8 @@ describe('Needs you', () => {
       body: 'The three bids are in the thread.',
     });
     const need = only(needItems([item], lab()), 'p-5');
-    const card = (): ReactElement =>
-      AskCard({ need, api: {} as Api, agents: AGENTS, now: NOW, onAnswered: () => undefined });
-    const before = renderToStaticMarkup(
-      <AskCard
-        need={need}
-        api={{} as Api}
-        agents={AGENTS}
-        now={NOW}
-        onAnswered={() => undefined}
-      />,
-    );
+    const card = (): ReactElement => AskCard(askCard(need));
+    const before = renderToStaticMarkup(<AskCard {...askCard(need)} />);
     assert.ok(before.includes('<p class="h-q cut">Do you approve these bids?</p>'));
     const after = live([
       { render: card, then: (tree) => press(tree, 'read it all') },

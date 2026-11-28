@@ -30,6 +30,15 @@ export interface NeedItem {
   readonly line: string;
 }
 
+/** An answer that the person gave on the first screen. Its line stays until the person leaves the page. */
+export interface Answered {
+  readonly post: string;
+  /** The asker's name. */
+  readonly name: string;
+  /** The choice that the person pressed, or the first line of the person's words. */
+  readonly text: string;
+}
+
 /** Return the kind of a post that waits for the person, or `null` for a post of another kind. */
 export function needKind(post: Post): NeedKind | null {
   if (post.kind === 'action') return 'action';

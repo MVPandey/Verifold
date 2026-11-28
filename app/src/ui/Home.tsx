@@ -1,10 +1,11 @@
-import { useId, useState } from 'react';
-import type { FormEvent, ReactElement } from 'react';
+import { useState } from 'react';
+import type { ReactElement } from 'react';
 
 import type { Api } from '../api/client.ts';
 import type { AgentView } from '../api/types.ts';
 import { authorName } from '../model/agents.ts';
 import { isAction, stoppedAllowances } from '../model/allowances.ts';
+import { titlesOf } from '../model/box.ts';
 import {
   ageLine,
   closedHeading,
@@ -13,43 +14,58 @@ import {
   firstSentence,
   hasMore,
   needItems,
+  needKind,
   numberLine,
   unseated,
 } from '../model/home.ts';
-import type { Closing, NeedItem } from '../model/home.ts';
+import type { Answered, Closing, NeedItem } from '../model/home.ts';
 import { pauses } from '../model/needs.ts';
 import { personAnswer } from '../model/posts.ts';
 import { href } from '../model/route.ts';
 import type { PageProps } from './hooks.ts';
 import { ActionRequest, AllowanceCard, Refusal, usePress } from './Allowances.tsx';
+import { Box } from './Box.tsx';
 import { RequestNeed } from './Coordinator.tsx';
 import { Words } from './Markdown.tsx';
 import { NeedCard } from './NeedsPage.tsx';
 import { Asker, Plan, Sheet, WhatClosed } from './Plan.tsx';
+import { Talk } from './Talk.tsx';
 import { Work } from './Work.tsx';
 
-/** An answer that the person gave on this page. Its line stays until the person leaves the page. */
-export interface Answered {
-  readonly post: string;
-  /** The asker's name. */
-  readonly name: string;
-  /** The choice that the person pressed, or the first line of the person's words. */
-  readonly text: string;
-}
+/** A sheet beside the page: the plan, what closed without the person's answer, or the talk with the desk. */
+type SheetName = 'plan' | 'closed' | 'talk';
 
 /**
  * The lab's first screen: the top with the question, the lab's age, "The plan", and the headline number, then what
- * needs the person and the lab's lines of work. The rest of the lab is on the lab page for now.
+ * needs the person and the lab's lines of work, and at the foot the one box where the person writes. The top and the
+ * foot stay in view, the part between them scrolls, and a sheet opens over its right side. The rest of the lab is on
+ * the lab page for now.
  */
 export function Home(props: PageProps): ReactElement {
   const { data, now } = props;
   const { lab } = data;
-  const [sheet, setSheet] = useState<'plan' | 'closed' | null>(null);
+  const [sheet, setSheet] = useState<SheetName | null>(null);
   const [answered, setAnswered] = useState<readonly Answered[]>([]);
+  // The ask that the person answers in words in the box at the foot, by its post's ID.
+  const [answering, setAnswering] = useState<string | null>(null);
   const number = numberLine(lab.headline_number, now);
   const close = (): void => {
     setSheet(null);
   };
+  const toggle = (name: SheetName): void => {
+    setSheet(sheet === name ? null : name);
+  };
+  const onAnswered = (answer: Answered): void => {
+    setAnswered((old) => [...old, answer]);
+    setAnswering((post) => (post === answer.post ? null : post));
+    data.reload();
+  };
+  // The box answers the ask only while the ask waits and the person has not answered it here.
+  const writing =
+    answering === null || answered.some((answer) => answer.post === answering)
+      ? null
+      : (data.needs.find((item) => item.post.id === answering && needKind(item.post) === 'ask') ??
+        null);
   return (
     <div className="h-frame">
       <header className="h-top">
@@ -62,7 +78,7 @@ export function Home(props: PageProps): ReactElement {
               className="linkbtn h-link"
               aria-expanded={sheet === 'plan'}
               onClick={() => {
-                setSheet(sheet === 'plan' ? null : 'plan');
+                toggle('plan');
               }}
             >
               The plan
@@ -79,6 +95,26 @@ export function Home(props: PageProps): ReactElement {
             </p>
           ) : null}
         </div>
+      </header>
+      <div className="h-mid">
+        <main className="h-scroll">
+          <div className="h-in">
+            <NeedsYou
+              {...props}
+              answered={answered}
+              onAnswered={onAnswered}
+              writing={writing?.post.id ?? null}
+              onWrite={setAnswering}
+              onClosed={() => {
+                setSheet('closed');
+              }}
+            />
+            <Work facts={data} now={now} />
+            <p className="h-more">
+              <a href={href({ page: 'lab' })}>Go to the lab page</a>
+            </p>
+          </div>
+        </main>
         {sheet === 'plan' ? (
           <Sheet title="The plan" onClose={close}>
             <Plan lab={lab} now={now} />
@@ -87,25 +123,25 @@ export function Home(props: PageProps): ReactElement {
           <Sheet title={closedHeading(lab.missed ?? [])} onClose={close}>
             <WhatClosed lab={lab} now={now} />
           </Sheet>
+        ) : sheet === 'talk' && data.desk ? (
+          <Sheet title="Your talk with the desk" onClose={close}>
+            <Talk desk={data.desk} agents={lab.agents} titles={titlesOf(data.threads)} now={now} />
+          </Sheet>
         ) : null}
-      </header>
-      <main className="h-in h-main">
-        <NeedsYou
-          {...props}
-          answered={answered}
-          onAnswered={(answer) => {
-            setAnswered((old) => [...old, answer]);
-            data.reload();
-          }}
-          onClosed={() => {
-            setSheet('closed');
-          }}
-        />
-        <Work facts={data} now={now} />
-        <p className="h-more">
-          <a href={href({ page: 'lab' })}>Go to the lab page</a>
-        </p>
-      </main>
+      </div>
+      <Box
+        {...props}
+        thread={null}
+        answering={writing}
+        onCancel={() => {
+          setAnswering(null);
+        }}
+        onAnswered={onAnswered}
+        onTalk={() => {
+          toggle('talk');
+        }}
+        talkOpen={sheet === 'talk'}
+      />
     </div>
   );
 }
@@ -115,13 +151,7 @@ export function Home(props: PageProps): ReactElement {
  * line, which a press opens in place of the one that was open. With nothing open, it says so and counts the
  * questions that closed without the person's answer.
  */
-export function NeedsYou(
-  props: PageProps & {
-    readonly answered: readonly Answered[];
-    readonly onAnswered: (answer: Answered) => void;
-    readonly onClosed: () => void;
-  },
-): ReactElement {
+export function NeedsYou(props: Answering & { readonly onClosed: () => void }): ReactElement {
   const { api, data, now } = props;
   const { lab } = data;
   const [chosen, choose] = useState<string | null>(null);
@@ -185,14 +215,22 @@ export function NeedsYou(
   );
 }
 
+/** What "Needs you" gets from the page: the lab, the person's answers here, and the ask that the box answers. */
+type Answering = PageProps & {
+  readonly answered: readonly Answered[];
+  readonly onAnswered: (answer: Answered) => void;
+  /** The ask that the box at the foot answers in the person's words, by its post's ID, or `null`. */
+  readonly writing: string | null;
+  /** Set the box at the foot to answer an ask, by its post's ID. */
+  readonly onWrite: (post: string) => void;
+};
+
 /**
  * One item in full. An agent's own ask is the new card, which one press answers. A request of a harness, a request
  * for a move, and an action keep the step where the person reads it all and confirms: a permission can be broad,
  * and an action can spend money. Their cards are the ones of the Needs page and the lab page.
  */
-function Full(
-  props: PageProps & { readonly need: NeedItem; readonly onAnswered: (answer: Answered) => void },
-): ReactElement | null {
+function Full(props: Answering & { readonly need: NeedItem }): ReactElement | null {
   const { api, data, now, need } = props;
   const { item } = need;
   switch (need.kind) {
@@ -204,6 +242,10 @@ function Full(
           agents={data.lab.agents}
           now={now}
           onAnswered={props.onAnswered}
+          writing={props.writing === item.post.id}
+          onWrite={() => {
+            props.onWrite(item.post.id);
+          }}
         />
       );
     case 'harness':
@@ -265,8 +307,8 @@ function Row(props: {
 
 /**
  * An agent's own ask in full: who asks, its first sentence, and one button for each of its choices, which answers
- * at once. "Answer in your own words", or "Answer" for an ask without choices, opens a box for the person's words.
- * "read it all" shows the whole ask.
+ * at once. "Answer in your own words", or "Answer" for an ask without choices, sets the box at the foot of the page
+ * to answer this ask. "read it all" shows the whole ask.
  */
 export function AskCard(props: {
   readonly need: NeedItem;
@@ -274,27 +316,25 @@ export function AskCard(props: {
   readonly agents: readonly AgentView[];
   readonly now: Date;
   readonly onAnswered: (answer: Answered) => void;
+  /** Whether the box at the foot answers this ask now. */
+  readonly writing: boolean;
+  /** Set the box at the foot to answer this ask. */
+  readonly onWrite: () => void;
 }): ReactElement {
   const { post, at } = props.need.item;
+  const { writing, onWrite } = props;
   const [whole, setWhole] = useState(false);
-  const [writing, setWriting] = useState(false);
-  const [words, setWords] = useState('');
   const press = usePress();
-  const wordsId = useId();
   const name = authorName(props.agents, post.author);
   const choices = post.kind === 'ask' ? post.choices : [];
   const cut = hasMore(post) && !whole;
-  const answer = (choice: string | null, text: string): void => {
-    const request = personAnswer(post, choice, text);
+  const answer = (choice: string): void => {
+    const request = personAnswer(post, choice, '');
     if (request === null) return;
     press.run(async () => {
       await props.api.post(request);
       props.onAnswered({ post: post.id, name, text: request.text });
     });
-  };
-  const send = (event: FormEvent): void => {
-    event.preventDefault();
-    if (!press.busy) answer(null, words);
   };
   return (
     <article className="h-ask" aria-label={`${name} asks`}>
@@ -314,13 +354,7 @@ export function AskCard(props: {
         ) : null}
         <span className="grow" />
         {choices.length > 0 && !writing ? (
-          <button
-            type="button"
-            className="linkbtn h-link"
-            onClick={() => {
-              setWriting(true);
-            }}
-          >
+          <button type="button" className="linkbtn h-link" onClick={onWrite}>
             Answer in your own words
           </button>
         ) : null}
@@ -337,7 +371,7 @@ export function AskCard(props: {
               className="h-choice"
               disabled={press.busy}
               onClick={() => {
-                answer(choice, '');
+                answer(choice);
               }}
             >
               {choice}
@@ -346,50 +380,11 @@ export function AskCard(props: {
         </div>
       ) : writing ? null : (
         <div className="h-choices">
-          <button
-            type="button"
-            className="h-choice plain"
-            onClick={() => {
-              setWriting(true);
-            }}
-          >
+          <button type="button" className="h-choice plain" onClick={onWrite}>
             Answer
           </button>
         </div>
       )}
-      {writing ? (
-        <form className="h-write" onSubmit={send}>
-          <p className="h-to">
-            <label htmlFor={wordsId}>
-              Your answer to {name}: <b>{firstSentence(post.text)}</b>
-            </label>
-            <button
-              type="button"
-              className="linkbtn h-link"
-              onClick={() => {
-                setWriting(false);
-              }}
-            >
-              Cancel
-            </button>
-          </p>
-          <textarea
-            id={wordsId}
-            value={words}
-            placeholder="Your answer"
-            rows={2}
-            onChange={(event) => {
-              setWords(event.target.value);
-            }}
-          />
-          <div className="h-write-row">
-            <span>It goes to {name}.</span>
-            <button type="submit" className="btn primary" disabled={press.busy || !words.trim()}>
-              Answer
-            </button>
-          </div>
-        </form>
-      ) : null}
       <Refusal error={press.error} />
     </article>
   );
