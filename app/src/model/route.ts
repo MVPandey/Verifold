@@ -1,6 +1,8 @@
 /** The pages of the app, as the URL fragment names them. */
 export type Route =
   | { readonly page: 'lab' }
+  /** The lab's new first screen, built beside the lab page until it replaces it. */
+  | { readonly page: 'home' }
   /** The lab page with its Dashboard tab: the agents' page in a sealed frame. */
   | { readonly page: 'dashboard' }
   /** The lab page on its Map tab: the branches of the question and their ideas. */
@@ -17,6 +19,7 @@ export type Route =
 /** Return the page that a URL fragment names. Anything else is the lab page. */
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#\/?/, '');
+  if (path === 'home') return { page: 'home' };
   if (path === 'needs') return { page: 'needs' };
   if (path === 'map') return { page: 'map' };
   if (path === 'settings') return { page: 'settings' };
@@ -33,6 +36,8 @@ export function href(route: Route): string {
   switch (route.page) {
     case 'lab':
       return '#/';
+    case 'home':
+      return '#/home';
     case 'map':
       return '#/map';
     case 'needs':
