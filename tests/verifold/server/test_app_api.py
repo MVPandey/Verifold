@@ -515,6 +515,37 @@ async def test_the_person_posts_a_headline_of_1000_characters_which_is_more_than
     assert 'The headline has 1001 characters, and the limit is 1000. `body` takes the detail' in refused.text
 
 
+async def test_the_person_states_the_milestones_of_the_headline_number_and_takes_them_back(
+    client: httpx2.AsyncClient, lab: Lab
+) -> None:
+    milestones = {'milestones': {'values': ['1000', '10000'], 'unit': 'USD'}}
+    early = await client.post('/headline/milestones', json=milestones)
+    await client.post('/headline', json={'label': 'Account value'})
+    stated = await client.post('/headline/milestones', json=milestones)
+    turned = await client.post('/headline/milestones', json={'milestones': {'values': ['1000', '1000'], 'unit': 'USD'}})
+    many = await client.post('/headline/milestones', json={'milestones': {'values': [str(n) for n in range(11)]}})
+    taken = await client.post('/headline/milestones', json={'milestones': None})
+
+    assert (early.status_code, early.json()['detail']) == (
+        400,
+        (
+            'The lab has no headline number, so its milestones have no label. The person names the label of the '
+            'headline number first.'
+        ),
+    )
+    assert stated.status_code == 200
+    assert stated.json()['headline_number']['milestones'] == {'values': ['1000', '10000'], 'unit': 'USD'}
+    assert (stated.json()['headline_number']['reached'], stated.json()['headline_number']['next_milestone']) == (
+        None,
+        None,
+    )
+    assert (turned.status_code, many.status_code) == (422, 422)
+    assert 'in the order that the number reaches them' in turned.text
+    assert taken.status_code == 200
+    assert taken.json()['headline_number']['milestones'] is None
+    assert [entry.post.author for entry in lab.board.posts[-3:]] == [PERSON, PERSON, PERSON]
+
+
 async def test_the_person_reads_why_a_post_failed_when_another_program_changed_the_record(
     client: httpx2.AsyncClient, record_file: RecordFile
 ) -> None:

@@ -57,7 +57,7 @@ from verifold.protocol.join import (
     ThreadSummary,
     ThreadView,
 )
-from verifold.protocol.measures import HeadlineLabel, MeasureChange, MeasureValue
+from verifold.protocol.measures import HeadlineLabel, MeasureChange, MeasureValue, Milestones
 from verifold.protocol.moves import SeatGrant
 from verifold.protocol.posts import MAX_BODY, MAX_HEADLINE, Body
 from verifold.protocol.record import Record
@@ -559,13 +559,18 @@ class MeasureView(Record):
 
 
 class HeadlineView(Record):
-    """The lab's headline number: its label, who named it and when and why, and the newest measure with that label."""
+    """
+    The lab's headline number: its label, who named it and when and why, and the newest measure with that label.
+
+    With the person's milestones, `reached` and `next_milestone` say where the newest measure stands among them. Only
+    the app reads these two: the board checks no measure against a milestone and wakes nobody when one is reached.
+    """
 
     label: str
     post: PostId
-    """The post that named the label."""
+    """The post that named the label. With the person's milestones, it is the post that stated them."""
     named_by: AgentId
-    """The person, or the agent that held the coordinator seat."""
+    """The person, the desk for the person, or the agent that held the coordinator seat."""
     named_at: AwareDatetime
     why: str = ''
     """The coordinator's one line of why. Empty for the person's naming."""
@@ -584,6 +589,27 @@ class HeadlineView(Record):
     """
     The value of `measure` minus the value of `first`, exactly. `None` when the two units are not the same text, so
     that no difference is made between two units.
+    """
+    milestones: Milestones | None = None
+    """
+    The person's milestones for the label, in the person's order, or `None` while the person stated none. A naming of
+    another label ends them, and the coordinator's naming holds none.
+    """
+    reached: int | None = None
+    """
+    How many of the milestones `measure` reached, counted from the first. A milestone is reached when the value of
+    `measure` is at it or beyond it, in the direction of the milestones: above it for milestones that rise, and below
+    it for milestones that fall. Two or more milestones go one way, as the record keeps them. One milestone rises
+    when `first` is at it or below it, and falls when `first` is above it. Only the newest measure counts. So a
+    milestone that the number passed, and then fell back from, is not reached. `None` while nothing is counted: the
+    lab has no milestones or no measure with the label, `measure` is in another unit than the milestones, or one
+    milestone has no `first` in its unit.
+    """
+    next_milestone: int | None = None
+    """
+    The index in `milestones.values` of the next milestone: the first one that `measure` has not reached, which is
+    `reached` while that is less than the number of milestones. `None` when every milestone is reached, and while
+    nothing is counted.
     """
 
 
@@ -613,6 +639,12 @@ class HeadlineRequest(Record):
     """The person names the label of the lab's headline number. An empty label leaves the lab without one."""
 
     label: HeadlineLabel
+
+
+class MilestonesRequest(Record):
+    """The person states the milestones of the headline number that stands, or takes them back with `None`."""
+
+    milestones: Milestones | None = None
 
 
 class LabView(Record):
@@ -1227,10 +1259,13 @@ class TimeRequest(Record):
     minutes: int = Field(ge=0, le=MAX_MINUTES)
 
 
-type DeskDeed = Literal['post', 'round', 'question', 'deliverable', 'time', 'budget', 'interrupt', 'allowance']
+type DeskDeed = Literal[
+    'post', 'round', 'question', 'deliverable', 'time', 'budget', 'milestones', 'interrupt', 'allowance'
+]
 """
 What the desk did on the person's word: a post for the person, a round, a revision of the question, a change of a
-deliverable, a new end of the lab, a new budget, the end of an agent's turn, or a draft of an allowance.
+deliverable, a new end of the lab, a new budget, the person's milestones of the headline number, the end of an
+agent's turn, or a draft of an allowance.
 """
 
 
@@ -1262,6 +1297,8 @@ class DeskAction(Record):
     """For a new budget: the budget in tokens and in dollars that the desk set. `None` for a kind without one."""
     allowance: AllowanceId | None = None
     """For a draft of an allowance: its ID. The draft allows nothing until the person confirms it."""
+    milestones: Milestones | None = None
+    """For the milestones of the headline number: the ones that the desk stated, or `None` when it took them back."""
 
 
 class DeskView(Record):

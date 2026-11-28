@@ -10,6 +10,11 @@ The person names the label of the lab's headline number, and so does the lab's c
 while no label that the person named stands. The newest measure with that label is the headline number's value,
 unless its author conceded an objection to it, and the oldest such measure is where the number began. The board
 picks no label by itself.
+
+The person can state milestones with the label: the values that the person aims at. Only a naming of the person
+holds them, or the desk's naming for the person, which names the label that stands again on the person's word.
+Such a naming is the person's. So the coordinator renames nothing while it stands, and no agent's post sets or
+changes the milestones. The board checks no measure against them and wakes nobody when the number reaches one.
 """
 
 from collections.abc import Iterable
@@ -21,6 +26,7 @@ from verifold.protocol.join import HeadlineNumberLine, MeasureLine
 from verifold.protocol.measures import same_label
 from verifold.protocol.posts import Check, HeadlineNumber, Measure
 from verifold.society.board import Board
+from verifold.society.desk import speaks_for_person
 from verifold.society.errors import RejectedEvent
 from verifold.society.reruns import rerun_checks
 from verifold.society.standing import standing
@@ -108,6 +114,7 @@ def headline_line(board: Board, now: datetime) -> HeadlineNumberLine | None:
     return HeadlineNumberLine(
         label=named.post.label,
         named_by=named.post.author,
+        milestones=named.post.milestones,
         measure=measure_line(board, newest, now) if newest else None,
     )
 
@@ -117,8 +124,10 @@ def check_measure_post(board: Board, event: Posted) -> None:
     Check a measure and a post that names the headline number. Any other post passes.
 
     An agent of the lab posts a measure, with a time that is not after its post. The person names a headline
-    number, and so does the agent that holds the coordinator seat, with one line of why, while no label that the
-    person named stands. Such a post is in a thread for the whole lab and names nobody.
+    number, with milestones or without. The agent that holds the coordinator seat names one too, with one line of
+    why and no milestones, while no label that the person named stands. The desk names only the label that stands,
+    for the person's milestones, and `society.desk` checks its `on`. Such a post is in a thread for the whole lab and
+    names nobody.
 
     Raises:
         RejectedEvent: The post breaks one of these rules.
@@ -140,12 +149,25 @@ def check_measure_post(board: Board, event: Posted) -> None:
         raise RejectedEvent('The headline number is for the whole lab, so its post is in a thread for the whole lab.')
     if post.author == PERSON:
         return
+    if board.is_desk(post.author):
+        standing_label = headline_label(board)
+        if not standing_label or not same_label(post.label, standing_label):
+            raise RejectedEvent(
+                "The desk states the person's milestones with the label of the headline number that stands, and "
+                'only the person names a label.'
+            )
+        return
     if post.author != board.coordinator:
         raise RejectedEvent("Only the person and the lab's coordinator name the lab's headline number.")
+    if post.milestones is not None:
+        raise RejectedEvent(
+            'Only the person states the milestones of the headline number: in the app, or through the desk on the '
+            "person's word."
+        )
     if not post.why:
         raise RejectedEvent("The coordinator's naming of the headline number needs `why`: one line.")
     named = naming(board)
-    if named and named.post.author == PERSON and headline_label(board):
+    if named and speaks_for_person(named.post) and headline_label(board):
         raise RejectedEvent(
             f'The person named "{headline_label(board)}" as the headline number, and only the person changes it.'
         )

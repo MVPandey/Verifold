@@ -53,6 +53,10 @@ from verifold.server.lab import (
     ACTION_YES,
     CHANGED,
     CHANGED_FOR_PERSON,
+    MILESTONES_STATED,
+    MILESTONES_STATED_FOR_PERSON,
+    MILESTONES_TAKEN_BACK,
+    MILESTONES_TAKEN_BACK_FOR_PERSON,
     NO,
     REMOVED,
     REMOVED_FOR_PERSON,
@@ -204,6 +208,16 @@ def messages() -> dict[str, str]:
                 ('accepted', ACCEPTED),
                 ('taken back', TAKEN_BACK),
                 ('thread', OFFERS_TITLE),
+            )
+        },
+        # Verifold writes the text of a naming of the headline number that states the person's milestones.
+        **{
+            f'milestones {name}': text.format(label='Account value', values='1000 USD and 10000 USD')
+            for name, text in (
+                ('stated', MILESTONES_STATED),
+                ('taken back', MILESTONES_TAKEN_BACK),
+                ('stated for the person', MILESTONES_STATED_FOR_PERSON),
+                ('taken back for the person', MILESTONES_TAKEN_BACK_FOR_PERSON),
             )
         },
         # The headline of the person's answer to a request or an action is Verifold's. The person's words are its body.

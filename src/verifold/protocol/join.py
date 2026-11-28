@@ -30,7 +30,7 @@ from verifold.protocol.allowances import ActionNeed, AllowanceId, Amount, Bound,
 from verifold.protocol.deliverables import DeliverableLine
 from verifold.protocol.events import AlarmCondition, Halt, Limit, Note, Posted, Question, RequestAnswered, RoundEnd
 from verifold.protocol.ids import PERSON, AgentId, BranchId, Parent, PostId, ThreadId
-from verifold.protocol.measures import MeasureLabel, MeasureUnit, MeasureValue
+from verifold.protocol.measures import MeasureLabel, MeasureUnit, MeasureValue, Milestones
 from verifold.protocol.moves import LabSetting, Move, SeatChoice, Why
 from verifold.protocol.posts import (
     IDEA_PARTS,
@@ -2008,11 +2008,17 @@ class ActResult(Record):
 
 
 class HeadlineNumberLine(Sparse):
-    """The lab's headline number: its label, who named it, and the newest measure with that label."""
+    """The lab's headline number: its label, who named it, the person's milestones, and the newest measure with it."""
 
     label: str
     named_by: AgentId
-    """The person, or the agent that held the coordinator seat when it named the label."""
+    """The person, the desk for the person, or the agent that held the coordinator seat when it named the label."""
+    milestones: Milestones | None = None
+    """
+    The values that the person aims at for the number, in the order that the number reaches them, while the person
+    stated some. They are the person's word. The board checks no measure against them and wakes nobody when the
+    number reaches one.
+    """
     measure: MeasureLine | None = None
     """The newest measure with the label that its author did not concede. `None` while no measure has the label."""
 
