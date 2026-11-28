@@ -14,16 +14,29 @@ export function commentHint(
   agents: readonly AgentView[],
   state: LabView['state'],
 ): string {
-  const onCall = agents.some((view) => view.on_call && view.left === null);
   const who =
     reaches.length > 0
       ? `${memberNames(reaches, agents)} ${reaches.length === 1 ? 'sees' : 'see'} it.`
-      : `Nobody works on this thread or watches it, so every agent${onCall ? ' that is not on call' : ''} sees it.`;
-  const effect =
-    state === 'closed'
-      ? ' It opens the lab again.'
-      : state === 'closing'
-        ? ' It ends the close, and the lab goes on.'
-        : '';
-  return `${who}${effect}`;
+      : `Nobody works on this thread or watches it, so every agent${notOnCall(agents)} sees it.`;
+  return `${who}${onClose(state)}`;
+}
+
+/**
+ * Return the hint under a box that writes to the whole lab in a lab without a desk. The person's message opens a
+ * new thread and names nobody, so it goes to every agent that is not on call. Like a comment, it ends a close, so it
+ * opens a closed lab again.
+ */
+export function labHint(agents: readonly AgentView[], state: LabView['state']): string {
+  return `Your message opens a new thread, and every agent${notOnCall(agents)} sees it.${onClose(state)}`;
+}
+
+/** Return what a hint adds after "every agent" while an agent in the lab is on call, which such a post does not reach. */
+function notOnCall(agents: readonly AgentView[]): string {
+  return agents.some((view) => view.on_call && view.left === null) ? ' that is not on call' : '';
+}
+
+/** Return what the person's words to the lab do to a close: they end it, and they open a closed lab again. */
+function onClose(state: LabView['state']): string {
+  if (state === 'closed') return ' It opens the lab again.';
+  return state === 'closing' ? ' It ends the close, and the lab goes on.' : '';
 }
