@@ -661,6 +661,7 @@ def _lab_view(board: Board, activity: Activity, now: datetime, disk: DiskUse | N
         allowances=allowances,
         actions_paused=paused.at if (paused := board.actions_paused) else None,
         missed=missed(board, now),
+        person_wrote_at=wrote[-1].at if (wrote := board.posts_of(PERSON)) else None,
         headline_number=headline_view(board),
         dashboard=dashboard_meta(board),
         measure_labels=measure_labels(board),

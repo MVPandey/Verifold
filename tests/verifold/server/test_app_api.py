@@ -34,7 +34,7 @@ from verifold.protocol.events import Posted, TurnSummary
 from verifold.protocol.ids import PERSON
 from verifold.protocol.join import ActRequest, FileText, PostRequest
 from verifold.protocol.moves import AddSeat
-from verifold.protocol.posts import Ask, FileEvidence, Objection, PermissionShown, Result
+from verifold.protocol.posts import Ask, FileEvidence, Message, Objection, PermissionShown, Result
 from verifold.protocol.settings import Settings
 from verifold.protocol.usage import DiskUse, LimitWindow, SeatLimits, Usage
 from verifold.server import status as status_module
@@ -1302,6 +1302,22 @@ def test_the_lab_view_of_a_long_record_does_work_that_grows_with_the_record_and_
         # A loose bound on the time too: the scan of every post for each result took seconds here.
         assert taken < 3.0, f'The lab view of {events} events took {taken:.2f} seconds.'
     assert counts[1] < 3.1 * counts[0]
+
+
+def test_the_lab_view_says_when_the_person_last_wrote_and_the_desks_post_for_the_person_is_the_desks(
+    activity: Activity,
+) -> None:
+    record = RecordBuilder().join('ada').desk('dee').thread('t-1', opened_by='ada')
+    board = record.board()
+    assert _lab_view(board, activity, board.opened.at).person_wrote_at is None
+
+    record.post(Message(id='p-1', thread='t-9', author=PERSON, text='Stop the tail line.'))
+    record.post(Message(id='p-2', thread='t-1', author='dee', text='Stop the tail line.', for_person=True, on='p-1'))
+    record.post(Message(id='p-3', thread='t-1', author='ada', text='Stopped.'))
+    board = record.board()
+
+    # The desk's post carries the person's word, but the desk wrote it, and so did the agent after it.
+    assert _lab_view(board, activity, board.posts[-1].at).person_wrote_at == board.posts[0].at
 
 
 async def test_the_person_votes_gives_promising_seconds_and_declines_through_the_app(

@@ -8,9 +8,11 @@ number and what the rerun found. It never says whether the number is good.
 
 The person names the label of the lab's headline number, and so does the lab's coordinator, with one line of why,
 while no label that the person named stands. The newest measure with that label is the headline number's value,
-unless its author conceded an objection to it. The board picks no label by itself.
+unless its author conceded an objection to it, and the oldest such measure is where the number began. The board
+picks no label by itself.
 """
 
+from collections.abc import Iterable
 from datetime import datetime
 
 from verifold.protocol.events import Posted
@@ -75,10 +77,20 @@ def headline_label(board: Board) -> str:
 
 def newest_measure(board: Board, label: str) -> Posted | None:
     """Return the newest measure with a label, unless its author conceded it, or `None` while none has the label."""
+    return _standing_measure(board, label, reversed(board.posts))
+
+
+def first_measure(board: Board, label: str) -> Posted | None:
+    """Return the oldest measure with a label that its author did not concede, or `None` while none has the label."""
+    return _standing_measure(board, label, board.posts)
+
+
+def _standing_measure(board: Board, label: str, entries: Iterable[Posted]) -> Posted | None:
+    # The first of the entries that is a measure with the label, and that its author did not concede.
     return next(
         (
             entry
-            for entry in reversed(board.posts)
+            for entry in entries
             if isinstance(entry.post, Measure)
             and same_label(entry.post.label, label)
             and standing(board, entry.post.id) != 'conceded'

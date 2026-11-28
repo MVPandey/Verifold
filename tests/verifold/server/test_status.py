@@ -1,9 +1,11 @@
+from builders import RecordBuilder
 from conftest import agent
 
 from verifold.protocol.agents import Picture
-from verifold.protocol.app import NEEDS, AgentActivity, Need
-from verifold.protocol.join import PostRequest
-from verifold.protocol.posts import PermissionShown, QuestionShown
+from verifold.protocol.app import NEEDS, AgentActivity, Closing, Need
+from verifold.protocol.ids import PERSON
+from verifold.protocol.join import MAX_LINE, PostRequest, line_text
+from verifold.protocol.posts import Answer, Ask, Message, PermissionShown, QuestionShown
 from verifold.server.lab import Lab
 from verifold.server.status import (
     APPROVAL_COMMAND,
@@ -11,6 +13,7 @@ from verifold.server.status import (
     HARNESS_QUESTION,
     agent_need,
     in_turn,
+    missed,
     outcomes,
     profile_edits,
     thread_needs,
@@ -53,6 +56,58 @@ async def test_what_waits_for_the_person_is_the_approvals_then_the_answers_in_ve
     await lab.post(PostRequest(kind='answer', text='Yes.', thread='t-1', reply_to='p-2'), 'person')
     await lab.leave('ada', 'person')
     assert [wait.post for wait in waits(lab.board)] == ['p-5']
+
+
+def reply(post_id: str, author: str, text: str, to: str | None = 'p-1') -> Message:
+    return Message(id=post_id, thread='t-1', author=author, text=text, reply_to=to)
+
+
+def test_a_missed_ask_carries_the_askers_first_reply_after_its_end_as_the_askers_own_words(
+    record: RecordBuilder,
+) -> None:
+    # The builder writes one event a minute, so the ask ends at the time of p-4, the third post after it.
+    ends = record.at(len(record.events) + 4)
+    record.post(Ask(id='p-1', thread='t-1', author='ada', text='Buy now?', mentions=(PERSON,), ends_at=ends))
+    record.post(reply('p-2', 'ada', 'Still here until the market closes.'))
+    record.post(reply('p-3', 'bo', 'I would buy.'))
+    before = record.board()
+    record.post(reply('p-4', 'bo', 'Too late now.'))
+    record.post(reply('p-5', 'ada', 'A message in the thread that replies to nothing.', to=None))
+    record.post(reply('p-6', 'ada', 'No answer came, so I placed no order. ' + 'x' * MAX_LINE))
+    record.post(reply('p-7', 'ada', 'Later words.'))
+    board = record.board()
+
+    assert missed(before, before.posts[-1].at) == ()
+    (gone,) = missed(board, board.posts[-1].at)
+    # The asker's reply before the end, another agent's reply after it, and a post that replies to nothing are no
+    # closing words. The first reply of the asker after the end is, cut as a post's line is cut.
+    assert (gone.post, gone.ended_at, board.posts[3].at) == ('p-1', ends, ends)
+    assert gone.closing == Closing(id='p-6', thread='t-1', author='ada', text=line_text(board.posts[-2].post.text))
+    assert gone.closing.text.startswith('No answer came, so I placed no order. x')
+    assert gone.closing.text.endswith('`thread` shows all of it]')
+
+
+def test_the_answer_that_verifold_writes_in_the_askers_name_is_no_closing(record: RecordBuilder) -> None:
+    record.permission('p-1', 'bo')
+    record.post(reply('p-2', 'bo', 'I need the GPU for the next run.'))
+    ended = Answer(
+        id='p-3',
+        thread='t-1',
+        author='bo',
+        text="This request ended with the agent's turn. An answer to it decides nothing.",
+        reply_to='p-1',
+        ends_request=True,
+        missed=True,
+    )
+    board = record.post(ended).board()
+
+    (gone,) = missed(board)
+    assert (gone.post, gone.ended_at, gone.closing) == ('p-1', board.posts[-1].at, None)
+
+    board = record.post(reply('p-4', 'bo', 'I ran it on the CPU.')).board()
+
+    (gone,) = missed(board)
+    assert gone.closing == Closing(id='p-4', thread='t-1', author='bo', text='I ran it on the CPU.')
 
 
 async def test_an_agent_has_the_first_status_that_applies_in_the_order_of_who_needs_the_person(lab: Lab) -> None:

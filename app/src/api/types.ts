@@ -120,10 +120,22 @@ export interface Wait {
   readonly thread: string;
 }
 
+/**
+ * The asker's own words after its ask or action for the person stopped waiting: its first post that replies to it
+ * after the end. The answer that Verifold writes in the asker's name when a request of a harness ends is never one.
+ */
+export interface Closing extends PostRef {
+  readonly author: string;
+  /** The post's headline as a post's line shows it: whole, or cut to 300 characters with a mark that says so. */
+  readonly text: string;
+}
+
 /** An ask or an action for the person that stopped waiting before the person answered, so nothing was done for it. */
 export interface Missed extends Wait {
   /** When it stopped waiting. */
   readonly ended_at: string;
+  /** The asker's own words after the end, or `null` when it wrote none. An older server sends none. */
+  readonly closing?: Closing | null;
 }
 
 /**
@@ -628,6 +640,12 @@ export interface LabView {
   readonly actions_paused?: string | null;
   /** The asks and actions that stopped waiting before the person answered, the newest first. */
   readonly missed?: readonly Missed[];
+  /**
+   * When the person's newest post was written, or `null` while the person wrote none. Every post of the person
+   * counts: the question that opens the lab, a message, an answer, and the post that records a press, such as a yes.
+   * An older server sends none.
+   */
+  readonly person_wrote_at?: string | null;
   /** The lab's headline number, or `null` while nobody named one. An older server sends none. */
   readonly headline_number?: HeadlineView | null;
   /** The version of the dashboard that stands, or `null` while the lab has none. */
@@ -666,6 +684,16 @@ export interface HeadlineView {
   /** The coordinator's one line of why. Empty for the person's naming. */
   readonly why: string;
   readonly measure: MeasureView | null;
+  /**
+   * The oldest measure with the label that its author did not concede, whatever its unit: `measure` itself while the
+   * label has one. A measure with a label from before a renaming is none. An older server sends none.
+   */
+  readonly first?: MeasureView | null;
+  /**
+   * `measure`'s value minus `first`'s, as an exact decimal string, or `null` when the two units differ. An older
+   * server sends none.
+   */
+  readonly change?: string | null;
 }
 
 /** The version of the dashboard that stands: its post, its page's path, its author, when it came, and its size. */
