@@ -1,14 +1,15 @@
 import time
+from datetime import timedelta
 
 import pytest
-from builders import RecordBuilder, lab
+from builders import START, RecordBuilder, lab
 
 from verifold.protocol.app import MAX_TESTED, Changes, PostMark, ResultCheck, ThreadChanges
-from verifold.protocol.events import Posted
+from verifold.protocol.events import Event, Posted
 from verifold.protocol.ids import PERSON
 from verifold.protocol.posts import Answer, Check, Message, Objection, Result, RuledOut
 from verifold.server import since as since_module
-from verifold.server.since import changes
+from verifold.server.since import PERIOD, changes
 from verifold.society import board as board_module
 from verifold.society.board import Board
 from verifold.society.errors import RejectedEvent
@@ -57,11 +58,27 @@ def decided(board: Board, result_id: str, check_id: str) -> ResultCheck:
     return ResultCheck(result=mark(board, result_id), check=mark(board, check_id))
 
 
-def test_each_result_counts_once_in_its_state_now_against_its_state_when_the_person_last_wrote() -> None:
+def spaced(record: RecordBuilder, *gaps: tuple[int, timedelta]) -> Board:
+    """
+    Return the board of a record with gaps in its time. The builder dates one event a minute.
+
+    A gap `(index, length)` comes before the event at `index`, so that event and every later one come `length` later.
+    """
+
+    def moved(index: int, event: Event) -> Event:
+        later = sum((length for start, length in gaps if index >= start), timedelta())
+        return event.model_copy(update={'at': event.at + later})
+
+    return fold([moved(index, event) for index, event in enumerate(record.events)])
+
+
+def test_a_lab_older_than_a_day_counts_each_result_once_in_its_state_now_against_its_state_a_day_ago() -> None:
     record = lab().thread('t-2', opened_by='bo')
     record.post(result('p-1', 'ada')).post(check('p-2', 'bo', 'p-1'))
     record.post(result('p-3', 'ada')).post(check('p-4', 'bo', 'p-3'))
     record.post(result('p-5', 'bo', 't-2'))
+    day = len(record.events)
+    # A post of the person in the period does not start it again.
     record.post(wrote('p-6'))
     # A check before the period and a failure inside it.
     record.post(check('p-7', 'cy', 'p-3', 'fails'))
@@ -73,12 +90,17 @@ def test_each_result_counts_once_in_its_state_now_against_its_state_when_the_per
     record.post(result('p-12', 'cy', 't-2')).post(check('p-13', 'bo', 'p-12', 'fails', 't-2'))
     record.post(objection('p-14', 'cy', 'p-13', 't-2')).post(concedes('p-15', 'bo', 'p-14', 't-2'))
     record.post(check('p-16', 'ada', 'p-12', thread='t-2'))
-    board = record.board()
+    record.post(Message(id='p-17', thread='t-1', author=PERSON, text='Thanks.'))
+    board = spaced(record, (day, PERIOD))
+
+    found = changes(board)
 
     assert (standing(board, 'p-12'), standing(board, 'p-13')) == ('checked', 'conceded')
+    # The period is the day up to the newest post, the person's own, and p-5 came before it.
+    assert mark(board, 'p-5').at < found.start < mark(board, 'p-6').at
     # p-1 held at the start and holds now, so it changed nothing.
-    assert changes(board) == Changes(
-        start=mark(board, 'p-6').at,
+    assert found == Changes(
+        start=mark(board, 'p-17').at - PERIOD,
         threads=(
             ThreadChanges(
                 thread='t-1',
@@ -96,15 +118,17 @@ def test_each_result_counts_once_in_its_state_now_against_its_state_when_the_per
     )
 
 
-def test_a_person_who_never_wrote_gets_the_whole_lab_and_its_counts_are_the_threads_checked_counts() -> None:
+def test_a_lab_a_day_old_or_younger_counts_from_its_opening_and_its_counts_are_the_threads_checked_counts() -> None:
     record = lab().thread('t-2', opened_by='bo')
     record.post(result('p-1', 'ada')).post(check('p-2', 'bo', 'p-1')).post(check('p-3', 'cy', 'p-1'))
     record.post(result('p-4', 'bo', 't-2')).post(check('p-5', 'cy', 'p-4', 'fails', 't-2'))
-    record.post(result('p-6', 'cy', 't-2'))
-    board = record.board()
+    record.post(wrote('p-6')).post(result('p-7', 'cy', 't-2'))
+    # A day after the opening, the opening is still in the period.
+    board = spaced(record, (len(record.events) - 1, PERIOD - timedelta(minutes=len(record.events) - 1)))
 
     found = changes(board)
 
+    assert board.posts[-1].at - board.opened.at == PERIOD
     assert found.start == board.opened.at
     # A result that two agents confirmed is one result, and the newer check is the one named.
     assert found.threads == (
@@ -115,12 +139,38 @@ def test_a_person_who_never_wrote_gets_the_whole_lab_and_its_counts_are_the_thre
     assert {line.thread: line.confirmed for line in found.threads} == {'t-1': checked['t-1'], 't-2': checked['t-2']}
 
 
-def test_no_post_after_the_persons_newest_changes_nothing_and_a_post_before_it_is_not_counted() -> None:
-    record = lab().post(result('p-1', 'ada')).post(check('p-2', 'bo', 'p-1')).post(wrote('p-3'))
-    assert changes(record.board()) == Changes(start=record.at(len(record.events)))
+def test_a_lab_that_ran_out_of_time_counts_its_own_last_day_up_to_its_newest_post() -> None:
+    record = lab().time_set(START + 3 * PERIOD)
+    record.post(result('p-1', 'ada')).post(check('p-2', 'bo', 'p-1'))
+    day = len(record.events)
+    record.post(result('p-3', 'bo')).post(check('p-4', 'cy', 'p-3', 'fails'))
+    end = len(record.events)
+    # Nobody posted for days before the lab ran out of time.
+    record.ran_out()
+    board = spaced(record, (day, PERIOD), (end, 3 * PERIOD))
+    assert board.out_of_time
 
-    record.post(Message(id='p-4', thread='t-1', author='bo', text='Starting the next run.'))
-    assert changes(record.board()).threads == ()
+    found = changes(board)
+
+    assert found.start == mark(board, 'p-4').at - PERIOD
+    assert found.threads == (
+        ThreadChanges(thread='t-1', results=1, failed=1, failed_posts=(decided(board, 'p-3', 'p-4'),)),
+    )
+    # The person's next post is the lab's present, as in a lab that runs.
+    record.post(wrote('p-5'))
+    board = spaced(record, (day, PERIOD), (end, 3 * PERIOD))
+    assert changes(board) == Changes(start=mark(board, 'p-5').at - PERIOD)
+
+
+def test_a_lab_without_a_post_counts_from_its_opening_and_a_result_before_the_period_is_not_counted() -> None:
+    record = lab()
+    assert changes(record.board()) == Changes(start=START)
+
+    record.post(result('p-1', 'ada')).post(check('p-2', 'bo', 'p-1'))
+    day = len(record.events)
+    record.post(Message(id='p-3', thread='t-1', author='bo', text='Starting the next run.'))
+    board = spaced(record, (day, PERIOD))
+    assert changes(board) == Changes(start=mark(board, 'p-3').at - PERIOD)
 
 
 def test_the_record_takes_no_check_from_a_results_own_author_and_an_objection_alone_is_no_test() -> None:
@@ -137,8 +187,9 @@ def test_the_record_takes_no_check_from_a_results_own_author_and_an_objection_al
 
 
 def test_a_withdrawn_result_is_not_confirmed_and_did_not_hold_only_when_a_check_of_it_failed() -> None:
-    # Ada's result held when the person wrote, and ada conceded an objection to it after.
+    # Ada's result held at the start of the period, and ada conceded an objection to it after.
     record = lab().post(result('p-1', 'ada')).post(check('p-2', 'bo', 'p-1')).post(wrote('p-3'))
+    day = len(record.events)
     record.post(objection('p-4', 'cy', 'p-1')).post(concedes('p-5', 'ada', 'p-4'))
     # A result that its author withdrew before anybody tested it.
     record.post(result('p-6', 'ada')).post(objection('p-7', 'bo', 'p-6')).post(concedes('p-8', 'ada', 'p-7'))
@@ -148,7 +199,7 @@ def test_a_withdrawn_result_is_not_confirmed_and_did_not_hold_only_when_a_check_
     # A ruled-out lead of its author under a result that another agent confirmed withdraws no result.
     record.post(result('p-13', 'cy')).post(check('p-14', 'ada', 'p-13'))
     record.post(RuledOut(id='p-15', thread='t-1', author='cy', text='I drop this line.', reply_to='p-13'))
-    board = record.board()
+    board = spaced(record, (day, PERIOD))
 
     assert [standing(board, post_id) for post_id in ('p-1', 'p-6', 'p-9', 'p-13')] == ['conceded'] * 3 + ['checked']
     assert changes(board).threads == (
@@ -184,9 +235,9 @@ def test_a_thread_names_the_results_of_its_newest_checks_and_counts_every_one() 
 
 def busy_lab() -> tuple[RecordBuilder, int]:
     """
-    A lab of four agents with 400 results in 8 threads and one or two checks of each, and the person's post half way.
+    A lab of four agents with 400 results in 8 threads and one or two checks of each, and the index of its middle.
 
-    After the person's post, another check fails on every tenth result from before it.
+    After the middle, another check fails on every tenth result from before it.
     """
     record = RecordBuilder()
     names = ('ada', 'bo', 'cy', 'dee')
@@ -212,7 +263,6 @@ def busy_lab() -> tuple[RecordBuilder, int]:
         if number % 3:
             record.post(check(next_id(), second, made[-1], 'fails' if number % 7 == 0 else 'holds', thread))
         if number == 200:
-            record.post(Message(id=next_id(), thread='t-1', author=PERSON, text='Keep going.'))
             start = len(record.events)
     for number in range(1, 200, 10):
         record.post(check(next_id(), names[(number + 3) % 4], made[number], 'fails', f't-{number % 8 + 1}'))
@@ -223,7 +273,8 @@ def test_a_lab_with_hundreds_of_checks_counts_as_the_board_at_the_start_says_and
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     record, start = busy_lab()
-    board, then = record.board(), fold(record.events[:start])
+    # A day passes at the middle, so the board at the start of the period is the record up to the middle.
+    board, then = spaced(record, (start, PERIOD)), fold(record.events[:start])
     results = tuple(entry for entry in board.posts if isinstance(entry.post, Result))
     checks = sum(isinstance(entry.post, Check) for entry in board.posts)
     assert (len(results), checks) == (400, 686)
@@ -237,7 +288,7 @@ def test_a_lab_with_hundreds_of_checks_counts_as_the_board_at_the_start_says_and
         )
         return 'failed' if fails else None
 
-    # The board folded from the record up to the person's post is the board at the start, built apart.
+    # The board folded from the record up to the middle is the board at the start, built apart.
     expected: dict[str, list[int]] = {}
     for entry in results:
         now = state(board, entry)

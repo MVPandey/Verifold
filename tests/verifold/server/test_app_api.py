@@ -1315,8 +1315,8 @@ def test_the_lab_view_of_a_long_record_does_work_that_grows_with_the_record_and_
         taken = time.perf_counter() - started
         results = sum(isinstance(entry.post, Result) for entry in board.posts)
         assert sum(len(agent.outcomes.refuted) for agent in view.agents) > events // 40
-        # One index for the board, and two questions for each result: what became of it, and what changed since
-        # the person wrote, which is the whole lab here.
+        # One index for the board, and two questions for each result: what became of it, and what changed in the
+        # lab's last day. No result here is confirmed or failed a check, so nothing asks about the board a day ago.
         assert (built, len(asked)) == ([len(board.posts)], 2 * results)
         counts.append(len(asked))
         # A loose bound on the time too: the scan of every post for each result took seconds here.
@@ -1340,7 +1340,7 @@ def test_the_lab_view_says_when_the_person_last_wrote_and_the_desks_post_for_the
     assert _lab_view(board, activity, board.posts[-1].at).person_wrote_at == board.posts[0].at
 
 
-async def test_the_app_reads_what_changed_since_the_person_wrote_who_posted_last_where_and_why_a_branch_ended(
+async def test_the_app_reads_what_changed_in_the_last_day_who_posted_last_where_and_why_a_branch_ended(
     client: httpx2.AsyncClient, lab: Lab
 ) -> None:
     await client.post('/posts', json={'kind': 'message', 'text': 'Check it, please.', 'thread': 't-1'})
@@ -1354,13 +1354,14 @@ async def test_the_app_reads_what_changed_since_the_person_wrote_who_posted_last
     branches = (await client.get('/map')).json()['branches']
     at = {entry.post.id: entry.at.isoformat().replace('+00:00', 'Z') for entry in lab.board.posts}
 
-    # Bo confirmed ada's result after the person wrote, and bo's check is the one that the page names.
+    # The lab is younger than a day, so the period is the whole lab, also after the person wrote. Bo confirmed ada's
+    # result, and bo's check is the one that the page names.
     assert view['changes'] == {
-        'start': at['p-2'],
+        'start': view['opened_at'],
         'threads': [
             {
                 'thread': 't-1',
-                'results': 0,
+                'results': 1,
                 'confirmed': 1,
                 'failed': 0,
                 'confirmed_posts': [

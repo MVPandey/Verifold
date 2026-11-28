@@ -1,5 +1,5 @@
 """
-What changed in the lab's threads since the person last wrote, for the person's app.
+What changed in the lab's threads in the lab's last day, for the person's app.
 
 The facts are counts of the record and posts by reference. A result's state comes from the board's own standing:
 `checked` and `held_up` confirm it, as `ThreadSummary.checked` counts them, and a check that fails and counts makes
@@ -7,18 +7,23 @@ it a result that did not hold. The state now is set against the state at the sta
 it was then, so each result counts once at most. Nothing here ranks a thread or a post.
 """
 
-from bisect import bisect_right
+from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from itertools import groupby
 from typing import Literal
 
 from verifold.protocol.app import MAX_TESTED, Changes, PostMark, ResultCheck, ThreadChanges
 from verifold.protocol.events import Posted
-from verifold.protocol.ids import PERSON, ThreadId
+from verifold.protocol.ids import ThreadId
 from verifold.protocol.posts import Check, Result
 from verifold.society.board import Board
+from verifold.society.lifecycle import latest_time
 from verifold.society.standing import standing
+
+PERIOD = timedelta(hours=24)
+"""How far back from the lab's present the changes count. A younger lab counts from its opening."""
 
 type State = Literal['confirmed', 'failed']
 
@@ -34,20 +39,21 @@ class _Change:
 
 def changes(board: Board) -> Changes:
     """
-    Return what changed in the lab's threads after the person's newest post, or after the lab opened.
+    Return what changed in the lab's threads in its last `PERIOD`, or since it opened when it is younger.
+
+    The lab's present is the time of its newest post, which `latest_time` gives for a board without a clock. So a lab
+    that is out of time, at a limit, or closed gets its own last day. A post at the start of the period is in it. The
+    cut at the start expects the record's posts in the order of their times.
 
     The work grows with the record and not with its square. It asks where each result stands now, and where each
     result that is confirmed or did not hold now stood at the start, on the board cut at the start. That cut board
-    builds one more index of posts, only when posts came both before and after the start. The replies come from the
+    builds one more index of posts, only when posts came before the start. The replies come from the
     board's index. Each thread names `MAX_TESTED` results of each state at most, so the view grows with the threads
     that changed and not with the results.
     """
-    wrote = board.posts_of(PERSON)
-    start = wrote[-1] if wrote else None
-    start_seq, start_at = (start.seq, start.at) if start else (board.opened.seq, board.opened.at)
-    cut = bisect_right(board.posts, start_seq, key=lambda entry: entry.seq)
-    if cut == len(board.posts):
-        return Changes(start=start_at)
+    start_at = max(board.opened.at, latest_time(board) - PERIOD)
+    cut = bisect_left(board.posts, start_at, key=lambda entry: entry.at)
+    start_seq = board.posts[cut - 1].seq if cut else board.opened.seq
     # The board as it was at the start. Only posts change where a result stands, so the cut of its posts is enough.
     then = replace(board, posts=board.posts[:cut], seq=start_seq) if cut else None
     results = tuple(entry for entry in board.posts if isinstance(entry.post, Result))
