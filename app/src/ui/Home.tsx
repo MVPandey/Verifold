@@ -19,13 +19,20 @@ import {
   unseated,
 } from '../model/home.ts';
 import type { Answered, Closing, NeedItem } from '../model/home.ts';
+import { middleOf } from '../model/line.ts';
+import type { Middle } from '../model/line.ts';
 import { pauses } from '../model/needs.ts';
 import { personAnswer } from '../model/posts.ts';
 import { href } from '../model/route.ts';
-import type { PageProps } from './hooks.ts';
+import type { HomeRoute } from '../model/route.ts';
+import { linesOf } from '../model/work.ts';
+import type { Line } from '../model/work.ts';
+import { useThread } from './hooks.ts';
+import type { PageProps, ThreadRead } from './hooks.ts';
 import { ActionRequest, AllowanceCard, Refusal, usePress } from './Allowances.tsx';
 import { Box } from './Box.tsx';
 import { RequestNeed } from './Coordinator.tsx';
+import { LineView, ThreadPane } from './Line.tsx';
 import { Words } from './Markdown.tsx';
 import { NeedCard } from './NeedsPage.tsx';
 import { Asker, Plan, Sheet, WhatClosed } from './Plan.tsx';
@@ -35,16 +42,49 @@ import { Work } from './Work.tsx';
 /** A sheet beside the page: the plan, what closed without the person's answer, or the talk with the desk. */
 type SheetName = 'plan' | 'closed' | 'talk';
 
+/** The place of the first screen itself, with no line and no thread open. */
+const FIRST: HomeRoute = { page: 'home' };
+
+/** No thread read yet. */
+const UNREAD: ThreadRead = { view: null, error: null };
+
+/** Return what the middle of the page shows at a place on it. */
+function middleAt(place: HomeRoute, data: PageProps['data']): Middle {
+  return middleOf(place, linesOf(data.threads, data.map), data.threads);
+}
+
+/** The page at #/home: it reads the thread that its place opens, again at each full load of the lab. */
+export function HomePage(props: PageProps & { readonly place: HomeRoute }): ReactElement {
+  const { api, data } = props;
+  const middle = middleAt(props.place, data);
+  const read = useThread(api, middle.kind === 'first' ? null : middle.thread, data.version);
+  return <Home {...props} read={read} />;
+}
+
 /**
- * The lab's first screen: the top with the question, the lab's age, "The plan", and the headline number, then what
- * needs the person and the lab's lines of work, and at the foot the one box where the person writes. The top and the
- * foot stay in view, the part between them scrolls, and a sheet opens over its right side. The rest of the lab is on
- * the lab page for now.
+ * The lab's first screen: the top with the question, the lab's age, "The plan", and the headline number, then the
+ * middle, and at the foot the one box where the person writes. The top and the foot stay in view, the middle scrolls,
+ * and a sheet opens over its right side. The middle is the first screen, with what needs the person and the lab's
+ * lines of work, or a line of work with its threads and the thread that is open beside them, or a thread by itself.
+ * While a thread is open, the box can comment in it. The rest of the lab is on the lab page for now.
+ *
+ * `place` is the line or the thread that the address opens, and without it the page is the first screen. `read` is
+ * the open thread as the server has it.
  */
-export function Home(props: PageProps): ReactElement {
+export function Home(
+  props: PageProps & { readonly place?: HomeRoute; readonly read?: ThreadRead },
+): ReactElement {
   const { data, now } = props;
   const { lab } = data;
-  const [sheet, setSheet] = useState<SheetName | null>(null);
+  const place = props.place ?? FIRST;
+  const read = props.read ?? UNREAD;
+  const middle = middleAt(place, data);
+  // A sheet belongs to the address where it opened. A link that leads elsewhere on the page closes it.
+  const [sheetAt, setSheet] = useState<{ readonly name: SheetName; readonly at: string } | null>(
+    null,
+  );
+  const here = href(place);
+  const sheet = sheetAt?.at === here ? sheetAt.name : null;
   const [answered, setAnswered] = useState<readonly Answered[]>([]);
   // The ask that the person answers in words in the box at the foot, by its post's ID.
   const [answering, setAnswering] = useState<string | null>(null);
@@ -53,7 +93,7 @@ export function Home(props: PageProps): ReactElement {
     setSheet(null);
   };
   const toggle = (name: SheetName): void => {
-    setSheet(sheet === name ? null : name);
+    setSheet(sheet === name ? null : { name, at: here });
   };
   const onAnswered = (answer: Answered): void => {
     setAnswered((old) => [...old, answer]);
@@ -66,11 +106,22 @@ export function Home(props: PageProps): ReactElement {
       ? null
       : (data.needs.find((item) => item.post.id === answering && needKind(item.post) === 'ask') ??
         null);
+  const open = middle.kind === 'first' ? null : middle.thread;
+  const thread = open !== null && read.view?.thread.id === open ? read.view : null;
+  const pane = (line: Line | null, work: boolean): ReactElement | null =>
+    middle.kind === 'first' || open === null ? null : (
+      <ThreadPane {...props} read={read} id={open} line={line} work={work} post={middle.post} />
+    );
   return (
     <div className="h-frame">
       <header className="h-top">
         <div className="h-in">
           <div className="h-bar">
+            {middle.kind === 'first' ? null : (
+              <a className="h-back" href={href(FIRST)}>
+                All the work
+              </a>
+            )}
             <h1 className="h-question">{lab.question}</h1>
             <span className="h-ran">{ageLine(lab, now)}</span>
             <button
@@ -97,24 +148,32 @@ export function Home(props: PageProps): ReactElement {
         </div>
       </header>
       <div className="h-mid">
-        <main className="h-scroll">
-          <div className="h-in">
-            <NeedsYou
-              {...props}
-              answered={answered}
-              onAnswered={onAnswered}
-              writing={writing?.post.id ?? null}
-              onWrite={setAnswering}
-              onClosed={() => {
-                setSheet('closed');
-              }}
-            />
-            <Work facts={data} now={now} />
-            <p className="h-more">
-              <a href={href({ page: 'lab' })}>Go to the lab page</a>
-            </p>
-          </div>
-        </main>
+        {middle.kind === 'line' ? (
+          <LineView facts={data} now={now} line={middle.line} open={middle.thread}>
+            {pane(middle.line, true)}
+          </LineView>
+        ) : middle.kind === 'thread' ? (
+          <div className="l-page l-alone">{pane(null, middle.work)}</div>
+        ) : (
+          <main className="h-scroll">
+            <div className="h-in">
+              <NeedsYou
+                {...props}
+                answered={answered}
+                onAnswered={onAnswered}
+                writing={writing?.post.id ?? null}
+                onWrite={setAnswering}
+                onClosed={() => {
+                  setSheet({ name: 'closed', at: here });
+                }}
+              />
+              <Work facts={data} now={now} />
+              <p className="h-more">
+                <a href={href({ page: 'lab' })}>Go to the lab page</a>
+              </p>
+            </div>
+          </main>
+        )}
         {sheet === 'plan' ? (
           <Sheet title="The plan" onClose={close}>
             <Plan lab={lab} now={now} />
@@ -131,7 +190,7 @@ export function Home(props: PageProps): ReactElement {
       </div>
       <Box
         {...props}
-        thread={null}
+        thread={thread}
         answering={writing}
         onCancel={() => {
           setAnswering(null);

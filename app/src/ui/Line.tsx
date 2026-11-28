@@ -1,0 +1,292 @@
+import { useEffect } from 'react';
+import type { MouseEvent, ReactElement, ReactNode } from 'react';
+
+import type { AgentView, ThreadSummary } from '../api/types.ts';
+import { ago } from '../model/format.ts';
+import { unseated } from '../model/home.ts';
+import {
+  THREAD_WORDS,
+  count,
+  entriesOf,
+  findingsOf,
+  lineSentence,
+  postedIn,
+  testsOf,
+  threadState,
+  withoutSeats,
+} from '../model/line.ts';
+import type { Entry } from '../model/line.ts';
+import { href, parseRoute, place } from '../model/route.ts';
+import type { HomeRoute } from '../model/route.ts';
+import { markSeen, readSeen } from '../model/seen.ts';
+import { questionThread } from '../model/turns.ts';
+import { WORK_WORDS, reasonOf, stateOf } from '../model/work.ts';
+import type { Line, WorkFacts } from '../model/work.ts';
+import { browserStore } from './hooks.ts';
+import type { PageProps, ThreadRead } from './hooks.ts';
+import { Asker, Face } from './Plan.tsx';
+import { Turns } from './Thread.tsx';
+import { State } from './Work.tsx';
+
+/** The most agents that an entry names. A count of the others follows them, such as "+2". */
+const MOST_NAMES = 3;
+
+/**
+ * A line of work, opened in the middle of the page: its state and its name with the count of its threads, the
+ * sentence that the app counts, and for a dropped line the words of the reading that dropped it. Under them, the list
+ * of its threads, and beside the list the thread that is open. On a narrow screen the open thread takes the whole
+ * middle, over the list.
+ */
+export function LineView(props: {
+  readonly facts: WorkFacts;
+  readonly now: Date;
+  readonly line: Line;
+  /** The thread that is open beside the list, or `null`. */
+  readonly open: string | null;
+  /** The open thread. */
+  readonly children?: ReactNode;
+}): ReactElement {
+  const { facts, now, line, open } = props;
+  const state = stateOf(line, facts, now);
+  const reason = state === 'dropped' ? reasonOf(line, facts.lab.agents) : null;
+  const entries = entriesOf(line, facts, now);
+  return (
+    <div className={`l-page${open ? ' l-open' : ''}`}>
+      <header className={`l-head w-${state}`}>
+        <State word={WORK_WORDS[state]} />
+        <h2 className="l-name">{line.name}</h2>
+        <span className="l-count">{count(line.threads.length, 'thread')}</span>
+        <p className="l-sentence">{lineSentence(line, facts, now)}</p>
+        {reason ? (
+          <p className="l-reason">
+            <Asker agents={facts.lab.agents} id={reason.author} />
+            <span>
+              dropped it {ago(reason.at, now)}: {reason.words}
+            </span>
+          </p>
+        ) : null}
+      </header>
+      <div className="l-split">
+        <div className="l-list-pane">
+          {entries.length === 0 ? (
+            <p className="l-none">No thread yet.</p>
+          ) : (
+            <ol className="l-list" aria-label={`Threads of ${line.name}`}>
+              {entries.map((entry) => (
+                <EntryRow
+                  key={entry.summary.thread.id}
+                  entry={entry}
+                  line={line}
+                  open={entry.summary.thread.id === open}
+                />
+              ))}
+            </ol>
+          )}
+        </div>
+        {props.children}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * One thread of the list: the agents on it now, each with the age of its newest post there, the thread's title, which
+ * opens it, and its state with the count of its findings and how many of them held. An entry with nobody on it starts
+ * with its title.
+ */
+function EntryRow(props: {
+  readonly entry: Entry;
+  readonly line: Line;
+  readonly open: boolean;
+}): ReactElement {
+  const { entry } = props;
+  const { thread } = entry.summary;
+  const names = entry.on.slice(0, MOST_NAMES);
+  const more = entry.on.length - names.length;
+  return (
+    <li className={`l-entry d${String(entry.depth)} w-${entry.state}${props.open ? ' on' : ''}`}>
+      {names.length > 0 ? (
+        <p className="l-who">
+          {names.map((face) => (
+            <span key={face.view.agent.id} className="l-agent">
+              <Face view={face.view} size={20} live={face.live} />
+              <b>{face.view.agent.name}</b>
+              <span className="l-age">{face.age}</span>
+            </span>
+          ))}
+          {more > 0 ? <span className="l-more">+{more}</span> : null}
+        </p>
+      ) : null}
+      <a
+        className="l-title"
+        href={href(place(props.line.key, thread.id))}
+        aria-current={props.open ? 'true' : undefined}
+      >
+        {thread.title}
+      </a>
+      <p className="l-facts">
+        <State word={THREAD_WORDS[entry.state]} />
+        <span>{count(entry.findings, 'finding')}</span>
+        {entry.confirmed > 0 ? (
+          <span className="l-held">
+            <i aria-hidden="true" />
+            {entry.confirmed} confirmed
+          </span>
+        ) : null}
+      </p>
+    </li>
+  );
+}
+
+/** Faces alone, for the agents whose checks a thread's head names. */
+function Faces(props: {
+  readonly ids: readonly string[];
+  readonly agents: readonly AgentView[];
+}): ReactElement {
+  return (
+    <span className="l-faces">
+      {props.ids.map((id) => {
+        const view = props.agents.find((one) => one.agent.id === id);
+        return view ? (
+          <span key={id} title={view.agent.name}>
+            <Face view={view} size={20} />
+          </span>
+        ) : null;
+      })}
+    </span>
+  );
+}
+
+/**
+ * An open thread: its head, then its posts as the lab page shows them, in the forum's order. The head has the line's
+ * name, the thread's title, its state with the counts of its entry in the list, the agents whose checks of its
+ * findings held or failed, every agent that posted in it, and "Close", which leads back to the list. The person writes
+ * in the thread with the box at the foot of the page.
+ *
+ * A link between posts of the thread stays on this page. The thread is marked as seen once it loads, and the post
+ * that the page opened on scrolls into view.
+ */
+export function ThreadPane(
+  props: PageProps & {
+    readonly read: ThreadRead;
+    readonly id: string;
+    /** The line whose list the thread stands beside, or `null` for a thread by itself. */
+    readonly line: Line | null;
+    /** Whether the thread is one of the lab's lines of work, so that its head shows its state. */
+    readonly work: boolean;
+    /** The post to scroll to, or `null`. */
+    readonly post: string | null;
+  },
+): ReactElement {
+  const { api, data, now, read, id, line, post } = props;
+  const { lab } = data;
+  const view = read.view?.thread.id === id ? read.view : null;
+  const summary: ThreadSummary | null = data.threads.find((one) => one.thread.id === id) ?? null;
+  const state = props.work && summary ? threadState(summary, data, now) : null;
+  const agents = unseated(lab.agents);
+  const last = view?.posts.at(-1)?.seq;
+  useEffect(() => {
+    if (last !== undefined) markSeen(browserStore, lab.opened_at, id, last);
+  }, [id, last, lab.opened_at]);
+  const ready = view !== null;
+  useEffect(() => {
+    if (!ready || post === null) return;
+    const target = document.getElementById(post);
+    // A post inside a closed fold is not on the screen until the fold opens.
+    for (
+      let fold = target?.closest('details');
+      fold;
+      fold = fold.parentElement?.closest('details')
+    ) {
+      fold.open = true;
+    }
+    target?.scrollIntoView({ block: 'center' });
+  }, [id, post, ready]);
+  const back: HomeRoute = place(line?.key);
+  // The thread's own links lead to its posts on the lab page. Here they open the post in this pane.
+  const stay = (event: MouseEvent<HTMLElement>): void => {
+    const link = event.target instanceof Element ? event.target.closest('a') : null;
+    const to = parseRoute(link?.getAttribute('href') ?? '');
+    if (to.page !== 'thread') return;
+    event.preventDefault();
+    window.location.hash = href(place(line?.key, to.id, to.post ?? undefined));
+  };
+  const tests = view ? testsOf(view) : null;
+  return (
+    <section
+      className="l-thread"
+      aria-label={view?.thread.title ?? summary?.thread.title ?? 'A thread'}
+      onClick={stay}
+    >
+      <div className="l-thread-head">
+        <p className="l-kicker">
+          <span>{line?.name}</span>
+          <a className="linkbtn h-link" href={href(back)}>
+            Close
+          </a>
+        </p>
+        <h2 className="l-thread-title">{view?.thread.title ?? summary?.thread.title}</h2>
+        {state && summary ? (
+          <p className={`l-facts w-${state}`}>
+            <State word={THREAD_WORDS[state]} />
+            <span>{count(findingsOf(summary), 'finding')}</span>
+            {summary.checked > 0 ? (
+              <span className="l-held">
+                <i aria-hidden="true" />
+                {summary.checked} confirmed
+                {tests && tests.confirmedBy.length > 0 ? (
+                  <>
+                    {' '}
+                    by <Faces ids={tests.confirmedBy} agents={agents} />
+                  </>
+                ) : null}
+              </span>
+            ) : null}
+            {tests && tests.failed > 0 ? (
+              <span className="l-failed">
+                <i aria-hidden="true" />
+                {tests.failed} did not hold, tested by{' '}
+                <Faces ids={tests.testedBy} agents={agents} />
+              </span>
+            ) : null}
+          </p>
+        ) : null}
+        {view ? (
+          <p className="l-posted">
+            {postedIn(view).map((author) => (
+              <Asker key={author} agents={agents} id={author} />
+            ))}
+          </p>
+        ) : null}
+      </div>
+      {view ? (
+        <Turns
+          // Each thread has its own choice of whether every message shows.
+          key={view.thread.id}
+          view={withoutSeats(view)}
+          target={post}
+          lab={lab.opened_at}
+          seen={readSeen(browserStore, lab.opened_at)[id] ?? 0}
+          agents={agents}
+          needs={data.needs}
+          question={questionThread(data.threads)?.thread.id ?? null}
+          done={lab.state !== 'open'}
+          state={lab.state}
+          reruns={lab.reruns_wanted}
+          seats={lab.reviewer_seats}
+          now={now}
+          onRerun={(postId) => api.rerun(postId).then(() => data.reload())}
+          marks={{
+            onVote: (postId, direction, reason) =>
+              api.vote(postId, direction, reason).then(() => data.reload()),
+            onBadge: (change) => api.badge(change).then(() => data.reload()),
+          }}
+        />
+      ) : (
+        <p className="f-wait" role="status">
+          {read.error ?? 'Loading the thread.'}
+        </p>
+      )}
+    </section>
+  );
+}

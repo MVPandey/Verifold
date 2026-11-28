@@ -10,7 +10,7 @@ import { dayClock } from '../model/format.ts';
 import { asked, closedLine, firstSentence, soFarLine, spentWords, uncut } from '../model/home.ts';
 import { pictureLook } from '../model/identity.ts';
 import { noteLabel, revisedBy } from '../model/question.ts';
-import { href } from '../model/route.ts';
+import { href, place } from '../model/route.ts';
 import { endLine } from '../model/time.ts';
 import { Exact } from './parts.tsx';
 import { Picture } from './Picture.tsx';
@@ -179,8 +179,8 @@ export function Plan(props: { readonly lab: LabView; readonly now: Date }): Reac
 
 /**
  * What closed without the person's answer, newest first: who asked and when, the first sentence, and when it closed
- * with the asker's closing words as the asker's own. The first sentence leads to the item in its thread, and the
- * closing words lead to their post.
+ * with the asker's closing words as the asker's own. The first sentence opens the item in its thread on the same page,
+ * and the closing words open their post.
  */
 export function WhatClosed(props: { readonly lab: LabView; readonly now: Date }): ReactElement {
   const { lab, now } = props;
@@ -193,9 +193,7 @@ export function WhatClosed(props: { readonly lab: LabView; readonly now: Date })
             <span className="h-dim">{asked(item.since, now)}</span>
           </p>
           <p>
-            <a href={href({ page: 'thread', id: item.thread, post: item.post })}>
-              {firstSentence(item.what)}
-            </a>
+            <a href={href(place(undefined, item.thread, item.post))}>{firstSentence(item.what)}</a>
           </p>
           <p className="h-dim">
             {closedLine(item, now)}
@@ -205,7 +203,7 @@ export function WhatClosed(props: { readonly lab: LabView; readonly now: Date })
                 <b>{authorName(lab.agents, item.closing.author)}</b>:{' '}
                 <a
                   className="h-closing"
-                  href={href({ page: 'thread', id: item.closing.thread, post: item.closing.id })}
+                  href={href(place(undefined, item.closing.thread, item.closing.id))}
                 >
                   {uncut(item.closing.text)}
                 </a>

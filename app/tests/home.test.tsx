@@ -625,7 +625,7 @@ describe('Needs you', () => {
     assert.ok(html.includes('<b>Coordinator</b></span><span class="h-dim">asked 3 h ago</span>'));
     assert.ok(
       html.includes(
-        '<a href="#/thread/t-2/p-4">Approve buying one YES on the mortgage rate above 7.28%?</a>',
+        '<a href="#/home/thread/t-2/p-4">Approve buying one YES on the mortgage rate above 7.28%?</a>',
       ),
     );
     assert.ok(html.includes('<p class="h-dim">Closed 2 h 55 min ago with no answer.</p>'));
@@ -660,11 +660,13 @@ describe('Needs you', () => {
     );
     assert.ok(
       html.includes(
-        `<p class="h-dim">Closed 2 h 55 min ago. <b>Coordinator</b>: <a class="h-closing" href="#/thread/t-2/p-41">${words}</a></p>`,
+        `<p class="h-dim">Closed 2 h 55 min ago. <b>Coordinator</b>: <a class="h-closing" href="#/home/thread/t-2/p-41">${words}</a></p>`,
       ),
     );
     assert.ok(
-      html.includes(`<a class="h-closing" href="#/thread/t-7/p-52">${long.slice(0, 300)}…</a>`),
+      html.includes(
+        `<a class="h-closing" href="#/home/thread/t-7/p-52">${long.slice(0, 300)}…</a>`,
+      ),
     );
     assert.equal(html.includes('[cut:'), false);
     assert.equal(uncut('Plain words.'), 'Plain words.');

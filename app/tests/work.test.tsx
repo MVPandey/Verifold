@@ -10,19 +10,19 @@ import { GUEST } from '../src/api/types.ts';
 import type {
   AgentView,
   BranchView,
-  ConversationView,
   IdeaView,
   MapView,
   Post,
   PostLine,
   PostView,
+  Retirement,
   ThreadSummary,
   TryLine,
 } from '../src/api/types.ts';
 import { OTHER_WORK, earlyLine, linesOf, quietWords, stateOf, theWork } from '../src/model/work.ts';
 import type { Line, WorkFacts, WorkRow } from '../src/model/work.ts';
 import { Work } from '../src/ui/Work.tsx';
-import { agentView, ask, labView, postView, result, summary } from './fixtures.ts';
+import { agentView, ask, labView, postView, summary } from './fixtures.ts';
 
 /** The lab opened at 14:00 on Nov 6, so it is 16 h 7 min in. */
 const NOW = new Date('2026-11-07T06:07:00Z');
@@ -136,19 +136,6 @@ function waiting(id: string, threadId: string, changes: Partial<Post> = {}): Pos
   } as Post);
 }
 
-/** A reading of the question that retires a branch. */
-function reading(id: string, author: string, changes: Partial<Post> = {}): PostView {
-  return postView({
-    ...result(id),
-    kind: 'reading',
-    author,
-    thread: 't-1',
-    text: 'The lab reads the question as four markets where a public source settles the price.',
-    retires: ['b-4'],
-    ...changes,
-  } as Post);
-}
-
 function only(lines: readonly Line[], key: string): Line {
   const found = lines.find((line) => line.key === key);
   assert.ok(found, `No line ${key}.`);
@@ -209,9 +196,9 @@ describe('the lines of work', () => {
       ['t-7', 't-8'],
     );
     assert.equal(OTHER_WORK.toLowerCase().includes('branch'), false);
-    // A press on a branch leads to the map for now, and on the other work to the lab page.
-    assert.deepEqual(only(lines, 'b-1').to, { page: 'map' });
-    assert.deepEqual(only(lines, 'other').to, { page: 'lab' });
+    // A press on a branch or on the other work opens the line on the same page.
+    assert.deepEqual(only(lines, 'b-1').to, { page: 'home', line: 'b-1' });
+    assert.deepEqual(only(lines, 'other').to, { page: 'home', line: 'other' });
     // Without a thread on no branch, there is no such row.
     const placed = kalshi().threads.filter((item) => !['t-7', 't-8'].includes(item.thread.id));
     assert.equal(
@@ -246,7 +233,8 @@ describe('the lines of work', () => {
         ['t-12', LONG_TITLE],
       ],
     );
-    assert.deepEqual(only(lines, 't-3').to, { page: 'thread', id: 't-3', post: null });
+    // A press opens the thread on the same page.
+    assert.deepEqual(only(lines, 't-3').to, { page: 'home', thread: 't-3' });
     assert.deepEqual(linesOf([], NO_MAP), []);
   });
 });
@@ -456,10 +444,10 @@ describe('the row of a line', () => {
   it('shows the state word and its mark, the name, the faces with the live dot, and who posted last', () => {
     const page = html(busy());
     assert.ok(page.includes('<h2 class="h-label">The work</h2>'));
-    const row = page.slice(page.indexOf('<a class="w-row w-found" href="#/map">'));
+    const row = page.slice(page.indexOf('<a class="w-row w-found" href="#/home/line/b-1">'));
     assert.ok(
       row.startsWith(
-        '<a class="w-row w-found" href="#/map"><span class="w-state"><i class="w-mark" aria-hidden="true"></i>Found something</span><span class="w-name">Sports scores</span><span class="w-faces"><span class="h-face">',
+        '<a class="w-row w-found" href="#/home/line/b-1"><span class="w-state"><i class="w-mark" aria-hidden="true"></i>Found something</span><span class="w-name">Sports scores</span><span class="w-faces"><span class="h-face">',
       ),
     );
     // Finch is in a turn, so its face has the dot. Meridian is not, and its face has none.
@@ -514,48 +502,42 @@ describe('the row of a line', () => {
   });
 
   it('shows the words of the reading that dropped a line as its author’s', () => {
-    const why = reading('p-60', 'agent-1', { why: 'a finding did not hold' });
-    const newest = html(busy({ reading: why }));
+    /** The lab of the tests, with the reading that retired "Crypto prices" on its branch, as the map gives it. */
+    const dropped = (retirement: Retirement | null): WorkFacts =>
+      busy({
+        map: {
+          ...kalshi().map,
+          branches: (kalshi().map?.branches ?? []).map((item) =>
+            item.id === 'b-4' ? { ...item, retirement } : item,
+          ),
+        } as MapView,
+      });
+    const why = (author: string, text: string): Retirement => ({
+      id: 'p-60',
+      thread: 't-1',
+      author,
+      at: at(-780),
+      text,
+    });
     assert.ok(
-      newest.includes(
+      html(dropped(why('agent-1', 'a finding did not hold'))).includes(
         '<span class="w-name">Crypto prices</span><span class="w-faces"></span><span class="w-last"><b>Coordinator</b>: a finding did not hold</span>',
       ),
     );
-    // A reading of the coordinator that is no longer the newest is in the log of its moves.
-    const conversation: ConversationView = {
-      coordinator: 'agent-1',
-      thread: null,
-      waits: [],
-      no_reply: [],
-      asks: [],
-      powers: [],
-      deeds: [],
-      moves: [
-        {
-          post: why,
-          kind: 'reading',
-          at: at(-780),
-          by: 'agent-1',
-          why: 'a finding did not hold',
-          agent: null,
-          yes_by: null,
-        },
-      ],
-    };
+    // The reading of any agent gives its words, and the board's mark at the end of cut words is for agents.
     assert.ok(
-      html(busy({ reading: reading('p-70', 'agent-1'), conversation })).includes(
-        '<b>Coordinator</b>: a finding did not hold',
-      ),
+      html(
+        dropped(
+          why(
+            'agent-4',
+            'Nothing on the line stands… [cut: 412 characters, `thread` shows all of it]',
+          ),
+        ),
+      ).includes('<b>Meridian</b>: Nothing on the line stands…</span>'),
     );
-    // A reading without a line of why, of an agent while nobody held the coordinator seat, gives its headline.
+    // Without the reading, the row says who posted last.
     assert.ok(
-      html(busy({ reading: reading('p-60', 'agent-4') })).includes(
-        '<b>Meridian</b>: The lab reads the question as four markets where a public source settles the price.',
-      ),
-    );
-    // An older reading of another agent is not in the app, so the row says who posted last.
-    assert.ok(
-      html(busy({ reading: reading('p-70', 'agent-4') })).includes(
+      html(dropped(null)).includes(
         '<span class="w-name">Crypto prices</span><span class="w-faces"></span><span class="w-last">Finch, 6 min ago</span>',
       ),
     );
@@ -582,9 +564,9 @@ describe('the row of a line', () => {
     ]);
     assert.equal(opened.includes('w-fold'), false);
     for (const [key, name] of [
-      ['#/map', 'Polls and public data'],
-      ['#/map', 'Interest rates'],
-      ['#/', 'Other work'],
+      ['#/home/line/b-2', 'Polls and public data'],
+      ['#/home/line/b-3', 'Interest rates'],
+      ['#/home/line/other', 'Other work'],
     ]) {
       assert.ok(
         opened.includes(
