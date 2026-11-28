@@ -25,17 +25,18 @@ import {
   doneLine,
   endedLine,
   heardLine,
-  minutesOf,
   powerLine,
   reportLine,
+  requestAnswer,
   requestState,
+  requestWordsNote,
   tabs,
   talkLabel,
   undoLabel,
   wakes,
   yesLabel,
 } from '../model/coordinator.ts';
-import type { Around, Detail, Tab } from '../model/coordinator.ts';
+import type { Around, Detail, RequestPick, Tab } from '../model/coordinator.ts';
 import { byDesk, deskOf } from '../model/desk.ts';
 import { clock } from '../model/format.ts';
 import { personAnswer, split } from '../model/posts.ts';
@@ -390,7 +391,7 @@ export function RequestBox(props: Shared & { readonly item: PostView }): ReactEl
       ) : state === 'ended' ? (
         <p className="k-did">{endedLine(item)}</p>
       ) : state === 'no' ? (
-        <p className="k-did">You said: not now.</p>
+        <p className="k-did">You did not say yes, so Verifold made no move.</p>
       ) : (
         <>
           <p className="k-did">
@@ -404,19 +405,29 @@ export function RequestBox(props: Shared & { readonly item: PostView }): ReactEl
   );
 }
 
-/** The answers to a request that waits: yes, for more time another amount, and not now. */
+/**
+ * The answers to a request that waits: yes, for more time another amount, and not now, with the person's own words.
+ * A press on an answer only picks it, and "Send answer" sends it with the words, because a yes makes the move. Words
+ * without a pick are not a yes.
+ */
 function Decide(props: Shared & { readonly item: PostView }): ReactElement | null {
   const { post } = props.item;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [other, setOther] = useState<string | null>(null);
+  const [pick, setPick] = useState<RequestPick | null>(null);
+  const [other, setOther] = useState('');
+  const [words, setWords] = useState('');
   const amountId = useId();
+  const wordsId = useId();
   if (post.kind !== 'request') return null;
   const { move } = post;
-  const answer = (yes: boolean, minutes?: number): void => {
+  const name = authorName(props.lab.agents, post.author);
+  const sent = requestAnswer(pick, other, words);
+  const send = (): void => {
+    if (sent === null) return;
     setBusy(true);
     setError(null);
-    props.api.answerRequest(post.id, yes, minutes).then(
+    props.api.answerRequest(post.id, sent.yes, sent.minutes, words).then(
       () => {
         props.reload();
       },
@@ -426,42 +437,27 @@ function Decide(props: Shared & { readonly item: PostView }): ReactElement | nul
       },
     );
   };
-  const minutes = other === null ? null : minutesOf(other);
+  const choice = (value: RequestPick, label: string): ReactElement => (
+    <button
+      type="button"
+      aria-pressed={pick === value}
+      disabled={busy}
+      onClick={() => {
+        setPick(pick === value ? null : value);
+        if (value === 'other' && move.type === 'time' && !other) setOther(String(move.minutes));
+      }}
+    >
+      {label}
+    </button>
+  );
   return (
     <>
       <p className="k-buttons">
-        <button
-          type="button"
-          className="go"
-          disabled={busy}
-          onClick={() => {
-            answer(true);
-          }}
-        >
-          {yesLabel(move)}
-        </button>
-        {move.type === 'time' && other === null ? (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setOther(String(move.minutes));
-            }}
-          >
-            Give another amount
-          </button>
-        ) : null}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            answer(false);
-          }}
-        >
-          Not now
-        </button>
+        {choice('yes', yesLabel(move))}
+        {move.type === 'time' ? choice('other', 'Give another amount') : null}
+        {choice('no', 'Not now')}
       </p>
-      {other === null ? null : (
+      {pick === 'other' ? (
         <p className="k-amount">
           <label htmlFor={amountId}>Minutes</label>
           <input
@@ -473,17 +469,25 @@ function Decide(props: Shared & { readonly item: PostView }): ReactElement | nul
               setOther(event.target.value);
             }}
           />
-          <button
-            type="button"
-            disabled={busy || minutes === null}
-            onClick={() => {
-              if (minutes !== null) answer(true, minutes);
-            }}
-          >
-            Give {minutes ?? '…'} min
-          </button>
         </p>
-      )}
+      ) : null}
+      <div className="own">
+        <label htmlFor={wordsId}>Answer in your own words</label>
+        <textarea
+          id={wordsId}
+          value={words}
+          placeholder="Your answer"
+          onChange={(event) => {
+            setWords(event.target.value);
+          }}
+        />
+        <p className="note">{requestWordsNote(name)}</p>
+      </div>
+      <p className="k-buttons">
+        <button type="button" className="go" disabled={busy || sent === null} onClick={send}>
+          {busy ? 'Sending' : 'Send answer'}
+        </button>
+      </p>
       {error ? <Refused text={error} /> : null}
     </>
   );

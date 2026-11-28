@@ -134,7 +134,8 @@ export function actionMark(action: ActionView): { readonly text: string; readonl
     case 'yes':
       return { text: 'you allowed it', tone: 'turn' };
     case 'no':
-      return { text: 'you said no', tone: 'bad' };
+      // The person said no, or answered in words only. Neither is a yes.
+      return { text: 'you did not allow it', tone: 'bad' };
     case 'waits':
       return { text: 'waits for you', tone: 'turn' };
     case 'missed':
@@ -187,6 +188,11 @@ export function requestWords(
     loses: `It can lose ${cost}. ${why} ${undo}`,
     ends: `The offer ends at ${dayClock(post.offer_ends, now)}, in ${duration(left)}.`,
   };
+}
+
+/** Return the note under the person's words on an action: where the words go, and what words alone do. */
+export function actionWordsNote(name: string): string {
+  return `Your words go to ${name} with the answer you pick. Words alone are not a yes: they do not allow the action, and ${name} can ask again.`;
 }
 
 /** Return the IDs of the actions among the posts that wait for the person. */

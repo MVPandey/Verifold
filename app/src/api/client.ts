@@ -160,8 +160,12 @@ export interface Api {
   endAllowance(id: string): Promise<LabView>;
   /** Pause every action of the lab, or let actions go on. */
   pauseActions(paused: boolean): Promise<LabView>;
-  /** Answer an action that waits for the person, before its offer ends. */
-  decideAction(postId: string, yes: boolean): Promise<LabView>;
+  /**
+   * Answer an action that waits for the person, before its offer ends. `yes` is the person's press, and `null` sends
+   * none: the person's `words` alone are then the answer, and the record keeps a no. The words reach the action's
+   * author in the body of the person's reply.
+   */
+  decideAction(postId: string, yes: boolean | null, words?: string): Promise<LabView>;
   /** Take back the name, the about line, or the picture that an agent chose, or give its seat a role. */
   changeProfile(agentId: string, change: ProfileChange): Promise<LabView>;
   /** Set how many reviewer seats the lab has. `null` follows the size of the lab again. */
@@ -184,8 +188,17 @@ export interface Api {
   desk(): Promise<DeskView>;
   /** Switch a power of the coordinator on or off. */
   setPower(power: Power, on: boolean): Promise<ConversationView>;
-  /** Answer a request of the coordinator for a move. `minutes` gives another amount of time than the request names. */
-  answerRequest(postId: string, yes: boolean, minutes?: number): Promise<ConversationView>;
+  /**
+   * Answer a request of the coordinator for a move. `minutes` gives another amount of time than the request names.
+   * `yes` is the person's press, and `null` sends none: the person's `words` alone are then the answer, and the
+   * record keeps a no. The words reach the coordinator in the body of the person's reply.
+   */
+  answerRequest(
+    postId: string,
+    yes: boolean | null,
+    minutes?: number,
+    words?: string,
+  ): Promise<ConversationView>;
   /** Take back the minutes that a request for more time gave the lab. */
   takeMinutesBack(postId: string): Promise<ConversationView>;
   /** Grant the coordinator spare seats, which replaces the earlier grant. Zero seats take it back. */
@@ -343,8 +356,8 @@ export function createApi(
     startAllowance: (id) => request(`/allowances/${encodeURIComponent(id)}/start`, {}),
     endAllowance: (id) => request(`/allowances/${encodeURIComponent(id)}/end`, {}),
     pauseActions: (paused) => request('/actions/pause', { paused }),
-    decideAction: (postId, yes) =>
-      request(`/actions/${encodeURIComponent(postId)}/decision`, { yes }),
+    decideAction: (postId, yes, words) =>
+      request(`/actions/${encodeURIComponent(postId)}/decision`, answer(yes, words)),
     setDisk: (limitGb) => request('/disk', { limit_gb: limitGb }),
     setPace: (move) => request('/pace', move),
     setCoordinatorShare: (tokensPerHour) =>
@@ -380,9 +393,9 @@ export function createApi(
         throw failure;
       }),
     setPower: (power, on) => request('/powers', { power, on }),
-    answerRequest: (postId, yes, minutes) =>
+    answerRequest: (postId, yes, minutes, words) =>
       request(`/requests/${encodeURIComponent(postId)}`, {
-        yes,
+        ...answer(yes, words),
         ...(minutes === undefined ? {} : { minutes }),
       }),
     takeMinutesBack: (postId) => request(`/requests/${encodeURIComponent(postId)}/minutes`, {}),
@@ -392,6 +405,17 @@ export function createApi(
     norms: () => request('/norms'),
     saveNorms: (name, text, revision) => request('/norms', { name, text, revision }),
   };
+}
+
+/**
+ * Return the body of the person's answer to a request or an action: the press, when there is one, and the words,
+ * when they are more than blanks. The server takes only a press as a yes.
+ */
+function answer(
+  yes: boolean | null,
+  words = '',
+): { readonly yes?: boolean; readonly words?: string } {
+  return { ...(yes === null ? {} : { yes }), ...(words.trim() ? { words: words.trim() } : {}) };
 }
 
 async function reason(response: Response): Promise<string> {
