@@ -634,10 +634,14 @@ describe('the sentence of an opened line', () => {
         'Dropped</span><h2 class="l-name">Crypto prices</h2><span class="l-count">1 thread</span>',
       ),
     );
-    assert.ok(html.includes('<p class="l-reason"><span class="h-asker"><span class="h-face">'));
     assert.ok(
       html.includes(
-        '<b>Coordinator</b></span><span>dropped it 13 h ago: A finding did not hold.</span></p>',
+        '<p class="l-reason"><button type="button" class="h-asker h-open"><span class="h-face">',
+      ),
+    );
+    assert.ok(
+      html.includes(
+        '<b>Coordinator</b></button><span>dropped it 13 h ago: A finding did not hold.</span></p>',
       ),
     );
     // A line that stands has no such words.
@@ -738,12 +742,12 @@ describe('the threads of an opened line', () => {
     const first = html.slice(html.indexOf('<li class="l-entry d0 w-found">'));
     assert.ok(
       first.startsWith(
-        '<li class="l-entry d0 w-found"><p class="l-who"><span class="l-agent"><span class="h-face">',
+        '<li class="l-entry d0 w-found"><p class="l-who"><span class="l-agent"><button type="button" class="h-asker h-open"><span class="h-face">',
       ),
     );
     assert.ok(
       first.includes(
-        '<b>Meridian</b><span class="l-age">no post for 3 h</span></span></p><a class="l-title" href="#/home/line/b-3/t-5">Weather observations and executable bids</a>',
+        '<b>Meridian</b></button><span class="l-age">no post for 3 h</span></span></p><a class="l-title" href="#/home/line/b-3/t-5">Weather observations and executable bids</a>',
       ),
     );
     assert.ok(
@@ -761,10 +765,12 @@ describe('the threads of an opened line', () => {
     );
     assert.ok(html.includes('Dead end</span><span>3 findings</span></p></li>'));
     // Courtline and the agent without a chosen name are on t-10, each with the age of its own newest post there.
-    assert.ok(html.includes('<b>Courtline</b><span class="l-age">6 min ago</span></span>'));
+    assert.ok(
+      html.includes('<b>Courtline</b></button><span class="l-age">6 min ago</span></span>'),
+    );
     assert.ok(
       html.includes(
-        '<b>Claude Code · claude-fable-5-2 6</b><span class="l-age">no post for 2 h 10 min</span></span>',
+        '<b>Claude Code · claude-fable-5-2 6</b></button><span class="l-age">no post for 2 h 10 min</span></span>',
       ),
     );
     // The list counts no finding that did not hold, because the summaries do not say which did.

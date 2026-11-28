@@ -29,7 +29,6 @@ import {
   needItems,
   numberLine,
   soFarLine,
-  spentWords,
   tokenCount,
   uncut,
 } from '../src/model/home.ts';
@@ -205,6 +204,7 @@ function needsYou(
     writing: null,
     onWrite: () => undefined,
     onClosed: () => undefined,
+    onStep: () => undefined,
   };
 }
 
@@ -500,7 +500,8 @@ describe('the plan', () => {
     assert.equal(html.split('Allowance for').length - 1, 1);
     assert.ok(html.includes('$4.25 of $100 used'));
     assert.ok(html.includes('<p class="h-fact">16 h 7 min, 12 agents, 2.3 billion tokens.</p>'));
-    assert.ok(html.includes('<p class="h-fact">No time limit.</p>'));
+    // When the lab ends and what it spent are in the controls under the plan, once.
+    assert.equal(html.includes('No time limit.'), false);
     // The lab has no milestones yet.
     assert.equal(html.toLowerCase().includes('milestone'), false);
   });
@@ -513,24 +514,11 @@ describe('the plan', () => {
     assert.ok(html.includes('So far'));
   });
 
-  it('writes the tokens in words and what the lab spent against its budget', () => {
+  it('writes the tokens in words', () => {
     assert.equal(tokenCount(900), '900');
     assert.equal(tokenCount(463_210), '463,210');
     assert.equal(tokenCount(74_200_000), '74.2 million');
     assert.equal(tokenCount(2_000_000_000), '2 billion');
-    const budget = lab().budget;
-    assert.equal(spentWords(budget), null);
-    assert.equal(spentWords({ ...budget, spent_dollars: 3.4 }), 'Spent $3.40.');
-    assert.equal(
-      spentWords({
-        ...budget,
-        tokens: 5_000_000_000,
-        spent_tokens: 2_300_000_000,
-        dollars: 50,
-        spent_dollars: 3.4,
-      }),
-      'Spent 2.3 billion of 5 billion tokens and $3.40 of $50.00.',
-    );
     assert.equal(soFarLine(lab({ agents: [FINCH] }), NOW), '16 h 7 min, 1 agent, 0 tokens.');
   });
 });
@@ -555,7 +543,7 @@ describe('Needs you', () => {
     const html = page(given);
     assert.ok(
       html.includes(
-        '<p>25 questions closed without your answer since you last wrote or answered, 12 h ago. The lab went on without them.</p><button type="button" class="linkbtn h-link">See what closed</button>',
+        '<p>25 questions closed without your answer since you last wrote or answered, 12 h ago. The lab went on without them.</p></div><p class="h-next"><button type="button" class="linkbtn h-link">See what closed</button></p>',
       ),
     );
     // The list holds everything that closed, so its heading counts all of it. "See what closed" opens it.
@@ -622,7 +610,7 @@ describe('Needs you', () => {
         now={NOW}
       />,
     );
-    assert.ok(html.includes('<b>Coordinator</b></span><span class="h-dim">asked 3 h ago</span>'));
+    assert.ok(html.includes('<b>Coordinator</b></button><span class="h-dim">asked 3 h ago</span>'));
     assert.ok(
       html.includes(
         '<a href="#/home/thread/t-2/p-4">Approve buying one YES on the mortgage rate above 7.28%?</a>',
@@ -660,7 +648,7 @@ describe('Needs you', () => {
     );
     assert.ok(
       html.includes(
-        `<p class="h-dim">Closed 2 h 55 min ago. <b>Coordinator</b>: <a class="h-closing" href="#/home/thread/t-2/p-41">${words}</a></p>`,
+        `<p class="h-dim">Closed 2 h 55 min ago. <button type="button" class="h-open h-name">Coordinator</button>: <a class="h-closing" href="#/home/thread/t-2/p-41">${words}</a></p>`,
       ),
     );
     assert.ok(
@@ -676,7 +664,7 @@ describe('Needs you', () => {
     const item = agentAsk('p-5', { ends_at: at(13), body: 'The bids are below.' });
     const html = page(lab({ waits: [wait(item, item.post.text)] }), [item]);
     assert.ok(html.includes('<h2 class="h-label waits">Needs you</h2>'));
-    assert.ok(html.includes('<b>Coordinator</b></span><span class="h-asks">asks</span>'));
+    assert.ok(html.includes('<b>Coordinator</b></button><span class="h-asks">asks</span>'));
     assert.ok(html.includes('class="linkbtn h-link">read it all</button>'));
     assert.ok(html.includes('class="linkbtn h-link">Answer in your own words</button>'));
     assert.ok(html.includes('<span class="h-pill ends">closes in 13 min</span>'));
@@ -776,13 +764,19 @@ describe('Needs you', () => {
     const needs = [late, soon, middle];
     const html = page(lab(), needs);
     assert.ok(html.includes('<p class="h-q">Conditional Walmart order.</p>'));
-    assert.ok(html.includes('<span class="h-line">Approve 50 YES on SOFR.</span>'));
-    assert.ok(html.includes('<span class="h-line">Approve one bid for 30 Walmart.</span>'));
+    assert.ok(
+      html.includes('<button type="button" class="h-line">Approve 50 YES on SOFR.</button>'),
+    );
+    assert.ok(
+      html.includes(
+        '<button type="button" class="h-line">Approve one bid for 30 Walmart.</button>',
+      ),
+    );
     assert.ok(html.indexOf('Conditional Walmart') < html.indexOf('Approve 50 YES'));
     assert.ok(html.indexOf('Approve 50 YES') < html.indexOf('Approve one bid'));
     assert.ok(html.includes('closes in 1 h 51 min'));
     // On a row, who asks and when it closes come before the sentence, so they stand on the first line at 390 px.
-    const row = html.slice(html.indexOf('<button type="button" class="h-row">'));
+    const row = html.slice(html.indexOf('<div class="h-row">'));
     assert.ok(row.indexOf('h-asker') < row.indexOf('h-when'));
     assert.ok(row.indexOf('h-when') < row.indexOf('h-line'));
     // A press on a line opens it in full in place of the one that was open.
@@ -802,7 +796,9 @@ describe('Needs you', () => {
       { render: () => NeedsYou(props) },
     ]);
     assert.ok(opened.includes('<p class="h-q">Approve 50 YES on SOFR.</p>'));
-    assert.ok(opened.includes('<span class="h-line">Conditional Walmart order.</span>'));
+    assert.ok(
+      opened.includes('<button type="button" class="h-line">Conditional Walmart order.</button>'),
+    );
   });
 
   it('puts the items without an end after the ones with one, with the words of Verifold on their lines', () => {

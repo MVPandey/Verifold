@@ -24,7 +24,7 @@ import { WORK_WORDS, reasonOf, stateOf } from '../model/work.ts';
 import type { Line, WorkFacts } from '../model/work.ts';
 import { browserStore } from './hooks.ts';
 import type { PageProps, ThreadRead } from './hooks.ts';
-import { Asker, Face } from './Plan.tsx';
+import { Asker, FaceButton } from './Plan.tsx';
 import { Turns } from './Thread.tsx';
 import { State } from './Work.tsx';
 
@@ -48,7 +48,7 @@ export function LineView(props: {
 }): ReactElement {
   const { facts, now, line, open } = props;
   const state = stateOf(line, facts, now);
-  const reason = state === 'dropped' ? reasonOf(line, facts.lab.agents) : null;
+  const reason = state === 'dropped' ? reasonOf(line) : null;
   const entries = entriesOf(line, facts, now);
   return (
     <div className={`l-page${open ? ' l-open' : ''}`}>
@@ -77,6 +77,7 @@ export function LineView(props: {
                   key={entry.summary.thread.id}
                   entry={entry}
                   line={line}
+                  agents={facts.lab.agents}
                   open={entry.summary.thread.id === open}
                 />
               ))}
@@ -92,11 +93,12 @@ export function LineView(props: {
 /**
  * One thread of the list: the agents on it now, each with the age of its newest post there, the thread's title, which
  * opens it, and its state with the count of its findings and how many of them held. An entry with nobody on it starts
- * with its title.
+ * with its title. A press on an agent opens its profile.
  */
 function EntryRow(props: {
   readonly entry: Entry;
   readonly line: Line;
+  readonly agents: readonly AgentView[];
   readonly open: boolean;
 }): ReactElement {
   const { entry } = props;
@@ -109,8 +111,7 @@ function EntryRow(props: {
         <p className="l-who">
           {names.map((face) => (
             <span key={face.view.agent.id} className="l-agent">
-              <Face view={face.view} size={20} live={face.live} />
-              <b>{face.view.agent.name}</b>
+              <Asker agents={props.agents} id={face.view.agent.id} live={face.live} />
               <span className="l-age">{face.age}</span>
             </span>
           ))}
@@ -149,12 +150,27 @@ function Faces(props: {
         const view = props.agents.find((one) => one.agent.id === id);
         return view ? (
           <span key={id} title={view.agent.name}>
-            <Face view={view} size={20} />
+            <FaceButton view={view} size={20} />
           </span>
         ) : null;
       })}
     </span>
   );
+}
+
+/**
+ * Return a handler for presses on the links of a part that the lab page also shows, such as a thread or a profile.
+ * A link to a thread or a post on the lab page opens it on this page instead, in the line `line` when that line holds
+ * it, or else in the first line that holds it.
+ */
+export function stayOnPage(line: string | undefined): (event: MouseEvent<HTMLElement>) => void {
+  return (event) => {
+    const link = event.target instanceof Element ? event.target.closest('a') : null;
+    const to = parseRoute(link?.getAttribute('href') ?? '');
+    if (to.page !== 'thread') return;
+    event.preventDefault();
+    window.location.hash = href(place(line, to.id, to.post ?? undefined));
+  };
 }
 
 /**
@@ -203,20 +219,13 @@ export function ThreadPane(
     target?.scrollIntoView({ block: 'center' });
   }, [id, post, ready]);
   const back: HomeRoute = place(line?.key);
-  // The thread's own links lead to its posts on the lab page. Here they open the post in this pane.
-  const stay = (event: MouseEvent<HTMLElement>): void => {
-    const link = event.target instanceof Element ? event.target.closest('a') : null;
-    const to = parseRoute(link?.getAttribute('href') ?? '');
-    if (to.page !== 'thread') return;
-    event.preventDefault();
-    window.location.hash = href(place(line?.key, to.id, to.post ?? undefined));
-  };
   const tests = view ? testsOf(view) : null;
   return (
     <section
       className="l-thread"
       aria-label={view?.thread.title ?? summary?.thread.title ?? 'A thread'}
-      onClick={stay}
+      // The thread's own links lead to its posts on the lab page. Here they open the post in this pane.
+      onClick={stayOnPage(line?.key)}
     >
       <div className="l-thread-head">
         <p className="l-kicker">

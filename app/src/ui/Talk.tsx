@@ -1,29 +1,40 @@
-import { Fragment, useEffect } from 'react';
+import { Fragment, useContext, useEffect } from 'react';
 import type { ReactElement } from 'react';
 
 import { PERSON } from '../api/types.ts';
 import type { AgentView, DeskAction, DeskView, PostView } from '../api/types.ts';
 import { actionsOn, deed, deskSeat } from '../model/desk.ts';
 import { dayClock } from '../model/format.ts';
+import { ROLE_NAMES } from '../model/roles.ts';
 import { href, place } from '../model/route.ts';
 import { Words } from './Markdown.tsx';
-import { Face } from './Plan.tsx';
+import { Profiles, RolePicture } from './Picture.tsx';
 
 /** A thread's title by its ID, or `null` for a thread that the page does not have. */
 export type Titles = (thread: string) => string | null;
 
 /**
- * The desk's face: the picture of the agent `id`, or of the agent in the desk seat. Nothing shows in a lab that
- * never had a desk.
+ * The desk's face: the picture of the desk's role, whoever wrote the message, as the talk names every message of the
+ * desk "Desk". A press opens the profile of the agent in the desk seat. Nothing shows in a lab that never had a desk.
  */
-export function DeskFace(props: {
-  readonly agents: readonly AgentView[];
-  readonly id?: string;
-}): ReactElement | null {
-  const view =
-    props.agents.find((one) => one.agent.id === props.id && one.desk === true) ??
-    deskSeat(props.agents);
-  return view ? <Face view={view} size={20} /> : null;
+export function DeskFace(props: { readonly agents: readonly AgentView[] }): ReactElement | null {
+  const { show } = useContext(Profiles);
+  const view = deskSeat(props.agents);
+  if (!view) return null;
+  return (
+    <button
+      type="button"
+      className="h-open"
+      aria-label={ROLE_NAMES.desk}
+      onClick={() => {
+        show(view.agent.id);
+      }}
+    >
+      <span className="h-face">
+        <RolePicture role="desk" size={20} />
+      </span>
+    </button>
+  );
 }
 
 /**
@@ -98,8 +109,8 @@ function Say(props: {
   return (
     <li id={`talk-${post.id}`} className={`t-say${mine ? ' me' : ''}`}>
       <p className="t-who">
-        {mine ? null : <DeskFace agents={props.agents} id={post.author} />}
-        <b>{mine ? 'You' : 'Desk'}</b>
+        {mine ? null : <DeskFace agents={props.agents} />}
+        <b>{mine ? 'You' : ROLE_NAMES.desk}</b>
         <time dateTime={at}>{dayClock(at, props.now)}</time>
       </p>
       {post.about && about ? (

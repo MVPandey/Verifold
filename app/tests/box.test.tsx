@@ -300,7 +300,7 @@ describe('the box at rest: to the desk', () => {
         restTarget(lab({ agents: [COORDINATOR, failed] }), TALK, null),
         lab({ agents: [COORDINATOR, failed] }),
       ).hint,
-      'Verifold stopped Desk, because its harness failed too often. You can start it again in the member list of the lab page.',
+      'Verifold stopped Desk, because its harness failed too often. You can start it again under Needs you.',
     );
     const missing = named('agent-4', 'Tessel', {
       desk: true,

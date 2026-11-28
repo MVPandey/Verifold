@@ -105,6 +105,16 @@
   font-size: 16px;
   color: var(--ink2);
 }
+/* A lab that ended: one line under the number line. */
+.h-ended {
+  margin: 6px 0 0;
+  font-size: 15px;
+  color: var(--ink2);
+}
+.h-ended b {
+  font-weight: 600;
+  color: var(--ink);
+}
 
 /* A section: its label at the left, its body at the right. */
 .h-sec {
@@ -124,6 +134,9 @@
 .h-label.waits {
   color: var(--turn);
 }
+.h-label.fault {
+  color: var(--bad);
+}
 .h-body > * {
   margin: 0;
 }
@@ -135,7 +148,25 @@
   padding: 24px 0;
 }
 
-/* Who asks, and when an item closes. */
+/* A face or a name that opens the agent's profile, and who asks. */
+.h-open {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.h-name {
+  font-weight: 600;
+  color: var(--ink2);
+}
+.h-name:hover,
+.h-open.h-asker:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .h-asker {
   display: inline-flex;
   align-items: center;
@@ -146,6 +177,16 @@
   font: 600 15px/1.3 var(--head);
   color: var(--ink);
   white-space: nowrap;
+}
+/* The pictures of the two roles, in the page's own colors and in no color that an agent can choose. */
+.i-role .i-role-shape {
+  fill: var(--ink);
+}
+.i-role.desk .i-role-shape {
+  fill: var(--accent);
+}
+.i-role .i-role-symbol {
+  stroke: var(--bg);
 }
 .h-when {
   display: inline-flex;
@@ -227,7 +268,9 @@
   opacity: 0.45;
   cursor: not-allowed;
 }
+/* The row's sentence is the button that opens the item. It covers the row, under who asks. */
 .h-row {
+  position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: 'who line when';
@@ -235,18 +278,15 @@
   gap: 4px 12px;
   width: 100%;
   padding: 8px 14px 8px 18px;
-  text-align: left;
   color: var(--ink);
-  border-top: 0;
-  border-right: 0;
-  border-bottom: 0;
-  cursor: pointer;
 }
 .h-row:hover {
   background: var(--raise);
 }
 .h-row .h-asker {
   grid-area: who;
+  position: relative;
+  z-index: 1;
 }
 .h-row .h-when {
   grid-area: when;
@@ -254,10 +294,55 @@
 .h-line {
   grid-area: line;
   min-width: 0;
+  padding: 0;
+  font: inherit;
+  text-align: left;
   color: var(--ink2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.h-line::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+/* An agent that Verifold stopped: a red edge where an ask has a yellow one. */
+.h-ask.h-fault {
+  border-left-color: var(--bad);
+}
+.h-fault .f-where {
+  margin: 8px 0 0;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.h-fault .linkbtn {
+  min-height: 36px;
+  margin-left: 4px;
+  padding: 6px 12px;
+  font-weight: 500;
+  color: var(--ink);
+  border: 1px solid var(--bad);
+}
+.h-fault .linkbtn:hover {
+  text-decoration: none;
+  background: var(--raise);
+}
+/* What a lab that ended needs next, and the list of what closed. */
+.h-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+}
+.h-body > .h-next {
+  margin-top: 12px;
+}
+.h-next .h-choice {
+  border-color: var(--accent);
 }
 .h-answered {
   padding: 10px 14px 10px 18px;
@@ -375,6 +460,52 @@
   margin: 2px 0;
 }
 
+/*
+ * The controls that run the lab, under the plan: the panels of the lab page's top bar, shown in the sheet as they are.
+ * There they hang from the bar. Here they stand in the sheet's column.
+ */
+.h-run .f-panel {
+  position: static;
+  width: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  overflow: visible;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+.h-run .timebox {
+  padding: 0;
+  font-size: 15px;
+}
+.h-run .f-members {
+  position: static;
+}
+.h-run .f-members > summary {
+  padding: 0;
+}
+.h-run .f-members .f-panel {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.h-run .f-panel > .i-list > .o-group {
+  background: var(--card);
+}
+.h-run .f-panel > ul > li,
+.h-run .i-list .i-row,
+.h-run .f-seats,
+.h-run .f-panel > .f-add,
+.h-run .f-panel > .f-invitation,
+.h-run .f-total {
+  padding-left: 0;
+  padding-right: 0;
+}
+/* The profile opens over the whole page and takes no room in the column. */
+.h-profile {
+  display: contents;
+}
+
 /* Today: one counted line for a line of work that changed, its links underlined, and under them from when. */
 .t-list {
   padding: 0;
@@ -394,8 +525,9 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* Who dropped a line is a button inside the sentence. Its name stands on the sentence's line. */
 .t-line .h-asker {
-  vertical-align: bottom;
+  vertical-align: middle;
 }
 .t-more.linkbtn {
   display: block;
@@ -417,7 +549,12 @@
 .w-list li + li {
   border-top: 1px solid var(--line);
 }
+/*
+ * A row of a line. The line's name is the link, and it covers the row, so a press anywhere on the row opens the line.
+ * The faces and the names stand over it and open the agents' profiles.
+ */
 .w-row {
+  position: relative;
   display: grid;
   grid-template-columns: 152px minmax(0, 1fr) auto minmax(0, 14.5rem) 8px;
   grid-template-areas: 'state name faces last go';
@@ -436,6 +573,23 @@
 }
 .w-row:hover {
   background: var(--raise);
+}
+a.w-name {
+  color: var(--ink);
+  text-decoration: none;
+}
+a.w-name::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.w-faces .h-open,
+.w-last .h-open {
+  position: relative;
+  z-index: 1;
+}
+.w-faces .h-open {
+  line-height: 0;
 }
 .w-state {
   grid-area: state;
@@ -514,7 +668,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.w-last b {
+.w-last .h-name {
+  font-weight: 400;
+  color: inherit;
+}
+/* The author of the reading that dropped a line stands out from the reading's words. */
+.w-last b,
+.w-dropped .w-last .h-name {
   font-weight: 600;
   color: var(--ink2);
 }
@@ -595,7 +755,7 @@
 }
 .l-reason .h-asker {
   margin-right: 6px;
-  vertical-align: -4px;
+  vertical-align: middle;
 }
 .l-split {
   flex: 1;

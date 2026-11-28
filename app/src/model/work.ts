@@ -217,21 +217,29 @@ export function onLine(line: Line, lab: LabView, now: Date): readonly OnLine[] {
   return team.filter((view) => onItNow(view, now)).map((view) => ({ view, live: view.in_turn }));
 }
 
-/** Return who posted last on a line and when, as "Finch, 6 min ago", or `null` for a line without a post. */
-export function lastPost(line: Line, agents: readonly AgentView[], now: Date): string | null {
+/** Who posted last on a line, and when: the row reads "Finch, 6 min ago". */
+export interface LastPost {
+  readonly author: string;
+  readonly name: string;
+  /** Such as "6 min ago". */
+  readonly ago: string;
+}
+
+/** Return who posted last on a line and when, or `null` for a line without a post. */
+export function lastPost(line: Line, agents: readonly AgentView[], now: Date): LastPost | null {
   const newest = line.threads.reduce<ThreadSummary | null>(
     (found, summary) =>
       found === null || Date.parse(summary.last_at) > Date.parse(found.last_at) ? summary : found,
     null,
   );
   if (!newest?.latest) return null;
-  return `${authorName(agents, newest.latest.author)}, ${ago(newest.last_at, now)}`;
+  const { author } = newest.latest;
+  return { author, name: authorName(agents, author), ago: ago(newest.last_at, now) };
 }
 
 /** Why a line was dropped: the retiring reading's own words, with its author and its time. */
 export interface Reason {
   readonly author: string;
-  readonly name: string;
   readonly words: string;
   readonly at: string;
 }
@@ -241,15 +249,10 @@ export interface Reason {
  * and its time. The map gives them with the branch. The board's mark at the end of words that it cut is for agents, so
  * the words end in "…" there.
  */
-export function reasonOf(line: Line, agents: readonly AgentView[]): Reason | null {
+export function reasonOf(line: Line): Reason | null {
   const reading = line.retirement;
   if (!reading) return null;
-  return {
-    author: reading.author,
-    name: authorName(agents, reading.author),
-    words: uncut(reading.text),
-    at: reading.at,
-  };
+  return { author: reading.author, words: uncut(reading.text), at: reading.at };
 }
 
 /** One row of "The work". */
@@ -258,7 +261,7 @@ export interface WorkRow {
   readonly state: WorkState;
   readonly on: readonly OnLine[];
   /** Who posted last and when. */
-  readonly last: string | null;
+  readonly last: LastPost | null;
   /** For a dropped line: why, in the words of the reading that dropped it. */
   readonly reason: Reason | null;
 }
@@ -285,7 +288,7 @@ export function theWork(facts: WorkFacts, now: Date): TheWork {
       state,
       on: onLine(line, facts.lab, now),
       last: lastPost(line, facts.lab.agents, now),
-      reason: state === 'dropped' ? reasonOf(line, facts.lab.agents) : null,
+      reason: state === 'dropped' ? reasonOf(line) : null,
     };
   });
   const quiet = rows.filter((row) => row.state === 'quiet');

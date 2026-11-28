@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 
+import type { AgentView } from '../api/types.ts';
 import { href } from '../model/route.ts';
 import { WORK_WORDS, quietWords, theWork } from '../model/work.ts';
 import type { WorkFacts, WorkRow } from '../model/work.ts';
-import { Face } from './Plan.tsx';
+import { FaceButton, NameButton } from './Plan.tsx';
 
 /** The most faces that a row shows. A count of the others follows them, such as "+2". */
 const MOST_FACES = 5;
@@ -28,7 +29,7 @@ export function Work(props: { readonly facts: WorkFacts; readonly now: Date }): 
           <ul className="w-list">
             {rows.map((row) => (
               <li key={row.line.key}>
-                <Row row={row} />
+                <Row row={row} agents={props.facts.lab.agents} />
               </li>
             ))}
             {unfolded || work.quiet.length === 0 ? null : (
@@ -62,33 +63,41 @@ export function State(props: { readonly word: string }): ReactElement {
 /**
  * One line of work: its state, its name on one line, the faces of the agents on it, and at the right who posted
  * last and when. A dropped line has at the right the words of the reading that dropped it, as its author's. A press
- * opens the line on the same page, or the thread of a line of one thread.
+ * on the row opens the line on the same page, or the thread of a line of one thread. A press on a face or a name
+ * opens that agent's profile: the line's name is the link, and it covers the row under the faces and names.
  */
-function Row(props: { readonly row: WorkRow }): ReactElement {
-  const { row } = props;
+function Row(props: {
+  readonly row: WorkRow;
+  readonly agents: readonly AgentView[];
+}): ReactElement {
+  const { row, agents } = props;
   const faces = row.on.slice(0, MOST_FACES);
   const more = row.on.length - faces.length;
   return (
-    <a className={`w-row w-${row.state}`} href={href(row.line.to)}>
+    <div className={`w-row w-${row.state}`}>
       <State word={WORK_WORDS[row.state]} />
-      <span className="w-name">{row.line.name}</span>
+      <a className="w-name" href={href(row.line.to)}>
+        {row.line.name}
+      </a>
       <span className="w-faces">
         {faces.map((face) => (
-          <Face key={face.view.agent.id} view={face.view} size={24} live={face.live} />
+          <FaceButton key={face.view.agent.id} view={face.view} size={24} live={face.live} />
         ))}
         {more > 0 ? <span className="w-more">+{more}</span> : null}
       </span>
       <span className="w-last">
         {row.reason ? (
           <>
-            <b>{row.reason.name}</b>: {row.reason.words}
+            <NameButton agents={agents} id={row.reason.author} />: {row.reason.words}
           </>
-        ) : (
-          row.last
-        )}
+        ) : row.last ? (
+          <>
+            <NameButton agents={agents} id={row.last.author} />, {row.last.ago}
+          </>
+        ) : null}
       </span>
       <i className="w-go" aria-hidden="true" />
-    </a>
+    </div>
   );
 }
 

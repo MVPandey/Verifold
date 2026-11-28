@@ -1,16 +1,8 @@
-import type {
-  AgentView,
-  BudgetLine,
-  HeadlineView,
-  LabView,
-  Missed,
-  Post,
-  PostView,
-} from '../api/types.ts';
+import type { AgentView, HeadlineView, LabView, Missed, Post, PostView } from '../api/types.ts';
 import { counted } from './agents.ts';
 import { shownValue } from './dashboard.ts';
-import { ago, duration, minutesBetween, money } from './format.ts';
-import { halted } from './limits.ts';
+import { ago, duration, minutesBetween } from './format.ts';
+import { LIMIT_NAMES, halted } from './limits.ts';
 import { orderNeeds } from './needs.ts';
 import { harnessRequest } from './posts.ts';
 
@@ -115,6 +107,63 @@ export function asked(at: string, now: Date): string {
 /** Return whether the lab has ended: it is closed, out of time, or at its budget or its disk limit. */
 export function ended(lab: LabView): boolean {
   return lab.state === 'closed' || halted(lab);
+}
+
+/**
+ * Return what follows "The lab has ended." under the number line, or `null` while the lab runs: why it ended, in the
+ * product's terms, and how long it ran. Each reason that holds is said, in this order: the agents closed it, it is out
+ * of time, it reached its budget or its disk limit.
+ *
+ * A stop of the person sets the lab's time to end at once, so a lab that the person stopped is out of time too. The
+ * lab view does not say who set the end, so the line does not say that the person stopped it. Only a lab that is out
+ * of time has an end time, so only its line says how long it ran. Any other says when it began.
+ */
+export function endedLine(lab: LabView, now: Date): string | null {
+  if (!ended(lab)) return null;
+  const why = [
+    lab.state === 'closed' ? 'The agents closed it.' : null,
+    lab.out_of_time ? 'It is out of time.' : null,
+    lab.limit ? `It reached its ${LIMIT_NAMES[lab.limit]}.` : null,
+  ].filter((part) => part !== null);
+  const ran =
+    lab.out_of_time && lab.ends_at
+      ? `It ran for ${duration(minutesBetween(lab.opened_at, new Date(lab.ends_at)))}.`
+      : `It began ${ago(lab.opened_at, now)}.`;
+  return [...why, ran].join(' ');
+}
+
+/** A control that a lab that ended needs before its agents go on: more time, a higher budget, or a higher disk limit. */
+export type NextStep = 'time' | 'budget' | 'disk';
+
+/** The words of the button that opens each control. */
+export const NEXT_WORDS = {
+  time: 'Give it more time',
+  budget: 'Raise the budget',
+  disk: 'Raise the disk limit',
+} as const satisfies Record<NextStep, string>;
+
+/**
+ * Return the controls that a lab that ended needs before its agents go on, or none while it runs. A lab that its
+ * agents closed needs none: a message of the person to the lab opens it again, and the box at the foot says so.
+ */
+export function nextSteps(lab: LabView): readonly NextStep[] {
+  const steps: readonly (NextStep | null)[] = [
+    lab.out_of_time ? 'time' : null,
+    lab.limit === 'tokens' || lab.limit === 'dollars' ? 'budget' : null,
+    lab.limit === 'disk' ? 'disk' : null,
+  ];
+  return steps.filter((step) => step !== null);
+}
+
+/**
+ * Return the agents that Verifold stopped because their harnesses failed too often, and that have not started since.
+ * The person can start each one again. An agent that left is none of them.
+ *
+ * The view does not say when Verifold stopped an agent: the time of its activity is the server's start after a
+ * restart. So "Needs you" says no time for them.
+ */
+export function stoppedAgents<T extends AgentView>(agents: readonly T[]): readonly T[] {
+  return agents.filter((view) => view.stopped && view.left === null);
 }
 
 /** Return the lab's age for the top, as "16 h 7 min in", or "ended". */
@@ -257,22 +306,4 @@ export function soFarLine(lab: LabView, now: Date): string {
   const agents = counted(lab.agents).length;
   const spent = lab.budget.spent_tokens;
   return `${run}, ${agents} ${agents === 1 ? 'agent' : 'agents'}, ${tokenCount(spent)} ${spent === 1 ? 'token' : 'tokens'}.`;
-}
-
-/**
- * Return what the lab spent against its budget, as "Spent 2.3 billion of 5 billion tokens and $3.40 of $50.", or
- * `null` when it has no budget and no harness reported a cost. The tokens without a budget are in `soFarLine`.
- */
-export function spentWords(budget: BudgetLine): string | null {
-  const parts = [
-    budget.tokens === null
-      ? null
-      : `${tokenCount(budget.spent_tokens)} of ${tokenCount(budget.tokens)} tokens`,
-    budget.dollars === null
-      ? budget.spent_dollars > 0
-        ? money(budget.spent_dollars)
-        : null
-      : `${money(budget.spent_dollars)} of ${money(budget.dollars)}`,
-  ].filter((part) => part !== null);
-  return parts.length > 0 ? `Spent ${parts.join(' and ')}.` : null;
 }
