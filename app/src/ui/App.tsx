@@ -4,6 +4,7 @@ import type { ReactElement } from 'react';
 import type { Api } from '../api/client.ts';
 import { useLab, useNow, useRoute } from './hooks.ts';
 import { FilePage } from './FilePage.tsx';
+import { Home } from './Home.tsx';
 import { LabPage } from './LabPage.tsx';
 import { Manifold } from './Manifold.tsx';
 import { NeedsPage } from './NeedsPage.tsx';
@@ -52,6 +53,19 @@ export function App(props: { readonly api: Api; readonly token: string }): React
     );
   }
   const shared = { api: props.api, data: { ...data, lab: data.lab }, now };
+  if (route.page === 'home') {
+    // The new first screen has its own top, so it shows without the top bar of the other pages.
+    return (
+      <Profiles value={profiles}>
+        {data.error ? (
+          <p className="banner" role="alert">
+            {data.error}
+          </p>
+        ) : null}
+        <Home {...shared} />
+      </Profiles>
+    );
+  }
   const onWall =
     route.page === 'lab' ||
     route.page === 'thread' ||
