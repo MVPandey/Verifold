@@ -1,5 +1,6 @@
-import type { AgentView, DeskAction, DeskView, PostView } from '../api/types.ts';
+import type { AgentView, DeskAction, DeskView, Milestones, PostView } from '../api/types.ts';
 import { authorName } from './agents.ts';
+import { shownValue } from './dashboard.ts';
 import { clock } from './format.ts';
 
 export { NO_DESK } from '../api/client.ts';
@@ -49,6 +50,10 @@ export function actionLine(action: DeskAction, agents: readonly AgentView[]): st
         : 'Set the lab’s time';
     case 'budget':
       return `Set the budget to ${budgetWords(action)}`;
+    case 'milestones':
+      return action.milestones
+        ? `Set the milestones of the headline number for you: ${milestoneWords(action.milestones)}`
+        : 'Took back the milestones of the headline number for you';
     case 'interrupt':
       return `Ended the turn of ${action.agent ? authorName(agents, action.agent) : 'an agent'}, so it reads its news now`;
     case 'allowance':
@@ -110,6 +115,13 @@ export function deed(
       };
     case 'budget':
       return { words: `set the budget to ${budgetWords(action)}`, place: null };
+    case 'milestones':
+      return {
+        words: action.milestones
+          ? `set the milestones of the headline number for you: ${milestoneWords(action.milestones)}`
+          : 'took back the milestones of the headline number for you',
+        place: null,
+      };
     case 'interrupt':
       return {
         words: `ended the turn of ${action.agent ? authorName(agents, action.agent) : 'an agent'}, so it reads its news now`,
@@ -118,6 +130,10 @@ export function deed(
     case 'allowance':
       return { words: 'drafted an allowance for you. It starts when you confirm it.', place: null };
   }
+}
+
+function milestoneWords(milestones: Milestones): string {
+  return milestones.values.map((value) => shownValue({ value, unit: milestones.unit })).join(', ');
 }
 
 function budgetWords(action: DeskAction): string {

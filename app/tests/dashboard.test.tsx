@@ -18,11 +18,14 @@ import type {
 import {
   FRAME_PATH,
   FRAME_SANDBOX,
+  MILESTONES_FORM,
   budgetStat,
   bylineParts,
   headlineMark,
   measureParts,
   measureValue,
+  milestoneValues,
+  milestonesLine,
   namedLine,
   rerunMark,
   sendPage,
@@ -394,6 +397,101 @@ describe('the Dashboard tab', () => {
       namedLine(byCoordinator, agents, now),
       `Finch, the coordinator, named it ${clock('2026-11-06T14:20:00Z')}. Why: The person asked for the account.`,
     );
+    const desk = [...agents, agentView('agent-4', { desk: true })];
+    assert.equal(
+      namedLine(headline({ named_by: 'agent-4' }), desk, now),
+      `Agent 4, the desk, named it for you ${clock('2026-11-06T14:20:00Z')}.`,
+    );
+  });
+
+  it('reads the milestones that the person writes as plain numbers, and nothing else', () => {
+    assert.deepEqual(milestoneValues('1000, 10000, 100000, 1000000'), [
+      '1000',
+      '10000',
+      '100000',
+      '1000000',
+    ]);
+    assert.deepEqual(milestoneValues('1,000, 10,000 1,000,000'), ['1000', '10000', '1000000']);
+    assert.deepEqual(milestoneValues('1000,10000;100000'), ['1000', '10000', '100000']);
+    assert.deepEqual(milestoneValues(' 500  200 100.5 '), ['500', '200', '100.5']);
+    assert.deepEqual(milestoneValues('-50, 0, 25.5'), ['-50', '0', '25.5']);
+    // The order is the person's: the server refuses a list that does not go one way.
+    assert.deepEqual(milestoneValues('10000, 1000'), ['10000', '1000']);
+    for (const text of [
+      '',
+      ' , ',
+      '$1,000',
+      '1k',
+      '1e3',
+      'a thousand',
+      '1000,100,10',
+      '1.000.000',
+    ]) {
+      assert.equal(milestoneValues(text), null, text);
+    }
+  });
+
+  it('says the person’s milestones and the next one, as the server counted it', () => {
+    const stated = { values: ['1000', '10000', '100000'], unit: '$' };
+    assert.equal(milestonesLine(headline()), null);
+    assert.equal(
+      milestonesLine(headline({ milestones: stated, reached: 0, next_milestone: 0 })),
+      'Your milestones: $1000, $10000, $100000. Next: $1000.',
+    );
+    assert.equal(
+      milestonesLine(headline({ milestones: stated, reached: 3, next_milestone: null })),
+      'Your milestones: $1000, $10000, $100000. The newest measure reached all of them.',
+    );
+    // Nothing counted, such as for a newest measure in another unit: the line says the milestones alone.
+    assert.equal(
+      milestonesLine(headline({ milestones: stated, reached: null, next_milestone: null })),
+      'Your milestones: $1000, $10000, $100000.',
+    );
+    assert.equal(
+      milestonesLine(
+        headline({ milestones: { values: ['200', '100'], unit: 'ms' }, next_milestone: 1 }),
+      ),
+      'Your milestones: 200 ms, 100 ms. Next: 100 ms.',
+    );
+  });
+
+  it('offers the field of milestones beside the label that stands, with the unit that the person sees', () => {
+    const none = renderToStaticMarkup(
+      <DashboardTab api={api} lab={lab({ dashboard: null })} now={now} reload={() => undefined} />,
+    );
+    assert.doesNotMatch(none, /Milestones|Set them/);
+    const fresh = renderToStaticMarkup(
+      <DashboardTab
+        api={api}
+        lab={lab({ dashboard: null, headline_number: headline() })}
+        now={now}
+        reload={() => undefined}
+      />,
+    );
+    assert.match(fresh, /No milestones yet\./);
+    assert.match(fresh, /<label for="[^"]+">Milestones<\/label>/);
+    assert.match(fresh, /class="d-unit"[^>]*value="\$"/);
+    assert.match(fresh, /Set them/);
+    assert.doesNotMatch(fresh, /Take them back/);
+    const stated = renderToStaticMarkup(
+      <DashboardTab
+        api={api}
+        lab={lab({
+          dashboard: null,
+          headline_number: headline({
+            milestones: { values: ['1000', '10000'], unit: 'USD' },
+            reached: 0,
+            next_milestone: 0,
+          }),
+        })}
+        now={now}
+        reload={() => undefined}
+      />,
+    );
+    assert.match(stated, /Your milestones: 1000 USD, 10000 USD\. Next: 1000 USD\./);
+    assert.match(stated, /class="d-unit"[^>]*value="USD"/);
+    assert.match(stated, /Take them back/);
+    assert.match(MILESTONES_FORM, /^Write the milestones as numbers/);
   });
 });
 

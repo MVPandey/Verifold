@@ -51,6 +51,24 @@ describe('the API client', () => {
     assert.equal(read?.init.method, 'GET');
   });
 
+  it('names the headline number, and states its milestones or takes them back', async () => {
+    const server = serverThatAnswers(200, '{}');
+    const api = createApi('secret', server.fetcher);
+
+    await api.nameHeadline('Account value');
+    await api.setMilestones({ values: ['1000', '10000'], unit: 'USD' });
+    await api.setMilestones(null);
+
+    assert.deepEqual(
+      server.calls.map((call) => [call.input, call.init.body]),
+      [
+        ['/api/headline', '{"label":"Account value"}'],
+        ['/api/headline/milestones', '{"milestones":{"values":["1000","10000"],"unit":"USD"}}'],
+        ['/api/headline/milestones', '{"milestones":null}'],
+      ],
+    );
+  });
+
   it('reads the norms and saves one file by its name', async () => {
     const server = serverThatAnswers(200, '{"files": [], "told": "p-4"}');
     const api = createApi('secret', server.fetcher);

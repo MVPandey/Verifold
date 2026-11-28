@@ -740,12 +740,22 @@ export interface MeasureView {
   readonly standing: Standing;
 }
 
+/**
+ * The person's milestones for the headline number: the values that the person aims at, in the order that the number
+ * reaches them, in one unit. Two or more go one way: each one above the one before it, or each one below it.
+ */
+export interface Milestones {
+  /** Each value as an exact decimal string, in the person's order. */
+  readonly values: readonly string[];
+  readonly unit: string;
+}
+
 /** The lab's headline number: its label, who named it, and the newest measure with that label, or `null`. */
 export interface HeadlineView {
   readonly label: string;
-  /** The post that named the label. */
+  /** The post that named the label. With the person's milestones, the post that stated them. */
   readonly post: string;
-  /** The person, or the agent that held the coordinator seat. */
+  /** The person, the desk for the person, or the agent that held the coordinator seat. */
   readonly named_by: string;
   readonly named_at: string;
   /** The coordinator's one line of why. Empty for the person's naming. */
@@ -761,6 +771,23 @@ export interface HeadlineView {
    * server sends none.
    */
   readonly change?: string | null;
+  /**
+   * The person's milestones for the label, or `null` while the person stated none. A naming of another label ends
+   * them. An older server sends none.
+   */
+  readonly milestones?: Milestones | null;
+  /**
+   * How many milestones `measure` reached, counted from the first: its value is at each one, or beyond it in the
+   * direction of the milestones. One milestone rises when `first` is at it or below it. `null` while nothing is
+   * counted: no milestones, no measure, `measure` in another unit than the milestones, or one milestone with no
+   * `first` in its unit.
+   */
+  readonly reached?: number | null;
+  /**
+   * The index in `milestones.values` of the next milestone, the first one that `measure` has not reached. `null`
+   * when every milestone is reached, and while nothing is counted.
+   */
+  readonly next_milestone?: number | null;
 }
 
 /** The version of the dashboard that stands: its post, its page's path, its author, when it came, and its size. */
@@ -1367,6 +1394,8 @@ export type Post =
       /** The label of the lab's headline number from now on. An empty label takes it back. */
       readonly kind: 'headline_number';
       readonly label: string;
+      /** The person's milestones that the naming states. Absent from every other naming. */
+      readonly milestones?: Milestones | null;
     })
   | (PostBase & {
       /** One version of the lab's dashboard: the page that `evidence` pins, with its size in bytes. */
@@ -1635,7 +1664,15 @@ export interface SpareSeats {
 
 /** What the desk did on the person's word. */
 export type DeskDeed =
-  'post' | 'round' | 'question' | 'deliverable' | 'time' | 'budget' | 'interrupt' | 'allowance';
+  | 'post'
+  | 'round'
+  | 'question'
+  | 'deliverable'
+  | 'time'
+  | 'budget'
+  | 'milestones'
+  | 'interrupt'
+  | 'allowance';
 
 /** One action of the desk, with the person's post in the desk chat that it rests on. */
 export interface DeskAction {
@@ -1657,6 +1694,8 @@ export interface DeskAction {
   readonly dollars?: number | null;
   /** For a draft of an allowance: its ID. The draft allows nothing until the person confirms it. */
   readonly allowance?: string | null;
+  /** For the milestones of the headline number: the ones that the desk stated, `null` when it took them back. */
+  readonly milestones?: Milestones | null;
 }
 
 /** What the panel for the desk shows: the desk, the desk chat, and what the desk did on the person's word. */

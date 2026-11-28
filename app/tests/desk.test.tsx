@@ -89,6 +89,8 @@ describe('the desk', () => {
       action('interrupt', { agent: 'agent-2' }),
       action('budget', { tokens: 2_000_000, dollars: 40 }),
       action('budget', { tokens: null, dollars: 12.5 }),
+      action('milestones', { milestones: { values: ['1000', '10000.5'], unit: '$' } }),
+      action('milestones', { milestones: null }),
     ].map((item) => actionLine(item, AGENTS));
 
     assert.deepEqual(lines, [
@@ -101,6 +103,8 @@ describe('the desk', () => {
       'Ended the turn of Agent 2, so it reads its news now',
       'Set the budget to 2,000,000 tokens and $40',
       'Set the budget to $12.5',
+      'Set the milestones of the headline number for you: $1000, $10000.50',
+      'Took back the milestones of the headline number for you',
     ]);
     assert.ok(
       actionLine(action('time', { ends_at: NOW.toISOString() }), AGENTS).startsWith(

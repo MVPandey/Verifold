@@ -5083,6 +5083,12 @@ button.v-count:hover {
   color: var(--ink);
   font: inherit;
 }
+.d-choice-row input.d-unit {
+  flex: 0 1 90px;
+}
+.d-choice p.d-milestones {
+  margin-top: 18px;
+}
 @media (max-width: 1000px) {
   .d-tabs,
   .d-board {
