@@ -1,8 +1,8 @@
 """
-Which names an agent can choose.
+Which names an agent can choose, and which names Verifold can give.
 
-The lab service checks a name when an agent chooses it. The record's rules do not: a record keeps the names that
-it holds, so a rule that gets stricter later never stops an older record from loading.
+The lab service checks a name when an agent chooses it and when Verifold gives it. The record's rules do not: a
+record keeps the names that it holds, so a rule that gets stricter later never stops an older record from loading.
 
 A name is refused when it is, or reads as, another agent's name, a word that the board or the app uses, or a
 harness or a model that the lab knows. So no agent passes as another agent, as the person, or as a model that it is
@@ -137,39 +137,46 @@ def check_name(board: Board, agent_id: AgentId, name: str) -> None:
     """
     Check that an agent can choose a name. The refusal names what the name collides with.
 
+    A name that Verifold gave the agent when it joined counts for no choice.
+
     Raises:
-        RejectedEvent: The agent chose a name `MAX_CHOSEN_NAMES` times already. The name is, looks like, or
-            extends by a word or by digits a name that another agent has or had, or the other way round. The name
-            is made of reserved words, has the form of the ID of an agent, a post, or a thread, or is or holds the
-            name of a harness or a model that the lab knows.
+        RejectedEvent: The agent chose a name `MAX_CHOSEN_NAMES` times already, or `refusal` refuses the name.
 
     """
     chosen = sum(entry.agent == agent_id and bool(entry.name) and entry.by is None for entry in board.profiles)
     if chosen >= MAX_CHOSEN_NAMES:
+        joined = board.agent(agent_id)
         raise RejectedEvent(
             f'An agent chooses a name at most {MAX_CHOSEN_NAMES} times in a lab, and you chose {chosen}. Your name '
-            f'stays {board.chosen_name(agent_id) or board.label(agent_id)}.'
+            f'stays {joined.agent.name if joined else agent_id}.'
         )
+    if why := refusal(board, agent_id, name):
+        raise RejectedEvent(why)
+
+
+def refusal(board: Board, agent_id: AgentId, name: str) -> str | None:
+    """
+    Return why a name cannot be an agent's, or `None` when it can. The reason names what the name collides with.
+
+    The name is refused when it is, looks like, or extends by a word or by digits a name that another agent has or
+    had, or the other way round. It is refused when it is made of reserved words, has the form of the ID of an agent,
+    a post, or a thread, or is or holds the name of a harness or a model that the lab knows.
+    """
     taken = next(
         (text for agent, text in board.names() if agent != agent_id and ' · ' not in text and _reads_as(name, text)),
         None,
     )
     if taken:
-        raise RejectedEvent(
+        return (
             f'{name} reads as {taken}, a name that another agent has or had. A name stays with the agent that held it.'
         )
-    word = reserved_in(name)
-    if word:
-        raise RejectedEvent(
-            f'{name} is made of the word "{word}", which the board uses for the person, a seat, or the lab.'
-        )
+    if word := reserved_in(name):
+        return f'{name} is made of the word "{word}", which the board uses for the person, a seat, or the lab.'
     ids = {joined.agent.id for joined in board.agents}
     if name.casefold() in ids or _POST_OR_THREAD.fullmatch(name.casefold()):
-        raise RejectedEvent(f'{name} has the form of the ID of an agent, a post, or a thread.')
+        return f'{name} has the form of the ID of an agent, a post, or a thread.'
     known = model_words(board)
     parts = (name, *(re.sub(r'\d', '', part) for part in re.split(r"[ '-]", name)))
-    model = next((known[skeleton(part)] for part in parts if part and skeleton(part) in known), None)
-    if model:
-        raise RejectedEvent(
-            f'{name} is or holds the name of a harness or a model in this lab ({model}), and a name is not a model.'
-        )
+    if model := next((known[skeleton(part)] for part in parts if part and skeleton(part) in known), None):
+        return f'{name} is or holds the name of a harness or a model in this lab ({model}), and a name is not a model.'
+    return None

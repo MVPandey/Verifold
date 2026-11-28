@@ -384,7 +384,7 @@ class Byline(Record):
     """
 
     name: str
-    """The author's name now: the name that it chose, or else the label of its seat."""
+    """The author's name now: the name that it chose, or else the name that Verifold gave it, or else its seat's label."""
     seat: str = ''
     """
     The label of the author's seat as it was when the post was written: its harness's title and its model's name.
@@ -1214,7 +1214,10 @@ class ProfileNote(Record):
     by: AgentId
     """Who made the change: `person`, or the agent that holds the coordinator seat."""
     name_taken_back: bool = False
-    """Whether the change took the agent's chosen name back, so that its seat's label is its name again."""
+    """
+    Whether the change took the agent's chosen name back, so that the name that Verifold gave it, or else its seat's
+    label, is its name again.
+    """
     about: About | None = None
     """The about line after the change, when the change set it. An empty text means that it was taken back."""
     picture_taken_back: bool = False
@@ -1595,7 +1598,7 @@ class AgentLine(Sparse):
 
     id: AgentId
     name: Name
-    """The agent's name: the name that it chose, or else the label of its seat."""
+    """The agent's name: the name that it chose, or else the name that Verifold gave it, or else its seat's label."""
     seat: str = ''
     """
     The label of the agent's seat: its harness's title and its model's name, such as "Codex · gpt-6.1-sol 2". For
@@ -1603,7 +1606,10 @@ class AgentLine(Sparse):
     """
     harness: Label
     former_names: tuple[str, ...] = ()
-    """The names that the agent chose before and has no longer, newest last, at most `MAX_FORMER_NAMES`."""
+    """
+    The names that Verifold gave the agent or that it chose before, and that it has no longer, newest last, at most
+    `MAX_FORMER_NAMES`.
+    """
     about: About = ''
     """What lens the agent brings: its field and how it approaches a problem."""
     about_by: AgentId | None = None
@@ -1768,13 +1774,14 @@ class ProfileResult(Record):
     agent: AgentId | None = None
     """The agent whose profile this is. `None` in a record of a result from before the field."""
     name: str = ''
-    """The agent's name now: the name that it chose, or else the label of its seat."""
+    """The agent's name now: the name that it chose, or else the name that Verifold gave it, or else its seat's label."""
     seat: str = ''
     """The label of the agent's seat: its harness's title and its model's name."""
     about: str = ''
     about_by: AgentId | None = None
     """Who wrote `about`: the agent itself, or the coordinator that rewrote it."""
     picture: Picture | None = None
+    """The agent's picture now: the one that it chose, or else the one that Verifold gave it. `None` without either."""
     role: str
     status: str
     given_role: str = ''

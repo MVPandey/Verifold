@@ -58,11 +58,14 @@ def check_agent(board: Board, agent: Agent) -> None:
     Check that an agent can join the board.
 
     Raises:
-        RejectedEvent: The ID is taken or reserved, or the recruiter is not in the lab.
+        RejectedEvent: The ID is taken or reserved, the recruiter is not in the lab, or another agent has or had
+            the name that Verifold gave the agent.
 
     """
     if agent.id in (PERSON, UNSIGNED) or board.agent(agent.id):
         raise RejectedEvent(f'The agent ID {agent.id} is taken. Choose another ID.')
+    if agent.given_name and _held_by_another(board, agent.id, agent.given_name):
+        raise RejectedEvent(f'Another agent has or had the name {agent.given_name}.')
     if agent.recruited_by:
         _check_member(board, agent.recruited_by)
     if agent.checks and not board.post(agent.checks):

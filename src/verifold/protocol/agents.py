@@ -70,7 +70,7 @@ _CHOSEN = re.compile(r"[A-Za-z0-9]+(?:[ '-][A-Za-z0-9]+)*")
 
 
 def _chosen(name: str) -> str:
-    # An empty name takes the chosen name back, so the seat's label is the name again.
+    # An empty name takes the chosen name back, so the given name, or else the seat's label, is the name again.
     if not name:
         return name
     if not MIN_CHOSEN_NAME <= len(name) <= MAX_CHOSEN_NAME:
@@ -138,9 +138,21 @@ class Agent(Record):
     id: AgentId
     name: Name
     """
-    Verifold builds it from the harness's title and the model's name, such as "Codex · gpt-6.1-sol", with a number
-    when another agent has the same. An older record holds a name such as "Agent 3", and an invited agent has the
-    name that the person gave it.
+    The label of the agent's seat. Verifold builds it from the harness's title and the model's name, such as
+    "Codex · gpt-6.1-sol", with a number when another agent has the same. An older record holds a label such as
+    "Agent 3", and an invited agent has the name that the person gave it. On the board, `name` is the agent's name
+    now: the name that it chose, or else `given_name`, or else this label.
+    """
+    given_name: ChosenName | None = Field(default=None, exclude_if=unset)
+    """
+    The name that Verifold gave the agent from its fixed list when the agent joined. The agent did not choose it,
+    and it stays the agent's own for ever. `None` for an invited agent that has the person's name, in a lab where no
+    name of the list was free, and in a record from before this field.
+    """
+    given_picture: Picture | None = Field(default=None, exclude_if=unset)
+    """
+    The picture that Verifold gave the agent when it joined. A picture that the agent chooses shows in its place.
+    `None` in a record from before this field.
     """
     harness: Label
     model: ModelSpec

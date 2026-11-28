@@ -112,6 +112,7 @@ from verifold.society.dashboards import DASHBOARD_TITLE, check_page_held, dashbo
 from verifold.society.deliverables import accepted, check_decidable, live, offers_title, told_at
 from verifold.society.errors import RejectedEvent
 from verifold.society.fold import apply, fold
+from verifold.society.given import name_for, picture_for
 from verifold.society.ideas import check_rests_on, next_branch
 from verifold.society.labels import awaits_model, is_numbered, label, plain
 from verifold.society.lifecycle import utc
@@ -263,6 +264,8 @@ class Lab:
         given: tuple[str, AgentId] | None = None,
         desk: bool = False,
         acting: bool = False,
+        give_name: bool = False,
+        give_picture: bool = False,
     ) -> AgentJoined:
         """
         Add an agent to the lab.
@@ -274,6 +277,9 @@ class Lab:
         yes to the request that asked for it. `given` is a role for the seat and the coordinator that gives it:
         the record keeps it as the coordinator's word, in the same step.
 
+        With `give_name` and `give_picture`, Verifold gives the agent a name from its list and a picture, as
+        `society.given` says, from the board that the agent joins. The record keeps them with the agent.
+
         Raises:
             RejectedEvent: The agent is a checker for one post. Only a record from before agents took reruns holds
                 such agents.
@@ -281,7 +287,20 @@ class Lab:
         """
         if agent.checks:
             raise RejectedEvent('No agent joins a lab as the checker of one post. An agent of the lab takes a rerun.')
-        builds: list[Build] = [*first, lambda _, seq, at: AgentJoined(seq=seq, at=at, agent=agent)]
+
+        def joined(board: Board, seq: int, at: datetime) -> AgentJoined:
+            entry = AgentJoined(seq=seq, at=at, agent=agent)
+            if not (give_name or give_picture):
+                return entry
+            # The lists look at the board with the agent on it, so that its own harness and model count too.
+            seen = apply(board, entry)
+            name = name_for(seen, agent.id) if give_name else agent.given_name
+            picture = picture_for(seen, agent.id) if give_picture else agent.given_picture
+            return entry.model_copy(
+                update={'agent': agent.model_copy(update={'given_name': name, 'given_picture': picture})}
+            )
+
+        builds: list[Build] = [*first, joined]
         if desk:
             builds.append(lambda _, seq, at: DeskSet(seq=seq, at=at, agent=agent.id))
             if not self._board.desk_chat:
@@ -303,11 +322,11 @@ class Lab:
         """
         Record the name of the model that an agent's harness reported, and return the agent's name after it.
 
-        Only a name that Verifold built before the harness named the model changes: one that says "default model",
-        or one that holds the ID of the model that the person chose. Only this agent's name changes. The new name
-        keeps clear of every name that an agent of the lab has or had, so a name in an older post never becomes
-        the name of another agent. A number, once given, stays with its agent, so numbers can be out of the order
-        that the agents joined.
+        Only a seat's label that Verifold built before the harness named the model changes: one that says "default
+        model", or one that holds the ID of the model that the person chose. Only this agent's label changes, and
+        its name changes with it only while the label is its name. The new label keeps clear of every name that an
+        agent of the lab has or had, so a name in an older post never becomes the name of another agent. A number,
+        once given, stays with its agent, so numbers can be out of the order that the agents joined.
         """
         joined = self._board.agent(agent_id)
         if joined is None or not one_line(model):
@@ -893,10 +912,12 @@ class Lab:
         """
         board = self._board
         now_role, now_status = board.profile(agent_id)
+        # A name that the agent has now, also one that Verifold or the person gave it, records nothing.
+        chosen, joined = board.chosen_name(agent_id), board.agent(agent_id)
         fresh = {
             'role': None if role == now_role else role,
             'status': None if status == now_status else status,
-            'name': None if name == board.chosen_name(agent_id) else name,
+            'name': None if name in (chosen, chosen or (joined.agent.name if joined else '')) else name,
             'about': None if about == board.about(agent_id) else about,
             'picture': None if picture == board.picture(agent_id) else picture,
         }

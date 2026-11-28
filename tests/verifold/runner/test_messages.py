@@ -4,6 +4,7 @@ from pathlib import Path
 from builders import START, RecordBuilder, lab
 
 from verifold.app import NORMS_TEMPLATE
+from verifold.protocol.agents import Picture
 from verifold.protocol.events import BudgetSet, LimitReached, TurnEnded
 from verifold.protocol.posts import Branch, FileEvidence, Idea, Message, Reading, Result, RuledOut
 from verifold.protocol.settings import AtTimeLimit
@@ -12,6 +13,7 @@ from verifold.protocol.usage import Usage
 from verifold.runner.messages import (
     DOORBELL,
     FRESH,
+    GIVEN,
     ON_CALL,
     RESTARTED,
     back_message,
@@ -45,6 +47,27 @@ def test_the_start_message_gives_the_question_the_agent_its_peers_and_the_norms(
         'Thread t-1 on the board holds this question.',
         "/lab/.verifold/LAB.md holds the lab's norms, which the person sets and can change while the lab runs.",
     ]
+
+
+def test_the_start_message_names_the_agent_and_its_peers_by_the_names_that_verifold_gave_and_says_so() -> None:
+    picture = Picture(shape='hex', color='#f08c3a', symbol='orbit')
+    record = RecordBuilder().join('agent-1', name='Codex · gpt-6', given_name='Alder', given_picture=picture)
+    board = record.join('agent-2', given_name='Birch').join('agent-3', name='Reader', harness='guest').board()
+
+    first, second, third = (start_message(board, entry.agent, Path('LAB.md')) for entry in board.agents)
+
+    assert first.splitlines()[2:4] == [
+        f'You are Alder (agent-1) in a Verifold lab. {SAME_MOMENT}: Birch (agent-2, fake).',
+        BOARD,
+    ]
+    assert first.splitlines()[4] == GIVEN.format(name='Alder', picture=' and a picture')
+    assert first.splitlines()[4] == (
+        'Verifold gave you the name Alder and a picture from its lists when you joined. A name or a picture that you '
+        'set with `profile` shows in its place, and Alder stays a name of yours.'
+    )
+    # Without a given picture the line names only the name, and an agent with the person's name has no such line.
+    assert GIVEN.format(name='Birch', picture='') in second
+    assert 'Verifold gave you' not in third
 
 
 def test_the_start_message_states_the_role_that_the_person_gave_and_the_seat_as_facts() -> None:
@@ -325,7 +348,8 @@ def test_the_lab_norms_hold_the_goal_the_obstacle_the_seats_and_the_name() -> No
         'The agents choose the ideas. The coordinator steers the mix and the pace.',
         'While the seat is free and open, an agent that wants this work can take it.',
         'An agent on call works only when it is asked.',
-        'Choose a name, a picture, and an about line of one or two sentences that says the lens you bring',
+        'You have a name and a picture from the moment you join, and you may choose others.',
+        'Write an about line of one or two sentences that says the lens you bring',
         'It is a way to work, not a character to play.',
     ):
         assert norm in NORMS_TEMPLATE

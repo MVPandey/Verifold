@@ -131,7 +131,11 @@ def apply(board: Board, event: Event) -> Board:  # noqa: PLR0911, PLR0912, PLR09
         case AgentJoined(agent=agent):
             check_agent(board, agent)
             labels = (*board.labels, (event.seq, agent.id, agent.name))
-            return replace(board, seq=event.seq, agents=(*board.agents, event), labels=labels)
+            # A name that Verifold gave the agent is its name from the start, and the seat's label stays a fact.
+            if agent.given_name:
+                agent = agent.model_copy(update={'name': agent.given_name})
+            agents = (*board.agents, event.model_copy(update={'agent': agent}))
+            return replace(board, seq=event.seq, agents=agents, labels=labels)
         case AgentNamed():
             return _named(board, event)
         case OnCallSet():
@@ -310,20 +314,22 @@ def _allowances(  # noqa: PLR0911
 
 def _named(board: Board, event: AgentNamed) -> Board:
     # The seat has its new label from here on, and the board keeps the label from before. The label is the agent's
-    # name unless the agent chose one.
+    # name unless the agent chose one or Verifold gave it one.
     check_named(board, event)
     labels = (*board.labels, (event.seq, event.agent, event.name))
-    agents = board.agents if board.chosen_name(event.agent) else _with_name(board, event.agent, event.name)
+    named = board.chosen_name(event.agent) or board.given_name(event.agent)
+    agents = board.agents if named else _with_name(board, event.agent, event.name)
     return replace(board, seq=event.seq, agents=agents, labels=labels)
 
 
 def _profiled(board: Board, event: ProfileSet) -> Board:
-    # A name that the agent chose is its name from here on. An empty name takes the chosen name back, so the seat's
-    # label is the name again. The profile events keep every name that the agent chose.
+    # A name that the agent chose is its name from here on. An empty name takes the chosen name back, so the name
+    # that Verifold gave it, or else the seat's label, is the name again. The profile events keep every name that the
+    # agent chose.
     profiles = (*board.profiles, event)
     if event.name is None:
         return replace(board, seq=event.seq, profiles=profiles)
-    name = event.name or board.label(event.agent)
+    name = event.name or board.given_name(event.agent) or board.label(event.agent)
     return replace(board, seq=event.seq, profiles=profiles, agents=_with_name(board, event.agent, name))
 
 
