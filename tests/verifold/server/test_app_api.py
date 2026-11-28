@@ -37,6 +37,7 @@ from verifold.protocol.moves import AddSeat
 from verifold.protocol.posts import MAX_BODY, Ask, FileEvidence, Message, Objection, PermissionShown, Result
 from verifold.protocol.settings import Settings
 from verifold.protocol.usage import DiskUse, LimitWindow, SeatLimits, Usage
+from verifold.server import since as since_module
 from verifold.server import status as status_module
 from verifold.server.activity import Activity
 from verifold.server.app_api import _changes, _lab_view, app_api
@@ -1303,6 +1304,7 @@ def test_the_lab_view_of_a_long_record_does_work_that_grows_with_the_record_and_
 
     monkeypatch.setattr(board_module, '_index', counted_index)
     monkeypatch.setattr(status_module, 'standing', counted_standing)
+    monkeypatch.setattr(since_module, 'standing', counted_standing)
     counts = []
     for events in (2_000, 6_000):
         board = long_record(events)
@@ -1313,8 +1315,9 @@ def test_the_lab_view_of_a_long_record_does_work_that_grows_with_the_record_and_
         taken = time.perf_counter() - started
         results = sum(isinstance(entry.post, Result) for entry in board.posts)
         assert sum(len(agent.outcomes.refuted) for agent in view.agents) > events // 40
-        # One index for the board, and one question for each result.
-        assert (built, len(asked)) == ([len(board.posts)], results)
+        # One index for the board, and two questions for each result: what became of it, and what changed since
+        # the person wrote, which is the whole lab here.
+        assert (built, len(asked)) == ([len(board.posts)], 2 * results)
         counts.append(len(asked))
         # A loose bound on the time too: the scan of every post for each result took seconds here.
         assert taken < 3.0, f'The lab view of {events} events took {taken:.2f} seconds.'
@@ -1335,6 +1338,50 @@ def test_the_lab_view_says_when_the_person_last_wrote_and_the_desks_post_for_the
 
     # The desk's post carries the person's word, but the desk wrote it, and so did the agent after it.
     assert _lab_view(board, activity, board.posts[-1].at).person_wrote_at == board.posts[0].at
+
+
+async def test_the_app_reads_what_changed_since_the_person_wrote_who_posted_last_where_and_why_a_branch_ended(
+    client: httpx2.AsyncClient, lab: Lab
+) -> None:
+    await client.post('/posts', json={'kind': 'message', 'text': 'Check it, please.', 'thread': 't-1'})
+    check = PostRequest(kind='check', text='Same.', thread='t-1', reply_to='p-1', outcome='holds', method='code_read')
+    await lab.post(check, 'bo')
+    await lab.post(PostRequest(kind='reading', text='Two parts.', thread='t-1', branches=('Rates', 'Sports')), 'ada')
+    await lab.post(PostRequest(kind='reading', text='Sports settle late.', thread='t-1', retires=('b-2',)), 'bo')
+
+    view = (await client.get('/lab')).json()
+    (card,) = (await client.get('/threads')).json()
+    branches = (await client.get('/map')).json()['branches']
+    at = {entry.post.id: entry.at.isoformat().replace('+00:00', 'Z') for entry in lab.board.posts}
+
+    # Bo confirmed ada's result after the person wrote, and bo's check is the one that the page names.
+    assert view['changes'] == {
+        'start': at['p-2'],
+        'threads': [
+            {
+                'thread': 't-1',
+                'results': 0,
+                'confirmed': 1,
+                'failed': 0,
+                'confirmed_posts': [
+                    {
+                        'result': {'id': 'p-1', 'thread': 't-1', 'author': 'ada', 'at': at['p-1']},
+                        'check': {'id': 'p-3', 'thread': 't-1', 'author': 'bo', 'at': at['p-3']},
+                    }
+                ],
+                'failed_posts': [],
+            }
+        ],
+    }
+    # Each author's newest post in the thread, the newest first, the person among them.
+    assert list(card['newest_post_at'].items()) == [('bo', at['p-5']), ('ada', at['p-4']), ('person', at['p-2'])]
+    assert branches[1]['retirement'] == {
+        'id': 'p-5',
+        'thread': 't-1',
+        'author': 'bo',
+        'at': at['p-5'],
+        'text': 'Sports settle late.',
+    }
 
 
 async def test_the_person_votes_gives_promising_seconds_and_declines_through_the_app(

@@ -1028,6 +1028,20 @@ class IdeaView(Sparse):
     sealed: bool = False
 
 
+class Retirement(Sparse):
+    """The reading that retired a branch: the post, its author, its time, and the reading's own reason."""
+
+    id: PostId
+    thread: ThreadId
+    author: AgentId
+    at: AwareDatetime
+    text: str
+    """
+    The reading's `why` when it has one, as the coordinator's readings do, or else its headline, as a post's line
+    shows it: whole, or cut to `MAX_LINE` characters with a mark that says so.
+    """
+
+
 class BranchView(BranchLine):
     """A branch on the map: its counts, the reading that added it and the one that retired it, and its ideas."""
 
@@ -1035,6 +1049,11 @@ class BranchView(BranchLine):
     """The reading that added the branch."""
     retired_by: PostId | None = None
     """The reading that retired the branch, or `None` while it is in force."""
+    retirement: Retirement | None = None
+    """
+    In the person's map only: the reading in `retired_by`, with its author, its time, and its reason. `None` while
+    the branch is in force, and in an agent's map, where `thread` shows the reading.
+    """
     idea_list: tuple[IdeaView, ...] = ()
     """The ideas that hang on the branch, in the order that they were posted."""
 

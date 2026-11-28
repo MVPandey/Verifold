@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from verifold.protocol.events import AlarmCondition, AlarmSet, IdeaBranched
 from verifold.protocol.ids import UNSIGNED
-from verifold.protocol.join import SEALED_TEXT, News, PostRequest
+from verifold.protocol.join import MAX_LINE, SEALED_TEXT, News, PostRequest, Retirement, line_text
 from verifold.protocol.posts import (
     Answer,
     Branch,
@@ -175,6 +175,40 @@ def test_the_record_refuses_a_branch_that_it_had_one_with_a_title_in_force_and_t
 def test_a_reading_can_retire_a_branch_and_add_one_with_its_title_again() -> None:
     board = mapped().post(split(Branch(id='b-3', title=RATES.title), retires=('b-1',), post_id='p-2')).board()
     assert [held.branch.id for held in in_force(board)] == ['b-2', 'b-3']
+
+
+def test_the_persons_map_names_the_reading_that_retired_each_branch_with_its_own_reason() -> None:
+    # Bo retires b-2 while nobody holds the coordinator seat, and a newer reading of ada comes after bo's. Then ada
+    # takes the seat, and its reading retires b-1 with its line of why.
+    long = 'Sports settle too late to trade. ' * 12
+    record = mapped().post(split(retires=('b-2',), post_id='p-2', author='bo').model_copy(update={'text': long}))
+    record.post(split(CALENDAR, post_id='p-3')).coordinator('ada')
+    record.post(
+        Reading(
+            id='p-4', thread='t-1', author='ada', text='Calendar only.', why='Rates moved too little.', retires=('b-1',)
+        )
+    )
+    board = record.board()
+    now = record.at(len(record.events))
+
+    shown = {branch.id: branch for branch in map_view(board, now, whole=True).branches}
+    at = {entry.post.id: entry.at for entry in board.posts}
+
+    assert len(long) > MAX_LINE
+    assert (shown['b-2'].retired_by, shown['b-2'].retirement) == (
+        'p-2',
+        Retirement(id='p-2', thread='t-1', author='bo', at=at['p-2'], text=line_text(long)),
+    )
+    assert shown['b-1'].retirement == Retirement(
+        id='p-4', thread='t-1', author='ada', at=at['p-4'], text='Rates moved too little.'
+    )
+    assert shown['b-3'].retirement is None
+    # An agent's map names the reading by its ID alone, as before.
+    assert [(branch.retired_by, branch.retirement) for branch in map_view(board, now).branches] == [
+        (None, None),
+        ('p-4', None),
+        ('p-2', None),
+    ]
 
 
 @pytest.mark.parametrize(

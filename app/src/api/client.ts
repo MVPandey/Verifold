@@ -310,6 +310,8 @@ export function createApi(
           team: summary.team ?? [],
           members: summary.members ?? [],
           last_result_at: summary.last_result_at ?? null,
+          last_plan_at: summary.last_plan_at ?? null,
+          newest_post_at: summary.newest_post_at ?? {},
           open_obstacles: summary.open_obstacles ?? 0,
           tasks: summary.tasks ?? [],
         })),
