@@ -176,13 +176,14 @@ export interface ThreadChanges {
 }
 
 /**
- * What changed in the lab's threads since the person last wrote: counts of the record, and posts by reference. The
- * period starts after the person's newest post, or after the lab's opening while the person wrote none, and ends
- * now. Each result counts once at most, in its state now: one that held and then failed a check in the period did
- * not hold. Nothing here ranks a thread or a post.
+ * What changed in the lab's threads in the lab's last 24 hours: counts of the record, and posts by reference. The
+ * period ends at the lab's present, the time of its newest post, also in a lab that ended. It starts 24 hours before
+ * that, or at the lab's opening when the lab is younger. A post of the person does not start it again. Each result
+ * counts once at most, in its state now: one that held and then failed a check in the period did not hold. Nothing
+ * here ranks a thread or a post.
  */
 export interface Changes {
-  /** When the period starts: `person_wrote_at`, or the lab's opening while the person wrote none. */
+  /** When the period starts: 24 hours before the lab's newest post, or the lab's opening when that is later. */
   readonly start: string;
   /** Each thread with a count that is not zero, in the order that the threads opened. */
   readonly threads: readonly ThreadChanges[];
@@ -710,7 +711,7 @@ export interface LabView {
    * An older server sends none.
    */
   readonly person_wrote_at?: string | null;
-  /** What changed in the lab's threads since `person_wrote_at`, or since the lab opened. An older server sends none. */
+  /** What changed in the lab's threads in its last 24 hours, or since it opened. An older server sends none. */
   readonly changes?: Changes;
   /** The lab's headline number, or `null` while nobody named one. An older server sends none. */
   readonly headline_number?: HeadlineView | null;

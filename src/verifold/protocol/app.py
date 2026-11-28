@@ -266,16 +266,16 @@ class ThreadChanges(Record):
 
 class Changes(Record):
     """
-    What changed in the lab's threads since the person last wrote: counts of the record, and posts by reference.
+    What changed in the lab's threads in the lab's last 24 hours: counts of the record, and posts by reference.
 
-    The period starts after the person's newest post, the one that `LabView.person_wrote_at` dates, or after the
-    lab's opening while the person wrote none. It ends now. Each result counts once at most, in its state now. So a
-    result that held and then failed a check in the period counts as one that did not hold. Nothing here ranks a
-    thread or a post.
+    The period ends at the lab's present, the time of its newest post, also in a lab that is out of time, at a
+    limit, or closed. It starts 24 hours before that, or at the lab's opening when the lab is younger. A post of the
+    person does not start it again. Each result counts once at most, in its state now. So a result that held and then
+    failed a check in the period counts as one that did not hold. Nothing here ranks a thread or a post.
     """
 
     start: AwareDatetime
-    """When the period starts: `LabView.person_wrote_at`, or the lab's opening while the person wrote none."""
+    """When the period starts: 24 hours before the lab's newest post, or the lab's opening when that is later."""
     threads: tuple[ThreadChanges, ...] = ()
     """Each thread with a count that is not zero, in the order that the threads opened."""
 
@@ -695,7 +695,7 @@ class LabView(Record):
     person, such as a yes to a request.
     """
     changes: Changes
-    """What changed in the lab's threads since `person_wrote_at`, or since the lab opened while the person wrote none."""
+    """What changed in the lab's threads in the lab's last 24 hours, or since the lab opened when it is younger."""
     headline_number: HeadlineView | None = None
     """The lab's headline number, or `None` while nobody named one."""
     dashboard: DashboardMeta | None = None

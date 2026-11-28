@@ -375,6 +375,39 @@
   margin: 2px 0;
 }
 
+/* Today: one counted line for a line of work that changed, its links underlined, and under them from when. */
+.t-list {
+  padding: 0;
+  list-style: none;
+}
+.t-list li + li {
+  margin-top: 6px;
+}
+.t-line,
+.t-none {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.t-line a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.t-line .h-asker {
+  vertical-align: bottom;
+}
+.t-more.linkbtn {
+  display: block;
+}
+.t-narrow.linkbtn {
+  display: none;
+}
+.t-from {
+  font-size: 13px;
+  color: var(--muted);
+}
+
 /* The work: one row for a line of work. Only the mark has colour. */
 .w-list {
   margin: -8px 0 0;
@@ -992,6 +1025,14 @@
   .h-sec {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
+  }
+  /* Today shows its first line, then "and N more". */
+  .t-list .t-later,
+  .t-wide.linkbtn {
+    display: none;
+  }
+  .t-narrow.linkbtn {
+    display: block;
   }
   .h-row {
     grid-template-columns: minmax(0, 1fr) auto;

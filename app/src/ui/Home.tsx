@@ -37,6 +37,7 @@ import { Words } from './Markdown.tsx';
 import { NeedCard } from './NeedsPage.tsx';
 import { Asker, Plan, Sheet, WhatClosed } from './Plan.tsx';
 import { Talk } from './Talk.tsx';
+import { Today } from './Today.tsx';
 import { Work } from './Work.tsx';
 
 /** A sheet beside the page: the plan, what closed without the person's answer, or the talk with the desk. */
@@ -64,8 +65,9 @@ export function HomePage(props: PageProps & { readonly place: HomeRoute }): Reac
 /**
  * The lab's first screen: the top with the question, the lab's age, "The plan", and the headline number, then the
  * middle, and at the foot the one box where the person writes. The top and the foot stay in view, the middle scrolls,
- * and a sheet opens over its right side. The middle is the first screen, with what needs the person and the lab's
- * lines of work, or a line of work with its threads and the thread that is open beside them, or a thread by itself.
+ * and a sheet opens over its right side. The middle is the first screen, with what needs the person, what changed
+ * today, and the lab's lines of work, or a line of work with its threads and the thread that is open beside them, or
+ * a thread by itself.
  * While a thread is open, the box can comment in it. The rest of the lab is on the lab page for now.
  *
  * `place` is the line or the thread that the address opens, and without it the page is the first screen. `read` is
@@ -167,6 +169,7 @@ export function Home(
                   setSheet({ name: 'closed', at: here });
                 }}
               />
+              <Today facts={data} now={now} />
               <Work facts={data} now={now} />
               <p className="h-more">
                 <a href={href({ page: 'lab' })}>Go to the lab page</a>
