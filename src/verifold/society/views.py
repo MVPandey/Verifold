@@ -926,9 +926,10 @@ def _agent_line(
 
 
 def _former_names(board: Board, agent: Agent) -> tuple[str, ...]:
-    # The names that the agent chose and held last before its name of now, newest last. A name that it took
-    # again counts where it held it last.
-    held = tuple(entry.name for entry in board.profiles if entry.agent == agent.id and entry.name)
+    # The names that Verifold gave the agent or that it chose, and that it held last before its name of now, newest
+    # last. A name that it took again counts where it held it last.
+    chosen = tuple(entry.name for entry in board.profiles if entry.agent == agent.id and entry.name)
+    held = (*((agent.given_name,) if agent.given_name else ()), *chosen)
     last = dict.fromkeys(name for name in reversed(held) if name != agent.name)
     return tuple(reversed(tuple(last)))[-MAX_FORMER_NAMES:]
 
@@ -953,7 +954,7 @@ def profile_result(board: Board, agent_id: AgentId) -> ProfileResult:
         seat=seat_label(board, agent_id),
         about=board.about(agent_id),
         about_by=board.about_by(agent_id),
-        picture=board.picture(agent_id),
+        picture=board.shown_picture(agent_id),
         role=role,
         status=status,
         given_role=given,

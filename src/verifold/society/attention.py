@@ -3,8 +3,8 @@ Who hears what.
 
 A post is for an agent when it names the agent, replies to one of the agent's posts, builds on one of them, tries
 or rules out one of its ideas, or lands in a thread that the agent watches. A post names an agent in `mentions`, or in its text with the agent's ID,
-the full label of its seat, or the name that it chose after an at sign, such as "@Tessel". A chosen name without
-the sign names nobody, because it can be a common word. An agent watches the
+the full label of its seat, or the name that Verifold gave it or that it chose after an at sign, such as "@Tessel".
+Such a name without the sign names nobody, because it can be a common word. An agent watches the
 threads that it opens and the thread where it works now, which is the thread of its latest plan or result, until it
 says otherwise. Nobody watches the question's thread by default, so a post there is for the agents that it names.
 
@@ -469,7 +469,8 @@ def renames(board: Board, agent_id: AgentId, after: int, reach: int) -> tuple[Re
 
 
 def _name_at(board: Board, agent_id: AgentId, seq: int) -> str:
-    # The agent's name after event `seq`: the name that it chose last by then, or else the label of its seat.
+    # The agent's name after event `seq`: the name that it chose last by then, or else the name that Verifold gave
+    # it, or else the label of its seat.
     chosen = next(
         (
             entry.name
@@ -478,7 +479,7 @@ def _name_at(board: Board, agent_id: AgentId, seq: int) -> str:
         ),
         '',
     )
-    return chosen or board.label(agent_id, before=seq + 1)
+    return chosen or board.given_name(agent_id) or board.label(agent_id, before=seq + 1)
 
 
 def left_line(board: Board, left: AgentLeft) -> LeftLine:
@@ -551,10 +552,10 @@ def _page(
 
 
 def _named_in(board: Board, text: str) -> frozenset[AgentId]:
-    # The agents that a text names: by an ID, by the label of a seat, or by a chosen name after an at sign.
+    # The agents that a text names: by an ID, by the label of a seat, or by a given or chosen name after an at sign.
     checkers = {joined.agent.id for joined in board.agents if joined.agent.checks}
     labels = tuple(dict.fromkeys((agent, label) for _, agent, label in board.labels if agent not in checkers))
-    return _in_text(text, labels, board.chosen_names())
+    return _in_text(text, labels, board.own_names())
 
 
 def _to_listeners(board: Board, agent_id: AgentId, entry: Posted, *, on_call: bool) -> bool:
@@ -615,7 +616,7 @@ def _for_everyone(board: Board, entry: Posted) -> bool:
 
 
 @lru_cache(maxsize=512)
-def _in_text(text: str, labels: Names, chosen: Names) -> frozenset[AgentId]:
+def _in_text(text: str, labels: Names, own: Names) -> frozenset[AgentId]:
     # Agents write a name or "agent-2" in their text more often than they fill `mentions`. Every reader asks
     # about the same post, so the scan of a long body runs once.
     # An ID matches whole and outside a path: "agent-3" is not in "agents/agent-3/out.json".
@@ -634,10 +635,10 @@ def _in_text(text: str, labels: Names, chosen: Names) -> frozenset[AgentId]:
         if re.search(whole, rest):
             found.add(agent_id)
             rest = re.sub(whole, ' ', rest)
-    # A chosen name can be a common word, such as "We" or "Plan", so it names its agent only after an at sign:
-    # "@Tessel". A name that the agent had before still does. Capitals do not matter here, because no two names
-    # differ by them.
-    for agent_id, name in sorted(chosen, key=lambda pair: len(pair[1]), reverse=True):
+    # A given or chosen name can be a common word, such as "We", "Plan", or "Oak", so it names its agent only after
+    # an at sign: "@Tessel". A name that the agent had before still does. Capitals do not matter here, because no two
+    # names differ by them.
+    for agent_id, name in sorted(own, key=lambda pair: len(pair[1]), reverse=True):
         whole = rf'(?<![\w@])@{re.escape(name)}(?![\w-]|\.\w)'
         if re.search(whole, rest, re.IGNORECASE):
             found.add(agent_id)

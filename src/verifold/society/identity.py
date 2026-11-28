@@ -1,9 +1,9 @@
 """
 Who an agent is on the board, as facts: its name, its seat's label, the seats that it holds, and its role.
 
-An agent's name is the name that it chose, or else the label of its seat. The label is the harness's title and the
-model's name, and it stays a fact of its own beside a chosen name. A post shows the label as it was when the post
-was written, so an older post keeps the model that wrote it.
+An agent's name is the name that it chose, or else the name that Verifold gave it when it joined, or else the label
+of its seat. The label is the harness's title and the model's name, and it stays a fact of its own beside the name.
+A post shows the label as it was when the post was written, so an older post keeps the model that wrote it.
 """
 
 import re

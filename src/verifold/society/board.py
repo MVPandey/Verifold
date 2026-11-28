@@ -387,16 +387,28 @@ class Board:
         """
         Return every name that an agent of the lab has or had, each with its agent, oldest first.
 
-        An agent's names are each label that its seat had and each name that it chose. A name stays its agent's
-        for ever, so a name in an older post means the same agent.
+        An agent's names are each label that its seat had, the name that Verifold gave it, and each name that it
+        chose. A name stays its agent's for ever, so a name in an older post means the same agent.
         """
-        # Both lists are in the order of the record, so one merge keeps that order.
+        # The lists are in the order of the record, so one merge keeps that order.
+        given = ((joined.seq, joined.agent.id, name) for joined in self.agents if (name := joined.agent.given_name))
         chosen = ((entry.seq, entry.agent, entry.name) for entry in self.profiles if entry.name)
-        return tuple(dict.fromkeys((agent, text) for _, agent, text in merge(self.labels, chosen)))
+        return tuple(dict.fromkeys((agent, text) for _, agent, text in merge(self.labels, given, chosen)))
 
-    def chosen_names(self) -> tuple[tuple[AgentId, str], ...]:
-        """Return every name that an agent chose, now or before, each with its agent, oldest first."""
-        return tuple(dict.fromkeys((entry.agent, entry.name) for entry in self.profiles if entry.name))
+    def own_names(self) -> tuple[tuple[AgentId, str], ...]:
+        """
+        Return every name that Verifold gave an agent or that an agent chose, now or before, each with its agent.
+
+        The given names come first, in the order that the agents joined, and then the chosen ones, oldest first.
+        """
+        given = ((joined.agent.id, name) for joined in self.agents if (name := joined.agent.given_name))
+        chosen = ((entry.agent, entry.name) for entry in self.profiles if entry.name)
+        return tuple(dict.fromkeys((*given, *chosen)))
+
+    def given_name(self, agent_id: AgentId) -> str:
+        """Return the name that Verifold gave an agent when it joined, or an empty text when it gave none."""
+        joined = self.agent(agent_id)
+        return (joined.agent.given_name or '') if joined else ''
 
     def about_by(self, agent_id: AgentId) -> AgentId | None:
         """Return who wrote an agent's about line: the agent itself or a coordinator. `None` when it has none."""
@@ -406,7 +418,7 @@ class Board:
         return (latest.by or agent_id) if latest and latest.about else None
 
     def chosen_name(self, agent_id: AgentId) -> str:
-        """Return the name that an agent chose and still has, or an empty text when its seat's label is its name."""
+        """Return the name that an agent chose and still has, or an empty text when it has none."""
         return next(
             (entry.name for entry in reversed(self.profiles) if entry.agent == agent_id and entry.name is not None), ''
         )
@@ -429,6 +441,11 @@ class Board:
             None,
         )
         return latest.picture if latest and not latest.no_picture else None
+
+    def shown_picture(self, agent_id: AgentId) -> Picture | None:
+        """Return the picture that shows for an agent: the one that it chose, or else the one that Verifold gave it."""
+        joined = self.agent(agent_id)
+        return self.picture(agent_id) or (joined.agent.given_picture if joined else None)
 
     def given_role(self, agent_id: AgentId) -> tuple[str, AgentId]:
         """

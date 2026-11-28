@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import psutil
 
-from verifold.protocol.agents import Agent, ModelSpec, Power
+from verifold.protocol.agents import Agent, ModelSpec, Picture, Power
 from verifold.protocol.deliverables import Decision
 from verifold.protocol.events import (
     AgentJoined,
@@ -86,6 +86,8 @@ class RecordBuilder:
         name: str | None = None,
         *,
         fresh: bool = False,
+        given_name: str | None = None,
+        given_picture: Picture | None = None,
     ) -> 'RecordBuilder':
         seq, at = self._stamp()
         agent = Agent(
@@ -96,13 +98,15 @@ class RecordBuilder:
             recruited_by=recruited_by,
             checks=checks,
             fresh=fresh,
+            given_name=given_name,
+            given_picture=given_picture,
         )
         self.events.append(AgentJoined(seq=seq, at=at, agent=agent))
         return self
 
-    def desk(self, agent_id: str, thread_id: str = 't-9') -> 'RecordBuilder':
+    def desk(self, agent_id: str, thread_id: str = 't-9', given_name: str | None = None) -> 'RecordBuilder':
         """Add an agent whose seat the person makes the lab's desk, and the desk chat `thread_id` in the same step."""
-        self.join(agent_id)
+        self.join(agent_id, given_name=given_name)
         seq, at = self._stamp()
         self.events.append(DeskSet(seq=seq, at=at, agent=agent_id))
         seq, at = self._stamp()

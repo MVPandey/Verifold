@@ -96,11 +96,12 @@ class AgentJoined(EventBase):
 
 class AgentNamed(EventBase):
     """
-    Verifold learned which model an agent runs, and the agent's name says so from now on.
+    Verifold learned which model an agent runs, and the label of the agent's seat says so from now on.
 
     An agent that starts with its harness's default model can join before Verifold knows the model's name. Its
-    name then says "default model". When the agent's session opens and the harness reports the model, Verifold
-    records the name with it, once. A name in a post's text reaches the agent under both names.
+    label then says "default model". When the agent's session opens and the harness reports the model, Verifold
+    records the label with it, once. A label in a post's text reaches the agent under both labels. The label is the
+    agent's name only while the agent has no name that Verifold gave it or that it chose.
     """
 
     type: Literal['agent_named'] = 'agent_named'
@@ -256,7 +257,10 @@ class ProfileSet(EventBase):
     role: Role | None = None
     status: Status | None = None
     name: ChosenName | None = None
-    """The name that the agent chose. An empty text takes it back, and the seat's label is the name again."""
+    """
+    The name that the agent chose. An empty text takes it back, and the name that Verifold gave the agent, or else
+    the seat's label, is the name again.
+    """
     about: About | None = None
     picture: Picture | None = None
     no_picture: bool = False

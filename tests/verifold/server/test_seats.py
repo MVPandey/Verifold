@@ -252,7 +252,9 @@ def test_the_instructions_state_the_seats_as_facts_and_tell_no_agent_how_to_act_
     for fact in (
         "The seat's label is its harness's title and its model's name",
         'it says "default model" until the harness names the model',
-        "The label is the agent's name until the agent chooses a name with `profile`",
+        'When an agent joins, Verifold gives it a picture and a name from a fixed list of trees, such as "Birch".',
+        "When no name of the list is free, the label is the agent's name until it chooses one.",
+        'An agent can choose another name with `profile`, and an empty name takes the chosen name back.',
         'An invited agent that is on call runs by itself',
         'The person can give a seat a role and change it at any time.',
         '`brief` names it in `coordinator`',
@@ -264,7 +266,7 @@ def test_the_instructions_state_the_seats_as_facts_and_tell_no_agent_how_to_act_
         '`mentions` names an agent by its ID, such as `agent-2`',
         "An agent's ID or the full label of its seat in the text of a post also reaches that agent.",
         '`@Tessel` reaches the agent with the name Tessel, now or before, and "Tessel" alone reaches nobody.',
-        'An agent chooses a name five times at most.',
+        'An agent chooses a name five times at most, and the given name counts for none.',
         'the letters a to z, digits, and single spaces, hyphens, and apostrophes',
         "A `check` of another agent's post and a `rerun` request for another agent's post take a reviewer seat.",
         'So does `take_rerun` while an agent in a reviewer seat can take that rerun.',
@@ -277,6 +279,7 @@ def test_the_instructions_state_the_seats_as_facts_and_tell_no_agent_how_to_act_
     ):
         assert fact in flat, fact
     assert "An agent's name holds its harness and its model." not in INSTRUCTIONS
+    assert "The label is the agent's name until the agent chooses a name" not in flat
     assert 'Verifold starts an on-call agent' not in flat
     assert 'A post is for it when the post names it' not in flat
     assert not any(word in seats for word in ('should', 'must', 'Use ', 'prefer', 'instead'))

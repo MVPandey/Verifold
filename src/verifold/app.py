@@ -659,9 +659,9 @@ class Host:
         asked: bool = False,
         fresh: bool = False,
     ) -> Agent:
-        # Add one agent of a seat to the record, with its name and the facts that the person gave the seat. `given`
-        # is a role that the coordinator gives the seat, which the record keeps as the coordinator's. With `asked`,
-        # a coordinator's move named the seat.
+        # Add one agent of a seat to the record, with its seat's label, the name and the picture that Verifold gives
+        # it, and the facts that the person gave the seat. `given` is a role that the coordinator gives the seat,
+        # which the record keeps as the coordinator's. With `asked`, a coordinator's move named the seat.
         harness = self._catalog[choice.harness]
         agent = _agent(
             number,
@@ -673,7 +673,7 @@ class Host:
             asked=asked,
             fresh=fresh,
         )
-        await lab.join(
+        joined = await lab.join(
             agent,
             on_call=choice.on_call,
             coordinator=choice.coordinator,
@@ -682,8 +682,10 @@ class Host:
             given=given,
             desk=choice.desk,
             acting=choice.acting,
+            give_name=True,
+            give_picture=True,
         )
-        return agent
+        return joined.agent
 
     async def resume(self, lab: Lab) -> None:
         """
@@ -1013,7 +1015,7 @@ class Host:
                 model=ModelSpec(family=request.family or UNKNOWN_FAMILY),
                 given_role=request.role,
             )
-            return await self._invitation(lab, agent, joins=request)
+            return await self._invitation(lab, agent, joins=request, named=bool(name))
 
     async def invite_again(self, agent_id: AgentId) -> Invitation:
         """
@@ -1042,8 +1044,11 @@ class Host:
             raise NoLab('This folder has no lab yet. Start one from the setup screen.')
         return self._lab
 
-    async def _invitation(self, lab: Lab, agent: Agent, joins: InviteRequest | None = None) -> Invitation:
-        # With `joins`, the agent is new, and it joins the record with the facts that the person gave its seat.
+    async def _invitation(
+        self, lab: Lab, agent: Agent, joins: InviteRequest | None = None, *, named: bool = False
+    ) -> Invitation:
+        # With `joins`, the agent is new, and it joins the record with the facts that the person gave its seat and
+        # a picture. Verifold gives it a name too, unless `named` says that the person gave it one.
         url = self._settings.mcp_url if self._settings else ''
         token = secrets.token_urlsafe(32)
         digest = token_digest(token)
@@ -1055,7 +1060,16 @@ class Host:
         except (GitError, OSError, GuestsInvalid) as error:
             raise SetupRejected(f"Can't invite {agent.name}: {error}") from error
         if joins:
-            await lab.join(agent, on_call=joins.on_call, coordinator=joins.coordinator, powers=joins.powers)
+            agent = (
+                await lab.join(
+                    agent,
+                    on_call=joins.on_call,
+                    coordinator=joins.coordinator,
+                    powers=joins.powers,
+                    give_name=not named,
+                    give_picture=True,
+                )
+            ).agent
         await self._seat_guest(lab, agent, digest)
         start = self._start_message(lab, agent, under_way=True)
         return Invitation(agent=agent.id, name=agent.name, text=invitation(start, url, token, folder))
