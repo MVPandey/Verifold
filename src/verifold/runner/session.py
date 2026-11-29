@@ -6,7 +6,6 @@ import shlex
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
-from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
 from typing import Literal, NoReturn, Self, override
@@ -21,10 +20,10 @@ from verifold.harnesses.catalog import HarnessEntry
 from verifold.protocol.app import ModelValue, Offer, OptionValue
 from verifold.protocol.ids import AgentId
 from verifold.protocol.record import Record
-from verifold.protocol.usage import CommandLimits, LimitSource, MetaLimits, SeatLimits, Usage
+from verifold.protocol.usage import MetaLimits, SeatLimits, Usage
 from verifold.runner.environment import harness_environment
 from verifold.runner.errors import ModelRefused, RunnerError
-from verifold.runner.limits import from_meta, from_text, merged
+from verifold.runner.limits import from_meta, merged
 from verifold.runner.processes import STOP_GRACE, start, stop
 from verifold.store.errors import RecordChanged
 
@@ -172,12 +171,13 @@ class _Client(acp.Client):
     """
     The client side of the ACP connection: it decides permission requests and questions, and tracks the cost.
 
-    It also keeps the provider's usage limits that the harness reports. Verifold offers no files, no terminals, and no question that opens a link. The agent learns that from the
-    capabilities in `initialize`, and a call to one of them gets an error.
+    It also keeps the provider's usage limits that the harness reports by itself. Verifold offers no files, no
+    terminals, and no question that opens a link. The agent learns that from the capabilities in `initialize`, and a
+    call to one of them gets an error.
     """
 
     def __init__(
-        self, hooks: SessionHooks, *, names_mcp_server: bool = False, limits: LimitSource | None = None
+        self, hooks: SessionHooks, *, names_mcp_server: bool = False, limits: MetaLimits | None = None
     ) -> None:
         self._hooks = hooks
         self._names_mcp_server = names_mcp_server
@@ -188,10 +188,6 @@ class _Client(acp.Client):
         """Where the harness reports its provider's usage limits, by its catalog entry, or `None`."""
         self.limits: SeatLimits | None = None
         """The limits as the harness reported them so far in this session, or `None` before a report."""
-        self.commands: frozenset[str] = frozenset()
-        """The names of the commands that the harness lists now, without their slash."""
-        self.said: list[str] | None = None
-        """The text that the harness answers while Verifold reads its limits with a command, and `None` otherwise."""
 
     @override
     async def request_permission(
@@ -232,14 +228,8 @@ class _Client(acp.Client):
     async def session_update(self, session_id: str, update: object, **_: object) -> None:
         if isinstance(update, schema.UsageUpdate) and update.cost:
             self.cost = update.cost.amount
-        if isinstance(update, schema.AvailableCommandsUpdate):
-            self.commands = frozenset(command.name.removeprefix('/') for command in update.available_commands)
-        if self.said is not None and isinstance(update, schema.AgentMessageChunk):
-            if isinstance(update.content, schema.TextContentBlock):
-                self.said.append(update.content.text)
-            return
         meta = getattr(update, 'field_meta', None)
-        if isinstance(self.source, MetaLimits) and isinstance(meta, dict):
+        if self.source is not None and isinstance(meta, dict):
             reported = from_meta(self.source, meta)
             if reported:
                 self.limits = merged(self.limits, reported)
@@ -721,37 +711,3 @@ class AgentSession:
     def limits(self) -> SeatLimits | None:
         """The provider's usage limits as the harness reported them last in this session, or `None`."""
         return self._client.limits
-
-    async def read_limits(self, now: datetime, timeout: float) -> SeatLimits | None:
-        """
-        Ask a harness that answers a command with its limits for them, between two turns, and return the limits.
-
-        Verifold sends the command only while the harness lists it, because a harness that does not know it would
-        hand it to its model as a message. The harness answers it without a turn of its model. An answer that does
-        not come within `timeout` seconds, or that holds no limits, leaves the limits as they were. `now` dates a
-        clock time in the answer. Any other harness reports its limits during its turns, and this returns them.
-        """
-        client = self._client
-        source = client.source
-        if not isinstance(source, CommandLimits) or source.command.removeprefix('/') not in client.commands:
-            return client.limits
-        client.said = []
-        asked = asyncio.create_task(
-            self._connection.prompt(session_id=self.id, prompt=[acp.text_block(source.command)])
-        )
-        try:
-            # A harness that fails on the command reports no limits. Its next message shows whether it still runs.
-            with suppress(Exception):
-                await asyncio.wait_for(asyncio.shield(asked), timeout)
-            if not asked.done():
-                # The next message must not meet this one in the harness, so the command ends before this returns.
-                with suppress(Exception):
-                    await self.cancel()
-                    await asyncio.wait_for(asked, timeout)
-        finally:
-            asked.cancel()
-            text, client.said = ''.join(client.said or ()), None
-        reported = from_text(source, text, now)
-        if reported:
-            client.limits = merged(client.limits, reported)
-        return client.limits

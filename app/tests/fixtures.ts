@@ -152,6 +152,7 @@ export function agentView(id: string, changes: Partial<AgentView> = {}): AgentVi
     cost_usd: null,
     error: null,
     limits: null,
+    limits_unreported: false,
     pause: null,
     cap: null,
     ...changes,

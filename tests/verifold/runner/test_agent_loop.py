@@ -10,7 +10,7 @@ import acp
 import pytest
 from builders import START, until
 from conftest import ServedBoard, agent, serve_board
-from fakes import FAKE_COMMAND, FAKE_HARNESS, FAKE_METER, FakeCopies
+from fakes import FAKE_HARNESS, FAKE_METER, FakeCopies
 
 from verifold.harnesses.catalog import HarnessEntry
 from verifold.protocol.allowances import AllowanceTerms
@@ -28,7 +28,7 @@ from verifold.protocol.settings import (
     Settings,
     WhileYouDecide,
 )
-from verifold.protocol.usage import Usage
+from verifold.protocol.usage import LimitWindow, SeatLimits, Usage
 from verifold.runner import agent_loop
 from verifold.runner.agent_loop import AgentLoop, AgentSetup, LoopSettings, Shared
 from verifold.runner.git import own_git
@@ -60,6 +60,7 @@ from verifold.server.status import missed
 from verifold.society.alarms import rings_at
 from verifold.society.attention import news
 from verifold.society.lifecycle import lab_state, pending_alarm
+from verifold.society.pace import limits_of, limits_unreported
 from verifold.society.turns import before
 from verifold.society.views import needs_person
 from verifold.store.record_file import RecordFile
@@ -2412,13 +2413,12 @@ async def test_a_seat_at_its_limit_of_tokens_per_hour_waits_for_the_next_hour_al
         running.cancel()
 
 
-@pytest.mark.parametrize('harness', [FAKE_METER, FAKE_COMMAND], ids=['meta', 'command'])
-async def test_the_record_keeps_the_limits_that_the_harness_reports(
-    served: ServedBoard, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: HarnessEntry
+async def test_the_record_keeps_the_limits_that_the_harness_reports_by_itself(
+    served: ServedBoard, tmp_path: Path, log: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv('FAKE_ACP_LIMITS', '62')
     lab = served.lab
-    running = asyncio.create_task(loop_for(served, tmp_path, harness=harness).run())
+    running = asyncio.create_task(loop_for(served, tmp_path, harness=FAKE_METER).run())
     try:
         await until(lambda: len(lab.board.seat_limits) == 1)
         await lab.post(PostRequest(kind='ask', text='Which layer?', thread='t-1', mentions=('bo',)), 'ada')
@@ -2429,10 +2429,40 @@ async def test_the_record_keeps_the_limits_that_the_harness_reports(
 
     # The same limits again are no change, so the record keeps them once.
     (kept,) = lab.board.seat_limits
-    assert (kept.agent, [(window.label, window.used_percent) for window in kept.limits.windows]) == (
-        'bo',
-        [('5-hour', 62)],
-    )
+    assert kept.agent == 'bo'
+    assert kept.limits == SeatLimits(windows=(LimitWindow(label='5-hour', used_percent=62),))
+    # The harness lists a command `/status`, and Verifold sends it none: only the start and the doorbell.
+    sent = [str(call['text']) for call in calls(log, 'prompt')]
+    assert len(sent) == 2
+    assert sent[0] == 'Start.'
+    assert sent[1].endswith(DOORBELL)
+
+
+async def test_a_seat_whose_harness_reports_no_limits_has_the_record_say_so_once_over_an_earlier_report(
+    served: ServedBoard, tmp_path: Path, log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The fake harness lists a command `/status` and puts limits in its updates, and its entry names no place for
+    # them, as the Codex entry names none.
+    monkeypatch.setenv('FAKE_ACP_LIMITS', '62')
+    lab = served.lab
+    earlier = SeatLimits(windows=(LimitWindow(label='weekly', used_percent=74),))
+    await lab.report_limits('bo', earlier)
+    running = asyncio.create_task(loop_for(served, tmp_path).run())
+    try:
+        await until(lambda: limits_unreported(lab.board, 'bo') and len(lab.board.turns) == 1)
+        # A change of mode starts the seat's session again, and the record says it no second time.
+        assert await lab.set_mode('bo', 'auto')
+        await lab.post(PostRequest(kind='message', text='Go on.', thread='t-1', mentions=('bo',)), PERSON)
+        await until(lambda: len(lab.board.turns) == 2)
+    finally:
+        running.cancel()
+
+    assert [entry.limits for entry in lab.board.seat_limits] == [earlier, None]
+    assert limits_of(lab.board, 'bo', lab.now()) is None
+    assert len(calls(log, 'load_session')) == 1
+    sent = [str(call['text']) for call in calls(log, 'prompt')]
+    assert len(sent) == 2
+    assert '/status' not in sent
 
 
 async def test_the_board_stops_an_acting_seat_whose_actions_passed_its_total_until_the_person_ends_the_allowance(

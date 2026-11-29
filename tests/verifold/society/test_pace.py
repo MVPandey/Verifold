@@ -1,8 +1,9 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from builders import START, RecordBuilder, lab
 
+from verifold.protocol.events import LimitsReported
 from verifold.protocol.moves import CapMove, PauseMove, ResumeMove
 from verifold.protocol.settings import PaceSettings, Settings
 from verifold.protocol.usage import LimitWindow, SeatLimits
@@ -13,9 +14,11 @@ from verifold.society.pace import (
     check_pace_target,
     hold,
     limits_of,
+    limits_unreported,
     near_limit,
     pause_line,
     pause_of,
+    seats_limits_unreported,
     seats_near_limit,
     spent_this_hour,
 )
@@ -196,3 +199,39 @@ def test_a_seats_limits_leave_out_a_window_that_started_again_and_count_toward_t
     assert (seats_near_limit(board, START), seats_near_limit(board, later)) == (2, 1)
     with pytest.raises(RejectedEvent, match='whose harness Verifold runs'):
         builder.copy().join('gus', harness='guest').limits('gus', SeatLimits()).board()
+
+
+def test_a_seat_whose_harness_reports_no_limits_has_none_and_an_earlier_report_stays_in_the_record() -> None:
+    # A report from before, such as one that Verifold read from a harness's answer to a command, and then the
+    # record's word that the seat's harness reports none.
+    week = LimitWindow(label='weekly', used_percent=74, resets_at=START + timedelta(days=3))
+    builder = lab().limits('bo', SeatLimits(windows=(week,))).limits('bo', None).limits('cy', None)
+    board = builder.board()
+
+    assert [entry.limits for entry in board.seat_limits] == [SeatLimits(windows=(week,)), None, None]
+    assert (limits_of(board, 'bo', START), limits_unreported(board, 'bo')) == (None, True)
+    assert (limits_unreported(board, 'ada'), seats_limits_unreported(board), seats_near_limit(board, START)) == (
+        False,
+        2,
+        0,
+    )
+    # A seat that left counts no more, and a later report of the harness stands again.
+    assert seats_limits_unreported(builder.copy().leave('cy').board()) == 1
+    again = builder.copy().limits('bo', SeatLimits(windows=(week,))).board()
+    assert (limits_of(again, 'bo', START), limits_unreported(again, 'bo')) == (SeatLimits(windows=(week,)), False)
+
+
+def test_a_record_from_before_with_a_report_of_limits_loads_and_shows_what_it_holds() -> None:
+    # A line as a record of an earlier version holds it, from a harness's answer to `/status`.
+    line = (
+        '{"type": "limits_reported", "seq": 9, "at": "2026-11-20T10:00:00Z", "agent": "bo", "limits": {"windows": '
+        '[{"label": "weekly", "used_percent": 74.0, "resets_at": "2026-11-25T21:23:00Z"}], "status": null}}'
+    )
+    event = LimitsReported.model_validate_json(line)
+    builder = lab()
+    builder.events.append(event.model_copy(update={'seq': len(builder.events) + 1}))
+    board = builder.board()
+
+    week = LimitWindow(label='weekly', used_percent=74, resets_at=datetime(2026, 11, 25, 21, 23, tzinfo=UTC))
+    assert limits_of(board, 'bo', START) == SeatLimits(windows=(week,))
+    assert not limits_unreported(board, 'bo')

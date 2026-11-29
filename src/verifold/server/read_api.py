@@ -64,7 +64,7 @@ from verifold.society.identity import post_line, post_view, seat_label
 from verifold.society.lifecycle import close_count, lab_state
 from verifold.society.lines import lines_of
 from verifold.society.obstacles import Obstacle, obstacles
-from verifold.society.pace import cap_line, limits_of, pause_line
+from verifold.society.pace import cap_line, limits_of, limits_unreported, pause_line
 from verifold.society.reruns import reruns_wanted
 from verifold.society.reviewers import seats
 from verifold.society.rounds import close_of, closes_at, entries, is_open, waits_for
@@ -495,6 +495,7 @@ def _agent_view(
         cost_usd=sum(costs) if costs else None,
         error=failed.error if (failed := board.failure(agent_id)) else None,
         limits=limits_of(board, agent_id, lab.now),
+        limits_unreported=limits_unreported(board, agent_id),
         pause=pause_line(board, agent_id, lab.now),
         cap=None if board.is_desk(agent_id) else cap_line(board, agent_id, lab.now),
     )

@@ -32,6 +32,9 @@ export function limitsLine(limits: SeatLimits | null, now: Date): string | null 
   return refused ? `The provider refuses its requests: ${line}` : line;
 }
 
+/** What a seat line says for a seat whose harness reports no usage limits, so the board knows none of them. */
+export const UNREPORTED = 'Its harness does not report usage limits';
+
 /** Return whether a seat is near its provider's limit: a window above `NEAR_LIMIT`, or a provider that refuses it. */
 export function nearLimit(limits: SeatLimits | null): boolean {
   if (!limits) return false;
@@ -73,8 +76,9 @@ export function pauseTold(view: AgentView): boolean {
 
 /**
  * Return the lines of a seat's pace and usage limits, in the order that the seat line shows them: its pause, its
- * provider's limit, and its limit of tokens per hour. A seat that left has none. With `told`, the seat's activity
- * says already that the pause holds it, so the line gives only the pause's end, when it has one.
+ * provider's limit, and its limit of tokens per hour. For a harness that reports no usage limits, the line says so.
+ * A seat that left has none. With `told`, the seat's activity says already that the pause holds it, so the line
+ * gives only the pause's end, when it has one.
  */
 export function seatLines(view: AgentView, now: Date, told = false): readonly string[] {
   if (view.left) return [];
@@ -85,9 +89,8 @@ export function seatLines(view: AgentView, now: Date, told = false): readonly st
         : null
       : pauseLine(view.pause, now)
     : null;
-  return [pause, limitsLine(view.limits, now), view.cap ? capLine(view.cap) : null].filter(
-    (line) => line !== null,
-  );
+  const limits = view.limits_unreported ? UNREPORTED : limitsLine(view.limits, now);
+  return [pause, limits, view.cap ? capLine(view.cap) : null].filter((line) => line !== null);
 }
 
 /**

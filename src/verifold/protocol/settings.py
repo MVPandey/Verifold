@@ -8,7 +8,7 @@ from pydantic import Field, field_validator
 from verifold.protocol.agents import GUEST, AgentChoices, Label
 from verifold.protocol.record import Record
 from verifold.protocol.spare import SeatGrant
-from verifold.protocol.usage import LimitSource
+from verifold.protocol.usage import MetaLimits
 
 MAX_MINUTES = 7 * 24 * 60
 """The longest time that the person can give a lab at once: one week."""
@@ -199,8 +199,19 @@ class HarnessSettings(Record):
     Verifold then knows a call to the lab's own board and allows it without a question. Where the model writes the
     input, the name proves nothing, so the default is off.
     """
-    limits: LimitSource | None = None
-    """How the harness reports its provider's usage limits over ACP. `None` means that it reports none."""
+    limits: MetaLimits | None = None
+    """Where the harness reports its provider's usage limits by itself over ACP. `None` means that it reports none."""
+
+    @field_validator('limits', mode='before')
+    @classmethod
+    def _no_command(cls, limits: object) -> object:
+        # An entry from before can name a command that Verifold sent to read the limits. It sends none now.
+        if isinstance(limits, dict) and limits.get('source') == 'command':
+            raise ValueError(
+                'Verifold sends no command to a harness to read its usage limits. Remove `limits` from this harness, '
+                'or give the place where the harness reports them by itself, with `"source": "meta"`.'
+            )
+        return limits
 
 
 DEFAULT_MINUTES = 120

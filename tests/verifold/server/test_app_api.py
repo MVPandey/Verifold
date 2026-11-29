@@ -1419,6 +1419,20 @@ async def test_the_lab_view_shows_a_seats_limits_without_a_window_that_started_a
     assert (labels(first), labels(later)) == (['5-hour', 'weekly'], ['weekly'])
 
 
+async def test_the_lab_view_says_that_a_seats_harness_reports_no_limits_and_shows_no_earlier_report(
+    lab: Lab, activity: Activity
+) -> None:
+    week = LimitWindow(label='weekly', used_percent=12, resets_at=lab.now() + timedelta(days=3))
+    await lab.report_limits('bo', SeatLimits(windows=(week,)))
+    await lab.report_limits('bo', None)
+    async with client_of(Host(lab), activity) as client:
+        view = (await client.get('/lab')).json()
+
+    seats = {seat['agent']['id']: seat for seat in view['agents']}
+    assert (seats['bo']['limits'], seats['bo']['limits_unreported']) == (None, True)
+    assert (seats['ada']['limits'], seats['ada']['limits_unreported']) == (None, False)
+
+
 async def test_the_client_refuses_a_move_of_pace_for_the_desk(record_file: RecordFile, activity: Activity) -> None:
     lab = Lab.create(record_file, 'Does it hold?')
     await lab.join(agent('dee'), desk=True)
