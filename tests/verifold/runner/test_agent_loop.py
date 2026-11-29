@@ -2413,10 +2413,12 @@ async def test_a_seat_at_its_limit_of_tokens_per_hour_waits_for_the_next_hour_al
         running.cancel()
 
 
+# A window at 62 percent passed the threshold of 50 during the turn, and one at 30 changed only at the turn's end.
+@pytest.mark.parametrize('used', [62, 30], ids=['during the turn', 'at the end of the turn'])
 async def test_the_record_keeps_the_limits_that_the_harness_reports_by_itself(
-    served: ServedBoard, tmp_path: Path, log: Path, monkeypatch: pytest.MonkeyPatch
+    served: ServedBoard, tmp_path: Path, log: Path, monkeypatch: pytest.MonkeyPatch, used: int
 ) -> None:
-    monkeypatch.setenv('FAKE_ACP_LIMITS', '62')
+    monkeypatch.setenv('FAKE_ACP_LIMITS', str(used))
     lab = served.lab
     running = asyncio.create_task(loop_for(served, tmp_path, harness=FAKE_METER).run())
     try:
@@ -2430,7 +2432,7 @@ async def test_the_record_keeps_the_limits_that_the_harness_reports_by_itself(
     # The same limits again are no change, so the record keeps them once.
     (kept,) = lab.board.seat_limits
     assert kept.agent == 'bo'
-    assert kept.limits == SeatLimits(windows=(LimitWindow(label='5-hour', used_percent=62),))
+    assert kept.limits == SeatLimits(windows=(LimitWindow(label='5-hour', used_percent=used),))
     # The harness lists a command `/status`, and Verifold sends it none: only the start and the doorbell.
     sent = [str(call['text']) for call in calls(log, 'prompt')]
     assert len(sent) == 2

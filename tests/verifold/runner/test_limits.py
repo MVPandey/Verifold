@@ -107,6 +107,7 @@ def test_a_harness_of_the_persons_settings_states_its_limits_as_data() -> None:
         {'utilization': 'much', 'rateLimitType': 'five_hour'},
         {'utilization': 0.5},
         {'utilization': 0.5, 'rateLimitType': 'five_hour', 'resetsAt': 10**20},
+        {'unifiedWindows': {'five_hour': {'utilization': [0.5]}}},
     ],
 )
 def test_a_value_that_does_not_fit_gives_no_window(value: JsonValue) -> None:
