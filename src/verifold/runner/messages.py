@@ -18,6 +18,7 @@ from verifold.protocol.ids import PERSON, AgentId
 from verifold.protocol.join import line_text
 from verifold.protocol.posts import Reading
 from verifold.protocol.settings import AtTimeLimit
+from verifold.runner.start_copy import StartCopy
 from verifold.society.alarms import condition_words
 from verifold.society.allowances import in_force
 from verifold.society.board import Board
@@ -124,15 +125,22 @@ HAS_DESK = (
 """What the start message of every other agent says about the lab's desk."""
 
 
-def start_message(
-    board: Board, agent: Agent, norms: Path, writing: Path | None = None, *, under_way: bool = False
+def start_message(  # noqa: PLR0913
+    board: Board,
+    agent: Agent,
+    norms: Path,
+    writing: Path | None = None,
+    *,
+    under_way: bool = False,
+    copy: StartCopy | None = None,
 ) -> str:
     """
     Return an agent's first message: the question, who the agent is, who else works on it, and where the norms are.
 
     With `writing`, it also names the file that says how the lab writes its answer for the person. `under_way` says
     that the agent joins a lab that works already. The caller decides it once for the agents that start together,
-    so they all read the same sentence.
+    so they all read the same sentence. `copy` is the copy of the project's files that the agent's folder started
+    from, and the message says where it came from and what it leaves out.
 
     The message holds facts only. `brief` says how the board works, and the norms file says how the person wants
     the work done. A role that the person gave the agent's seat is one of the facts, in the person's words, and the
@@ -196,9 +204,43 @@ def start_message(
     lines.append(f"{norms} holds the lab's norms, which the person sets and can change while the lab runs.")
     if writing:
         lines.append(f'{writing} says how the lab writes its answer for the person.')
+    lines.extend(_copy_lines(copy))
     if board.ends_at:
         lines.append(f'The lab ends at {_utc(board.ends_at)}, unless it gets more time.')
     return '\n'.join(lines)
+
+
+def _copy_lines(copy: StartCopy | None) -> tuple[str, ...]:
+    """
+    Return what an agent's start message says about the copy of the project's files that its folder started from.
+
+    A folder that started from no such copy, as in a lab from before such copies, gets no line.
+    """
+    if copy is None:
+        return ()
+    source = copy.source
+    held = (
+        'The copy holds the files that Git tracks there, with the changes that no commit holds, and the files that '
+        'Git does not track.'
+        if copy.is_git_project
+        else 'The copy holds every file there.'
+    )
+    made = (
+        ()
+        if copy.is_git_project
+        else (f'{source} is not in a Git repository, so Verifold made the repository {copy.repository} for the copy.',)
+    )
+    repository = f'the repository of {source}' if copy.is_git_project else str(copy.repository)
+    return (
+        f'Your folder started as a copy of {source} at {_utc(copy.made_at)}.',
+        held,
+        (
+            f"The copy holds no file that Git ignores, nothing of the lab's folder {copy.lab}, and no repository "
+            f'inside {source}.'
+        ),
+        *made,
+        f'Your folder is a worktree of {repository}, and the commit {copy.commit} holds the copy.',
+    )
 
 
 def _ideas(count: int) -> str:

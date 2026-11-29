@@ -26,15 +26,8 @@ from verifold.protocol.ids import AgentId, CommitId
 from verifold.protocol.posts import FileEvidence
 from verifold.runner.errors import RunnerError
 from verifold.runner.folders import LAB_FOLDER, real_folder
-from verifold.runner.git import GitCut, GitError, git, own_git, own_repository, unlock
+from verifold.runner.git import AUTHOR, GitCut, GitError, git, own_git, own_repository, unlock
 from verifold.server.errors import EvidenceRejected
-
-_AUTHOR = {
-    'GIT_AUTHOR_NAME': 'Verifold',
-    'GIT_AUTHOR_EMAIL': 'verifold@localhost',
-    'GIT_COMMITTER_NAME': 'Verifold',
-    'GIT_COMMITTER_EMAIL': 'verifold@localhost',
-}
 
 
 def snapshot_ref(agent_id: AgentId) -> str:
@@ -75,7 +68,7 @@ async def snapshot(project: Path, agent_id: AgentId) -> CommitId:
     except GitError:
         parent = ''
     commit = await own_git(
-        lab, 'commit-tree', tree, *(('-p', parent) if parent else ()), '-m', f'Snapshot of {agent_id}', env=_AUTHOR
+        lab, 'commit-tree', tree, *(('-p', parent) if parent else ()), '-m', f'Snapshot of {agent_id}', env=AUTHOR
     )
     try:
         await own_git(lab, 'update-ref', ref, commit)

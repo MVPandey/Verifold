@@ -58,7 +58,14 @@ from verifold.protocol.usage import Usage
 from verifold.runner.agent_loop import AgentLoop, AgentSetup, LoopSettings, Shared
 from verifold.runner.disk import DiskMeter
 from verifold.runner.errors import NoAgentFolder, NoFileManager
-from verifold.runner.folders import LAB_FOLDER, agent_folder, open_folder, real_folder, tracked_lab_files
+from verifold.runner.folders import (
+    LAB_FOLDER,
+    agent_folder,
+    folder_copy,
+    open_folder,
+    real_folder,
+    tracked_lab_files,
+)
 from verifold.runner.git import GitError
 from verifold.runner.jobs import JOB_GRACE, Sweep, keep_jobs, sweep
 from verifold.runner.messages import invitation, start_message
@@ -66,6 +73,7 @@ from verifold.runner.permissions import Refusals
 from verifold.runner.reruns import CleanCopies, keep_copies
 from verifold.runner.session import Place, SessionOptions, offer_of
 from verifold.runner.snapshots import pin
+from verifold.runner.start_copy import make_start_copy
 from verifold.server.activity import Activity
 from verifold.server.app_api import app_api
 from verifold.server.errors import LabExists, NoLab, SetupRejected
@@ -502,7 +510,8 @@ class Host:
 
         Raises:
             LabExists: The folder has a lab already.
-            SetupRejected: A choice names a harness that Verifold does not know.
+            SetupRejected: A choice names a harness that Verifold does not know, or Verifold could not copy the
+                project's files for the agents, as when they are more than a copy holds.
 
         """
         if self._lab:
@@ -528,6 +537,12 @@ class Host:
         if request.coordinator_tokens_per_hour is not None:
             pace = PaceSettings(coordinator_tokens_per_hour=request.coordinator_tokens_per_hour)
             settings = settings.model_copy(update={'pace': pace})
+        # Every agent's folder starts from this copy of the project's files. A copy that fails refuses the start
+        # before the record holds anything.
+        try:
+            await make_start_copy(self._project, self._project / LAB_FOLDER)
+        except (GitError, OSError) as error:
+            raise SetupRejected(f"Verifold can't copy the project's files for the agents: {error}") from error
         lab = Lab.create(
             self._record, request.question, auto_mode=request.auto_mode, time_left=time_left, stops=self._stops
         )
@@ -690,14 +705,16 @@ class Host:
             await self._activity.set(agent.id, 'idle')
             self._loops[agent.id] = group.create_task(self._run_when_called(lab, agent, settings))
             return
-        member, setup = await self._seat(lab, agent, self._start_message(lab, agent, under_way=under_way))
+        member, setup = await self._seat(lab, agent, under_way=under_way)
         await self._activity.set(agent.id, 'starting')
         self._loops[agent.id] = group.create_task(AgentLoop(member, setup, settings, shared=self._shared()).run())
 
-    def _start_message(self, lab: Lab, agent: Agent, *, under_way: bool) -> str:
+    async def _start_message(self, lab: Lab, agent: Agent, *, under_way: bool) -> str:
+        # The agent's folder is there already, so the message can say what it started from.
         norms = self._project / LAB_FOLDER / 'LAB.md'
         writing = self._project / LAB_FOLDER / 'WRITING.md'
-        return start_message(lab.board, agent, norms, writing, under_way=under_way)
+        copy = await folder_copy(self._project, agent.id)
+        return start_message(lab.board, agent, norms, writing, under_way=under_way, copy=copy)
 
     async def _run_when_called(self, lab: Lab, agent: Agent, settings: LoopSettings) -> None:
         # An on-call agent that never worked has no harness and no turn. It starts when the first post for it
@@ -720,7 +737,7 @@ class Host:
         joined = lab.board.agent(agent.id)
         agent = joined.agent if joined else agent
         try:
-            member, setup = await self._seat(lab, agent, self._start_message(lab, agent, under_way=True))
+            member, setup = await self._seat(lab, agent, under_way=True)
         except (GitError, OSError) as error:
             # One agent that cannot start must not stop the lab. The record keeps why, the member list shows it,
             # and the person can start the agent again.
@@ -984,7 +1001,7 @@ class Host:
                 )
             ).agent
         await self._seat_guest(lab, agent, digest)
-        start = self._start_message(lab, agent, under_way=True)
+        start = await self._start_message(lab, agent, under_way=True)
         return Invitation(agent=agent.id, name=agent.name, text=invitation(start, url, token, folder))
 
     @property
@@ -1029,8 +1046,9 @@ class Host:
     def _shared(self) -> Shared:
         return Shared(activity=self._activity, refusals=self._refusals, disk=self._disk)
 
-    async def _seat(self, lab: Lab, agent: Agent, start: str) -> tuple[Member, AgentSetup]:
+    async def _seat(self, lab: Lab, agent: Agent, *, under_way: bool) -> tuple[Member, AgentSetup]:
         folder = await agent_folder(self._project, agent.id)
+        start = await self._start_message(lab, agent, under_way=under_way)
         # The seat starts at what the record says that the agent had seen. So after a restart, the posts for the
         # agent that came since reach it by the usual rules.
         member = Member(

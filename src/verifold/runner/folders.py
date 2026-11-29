@@ -13,6 +13,7 @@ from pathlib import Path
 from verifold.protocol.ids import AgentId
 from verifold.runner.errors import NoAgentFolder, NoFileManager
 from verifold.runner.git import GitCut, GitError, commit_of, git, unlock
+from verifold.runner.start_copy import StartCopy, make_start_copy, start_copy
 
 LAB_FOLDER = '.verifold'
 """The folder in the project that holds the lab: its record, the agents' folders, and their private files."""
@@ -125,30 +126,32 @@ async def agent_folder(project: Path, agent_id: AgentId) -> Path:
     """
     Return the agent's folder, and create it on the first call.
 
-    In a project with Git commits, the folder is a worktree of the project on the branch `verifold/<agent ID>`, and
-    the lab folder is excluded from the project's Git status. In any other project, the folder is a new repository,
-    so the agent can still commit its work. A later call returns the same folder, so a resumed agent keeps its work.
+    The folder is a worktree at the commit of the lab's copy of the project's files, on the agent's own branch,
+    `agent_branch`. The worktree belongs to the project's repository, or to Verifold's own repository for a folder
+    without Git. The lab folder is excluded from the Git status of a project's repository. A call that finds no copy
+    makes one, as in a lab from before such copies. A later call returns the same folder, so a resumed agent keeps
+    its work.
 
     Verifold makes the folder itself, empty, holds it open, and Git fills it. Git checks the files out with the
-    project's and the person's own filters, and it fetches no object that the project's repository lacks.
+    repository's and the person's own filters, and it fetches no object that the repository lacks.
 
     When `git worktree add` fails by itself, it removes what it made, and Verifold removes nothing but the
     folder that this call made, when that folder is empty. When Git is cut, Verifold removes what this call
-    made: the folder with what Git put there, the worktree's entry in the project's repository, and the branch
-    when the call made that too, with a lock that Git left at it. Git is cut when Verifold ends it, at the time
-    limit or because the caller was cancelled, and when a signal of another program ends it. After a `git init`
-    that failed in any way, the new folder goes with what Git put there. Verifold never removes what was at the
-    path before the call, or another folder that came to the path meanwhile.
+    made: the folder with what Git put there, the worktree's entry in the repository, and the branch when the
+    call made that too, with a lock that Git left at it. Git is cut when Verifold ends it, at the time limit or
+    because the caller was cancelled, and when a signal of another program ends it. Verifold never removes what
+    was at the path before the call, or another folder that came to the path meanwhile.
 
     Two things can stay. Git does not always clean up: it cannot when it is killed, and sometimes it leaves an
     empty lock when the signal to end reaches it at the moment when it makes that lock. Then another lock of
-    Git's, such as `packed-refs.lock`, can stay in the project's repository, with the branch that the call
-    made, or an entry of the worktree without its folder. Git names what stands in its way in its next error,
-    and Verifold removes none of these. And when the computer stops, or Verifold is killed, in the middle of a
-    call, a folder that Git did not finish can stay, and a later call returns that folder as it is.
+    Git's, such as `packed-refs.lock`, can stay in the repository, with the branch that the call made, or an
+    entry of the worktree without its folder. Git names what stands in its way in its next error, and Verifold
+    removes none of these. And when the computer stops, or Verifold is killed, in the middle of a call, a folder
+    that Git did not finish can stay, and a later call returns that folder as it is.
 
     Raises:
         OSError: The system could not say whether the folder is there, or something else made it at that moment.
+        FolderTooLarge: The call made the lab's copy, and the project's files are more than a copy holds.
         GitCut: Git did not end by itself: Verifold ended it at the time limit, or a signal ended it.
         GitError: Git could not make the folder. In a partial clone, the message says what makes it possible.
 
@@ -157,34 +160,50 @@ async def agent_folder(project: Path, agent_id: AgentId) -> Path:
     if _there(folder):
         return folder
     folder.parent.mkdir(parents=True, exist_ok=True)
-    head = await commit_of(project, 'HEAD')
-    if head is None:
-        with _made(folder) as made:
-            try:
-                await git('init', '--quiet', cwd=folder)
-            except BaseException:
-                # Only Git put something into the folder, which this call made empty a moment ago.
-                _remove(folder, made, whole=True)
-                raise
-        return folder
-    await _exclude_lab_folder(project)
-    branch = f'verifold/{agent_id}'
-    existing = await git('branch', '--list', branch, cwd=project)
-    names = (str(folder), branch) if existing else ('-b', branch, str(folder))
+    lab = project / LAB_FOLDER
+    copy = await start_copy(project, lab) or await make_start_copy(project, lab)
+    if copy.is_git_project:
+        await _exclude_lab_folder(project)
+    repository, branch = copy.repository, agent_branch(copy, agent_id)
+    existing = await git('branch', '--list', branch, cwd=repository)
+    names = (str(folder), branch) if existing else ('-b', branch, str(folder), copy.commit)
     with _made(folder) as made:
         try:
             no_fetch = {'GIT_NO_LAZY_FETCH': '1'}
-            await git('worktree', 'add', '--quiet', *names, cwd=project, env=no_fetch, seconds=WORKTREE_SECONDS)
+            await git('worktree', 'add', '--quiet', *names, cwd=repository, env=no_fetch, seconds=WORKTREE_SECONDS)
         except BaseException as error:
             if isinstance(error, GitCut | asyncio.CancelledError):
-                # Git made the branch at the project's last commit, when the call named a new one.
-                await _discard(project, folder, made, None if existing else (f'refs/heads/{branch}', head))
+                # Git made the branch at the copy's commit, when the call named a new one.
+                await _discard(repository, folder, made, None if existing else (f'refs/heads/{branch}', copy.commit))
                 raise
             _remove(folder, made, whole=False)
-            if isinstance(error, GitError) and await _partial_clone(project):
+            if isinstance(error, GitError) and await _partial_clone(repository):
                 raise GitError(f'{error}\n{PARTIAL_CLONE}') from error
             raise
     return folder
+
+
+def agent_branch(copy: StartCopy, agent_id: AgentId) -> str:
+    """
+    Return the branch of an agent's folder that starts at the lab's copy.
+
+    The name holds the start of the copy's commit, so a branch of an agent of an earlier lab in the same repository
+    has another name, and no new agent's folder starts from it.
+    """
+    return f'verifold/{copy.commit[:12]}/{agent_id}'
+
+
+async def folder_copy(project: Path, agent_id: AgentId) -> StartCopy | None:
+    """
+    Return the lab's copy of the project's files when the agent's folder started from it, and else `None`.
+
+    The folder started from it when the agent's branch for that copy is there. A folder that Verifold made before
+    labs had such a copy has none.
+    """
+    copy = await start_copy(project, project / LAB_FOLDER)
+    if copy is None or await commit_of(copy.repository, f'refs/heads/{agent_branch(copy, agent_id)}') is None:
+        return None
+    return copy
 
 
 def _there(folder: Path) -> bool:
@@ -247,9 +266,9 @@ def _remove(folder: Path, made: _Made, *, whole: bool) -> None:
     """
     Remove the folder that this call made, when it is still at its path.
 
-    With `whole`, Git did not remove what it made: it was cut in the middle of its work, or it is `git init`,
-    which removes nothing. The folder then goes with what Git put there. Verifold removes that through the
-    folder's handle, so it removes nothing of another folder that takes the path meanwhile. Without `whole`,
+    With `whole`, Git did not remove what it made: it was cut in the middle of its work. The folder then goes
+    with what Git put there. Verifold removes that through the folder's handle, so it removes nothing of another
+    folder that takes the path meanwhile. Without `whole`,
     `git worktree add` failed by itself and removed what it made. The folder then goes only when it is empty:
     Git also fails because something else put a file there, and that file is not this call's to remove.
     """
@@ -265,36 +284,36 @@ def _remove(folder: Path, made: _Made, *, whole: bool) -> None:
         folder.rmdir()
 
 
-async def _discard(project: Path, folder: Path, made: _Made, branch: tuple[str, str] | None) -> None:
+async def _discard(repository: Path, folder: Path, made: _Made, branch: tuple[str, str] | None) -> None:
     """
     Remove what this call made of a worktree, after `git worktree add` was cut.
 
-    That is the folder, the worktree's entry in the project's repository, which Git locks until the worktree is
-    whole, and the branch, when Git made it for this call: `branch` holds its ref and the commit that Git made
-    it at, and the ref goes only while it still names that commit. So the next call starts at the project's
-    last commit of then. A lock that Git left at that ref goes first, when it holds nothing or that commit:
-    with the lock there, no later call could make the branch. Git removes the folder and the entry itself when
+    That is the folder, the worktree's entry in the repository, which Git locks until the worktree is whole, and
+    the branch, when Git made it for this call: `branch` holds its ref and the commit that Git made it at, and the
+    ref goes only while it still names that commit. So the next call makes the branch again at the lab's copy. A
+    lock that Git left at that ref goes first, when it holds nothing or that commit: with the lock there, no later
+    call could make the branch. Git removes the folder and the entry itself when
     SIGTERM ends it. Nothing goes when another folder stands at the path.
     """
     try:
         if _mine(folder, made) or not os.path.lexists(folder):
             with suppress(GitError):
-                await git('worktree', 'remove', '--force', '--force', str(folder), cwd=project)
+                await git('worktree', 'remove', '--force', '--force', str(folder), cwd=repository)
             if branch:
                 ref, commit = branch
                 with suppress(GitError):
-                    held = await git('rev-parse', '--path-format=absolute', '--git-path', f'{ref}.lock', cwd=project)
+                    held = await git('rev-parse', '--path-format=absolute', '--git-path', f'{ref}.lock', cwd=repository)
                     unlock(Path(held), commit)
-                    await git('update-ref', '-d', ref, commit, cwd=project)
+                    await git('update-ref', '-d', ref, commit, cwd=repository)
     finally:
         _remove(folder, made, whole=True)
 
 
-async def _partial_clone(project: Path) -> bool:
-    # Whether the project's repository names a remote for the objects that it lacks, as a partial clone does.
+async def _partial_clone(repository: Path) -> bool:
+    # Whether the repository names a remote for the objects that it lacks, as a partial clone does.
     try:
         return bool(
-            await git('config', '--get-regexp', r'^(extensions\.partialclone|remote\..*\.promisor)$', cwd=project)
+            await git('config', '--get-regexp', r'^(extensions\.partialclone|remote\..*\.promisor)$', cwd=repository)
         )
     except GitError:
         return False

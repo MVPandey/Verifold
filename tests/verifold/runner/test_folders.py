@@ -14,8 +14,17 @@ from plants import markers, move_clock, plain_git, plant, process_ids, program, 
 
 from verifold.runner import folders
 from verifold.runner.errors import NoAgentFolder, NoFileManager
-from verifold.runner.folders import PARTIAL_CLONE, agent_folder, open_folder, real_folder, tracked_lab_files
+from verifold.runner.folders import (
+    PARTIAL_CLONE,
+    agent_branch,
+    agent_folder,
+    folder_copy,
+    open_folder,
+    real_folder,
+    tracked_lab_files,
+)
 from verifold.runner.git import GitCut, GitError, GitTimeout, commit_of, git
+from verifold.runner.start_copy import StartCopy, make_start_copy
 
 
 async def committed_project(path: Path) -> Path:
@@ -25,6 +34,11 @@ async def committed_project(path: Path) -> Path:
     await git('add', '.', cwd=path)
     await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'Start', cwd=path)
     return path
+
+
+async def copied(project: Path) -> StartCopy:
+    # The lab's copy of the project's files, made before Git is replaced by a stand-in.
+    return await make_start_copy(project, project / '.verifold')
 
 
 async def test_git_ignores_variables_that_a_hook_sets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -40,14 +54,22 @@ async def test_a_failed_git_command_raises_with_its_error(tmp_path: Path) -> Non
         await git('not-a-command', cwd=tmp_path)
 
 
-async def test_a_project_without_commits_gets_a_new_repository_per_agent(tmp_path: Path) -> None:
+async def test_a_folder_without_git_gives_each_agent_a_worktree_of_a_repository_in_the_lab_folder(
+    tmp_path: Path,
+) -> None:
     project = tmp_path / 'project'
     project.mkdir()
 
     folder = await agent_folder(project, 'ada')
 
     assert folder == project / '.verifold' / 'agents' / 'ada'
-    assert (folder / '.git').is_dir()
+    own = project / '.verifold' / 'project.git'
+    assert await git('rev-parse', '--path-format=absolute', '--git-common-dir', cwd=folder) == str(own.resolve())
+    copy = await folder_copy(project, 'ada')
+    assert copy is not None
+    assert await git('branch', '--show-current', cwd=folder) == agent_branch(copy, 'ada')
+    # The person's folder gets no repository.
+    assert not (project / '.git').exists()
     assert await commit_of(project, 'HEAD') is None
 
 
@@ -56,20 +78,34 @@ async def test_a_git_project_gives_each_agent_a_worktree_on_its_own_branch(tmp_p
 
     folder = await agent_folder(project, 'ada')
 
+    copy = await folder_copy(project, 'ada')
+    assert copy is not None
     assert (folder / 'data.csv').read_text() == 'x,y\n1,2\n'
-    assert await git('branch', '--show-current', cwd=folder) == 'verifold/ada'
+    assert await git('branch', '--show-current', cwd=folder) == agent_branch(copy, 'ada')
     assert await git('status', '--porcelain', cwd=project) == ''
     assert await agent_folder(project, 'ada') == folder
 
 
-async def test_an_existing_agent_branch_is_reused(tmp_path: Path) -> None:
+async def test_the_agents_branch_of_the_labs_copy_is_reused_and_a_branch_of_an_earlier_lab_is_not(
+    tmp_path: Path,
+) -> None:
     project = await committed_project(tmp_path / 'project')
-    await git('branch', 'verifold/bo', cwd=project)
+    copy = await copied(project)
     await agent_folder(project, 'ada')
+    # An earlier lab left bo's branch of its own time. Bo's branch of this lab's copy holds bo's work, as after the
+    # person removed bo's folder.
+    other = tmp_path / 'other'
+    await git('worktree', 'add', '--quiet', '-b', 'verifold/bo', str(other), cwd=project)
+    (other / 'earlier.txt').write_text('An earlier lab.')
+    await git('add', '.', cwd=other)
+    await git('-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '--quiet', '-m', 'Old', cwd=other)
+    await git('worktree', 'remove', str(other), cwd=project)
+    await git('branch', agent_branch(copy, 'bo'), copy.commit, cwd=project)
 
     folder = await agent_folder(project, 'bo')
 
-    assert await git('branch', '--show-current', cwd=folder) == 'verifold/bo'
+    assert await git('branch', '--show-current', cwd=folder) == agent_branch(copy, 'bo')
+    assert not (folder / 'earlier.txt').exists()
     exclude = Path(await git('rev-parse', '--path-format=absolute', '--git-path', 'info/exclude', cwd=project))
     assert exclude.read_text().count('/.verifold/') == 1
 
@@ -100,14 +136,15 @@ async def test_git_in_the_project_runs_no_hook_and_no_file_watcher_that_its_repo
     await plain_git('worktree', 'add', '--quiet', '-b', 'verifold/ada', str(tmp_path / 'out'), cwd=unguarded)
     assert markers(tmp_path) == ['ran-fsmonitor', 'ran-post-checkout']
 
-    # Verifold's commands at a start and for a new agent run neither.
+    # Verifold's commands at a start, for the lab's copy of the files, and for a new agent run neither.
     assert await tracked_lab_files(project) == ()
+    copy = await copied(project)
     folder = await agent_folder(project, 'ada')
 
     assert markers(tmp_path) == []
     # The agent's folder is a worktree with the project's files.
     assert (folder / 'data.csv').read_text() == 'x,y\n1,2\n'
-    assert await git('branch', '--show-current', cwd=folder) == 'verifold/ada'
+    assert await git('branch', '--show-current', cwd=folder) == agent_branch(copy, 'ada')
 
 
 async def test_the_persons_own_checkout_filter_still_runs_for_an_agents_worktree(tmp_path: Path, home: Path) -> None:
@@ -156,7 +193,7 @@ async def test_a_worktree_that_verifold_cut_leaves_nothing_of_its_own_in_the_pro
     await until(lambda: bool(process_ids(started)))
     # Git is in the middle of the checkout: the folder, the worktree's entry, and the branch are there.
     assert (folder.is_dir(), [entry.name for entry in entries.iterdir()]) == (True, ['ada'])
-    assert await git('branch', '--list', 'verifold/ada', cwd=project)
+    assert await git('branch', '--list', 'verifold/*/ada', cwd=project)
 
     if cut == 'by a cancel':
         adding.cancel()
@@ -173,15 +210,15 @@ async def test_a_worktree_that_verifold_cut_leaves_nothing_of_its_own_in_the_pro
     assert not folder.exists()
     assert not entries.exists() or list(entries.iterdir()) == []
     assert len((await git('worktree', 'list', cwd=project)).splitlines()) == 1
-    assert await git('branch', '--list', 'verifold/ada', cwd=project) == ''
+    assert await git('branch', '--list', 'verifold/*/ada', cwd=project) == ''
     assert list((project / '.git').rglob('*.lock')) == []
-    # The project moves on. A later call makes the folder anew, at the project's last commit of then.
+    # The project moves on. A later call makes the folder anew, from the lab's copy of the files.
     (home / '.gitconfig').unlink()
     (project / 'later.txt').write_text('later')
     await git('add', '.', cwd=project)
     await git('-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '--quiet', '-m', 'More', cwd=project)
     assert await agent_folder(project, 'ada') == folder
-    assert ((folder / 'data.csv').read_text(), (folder / 'later.txt').read_text()) == ('x,y\n', 'later')
+    assert ((folder / 'data.csv').read_text(), (folder / 'later.txt').exists()) == ('x,y\n', False)
 
 
 @pytest.mark.parametrize('with_commits', [True, False])
@@ -190,12 +227,13 @@ async def test_a_git_that_goes_on_is_killed_and_the_folder_of_the_call_goes_with
 ) -> None:
     project = await committed_project(tmp_path / 'project') if with_commits else tmp_path / 'project'
     project.mkdir(exist_ok=True)
+    await copied(project)
     folder, started = project / '.verifold' / 'agents' / 'ada', tmp_path / 'git.pid'
     # A stand-in for Git that is Git itself, but for the command that fills the folder. That one puts a file
     # there and goes on when it is asked to end, so it removes nothing of what it made.
     script = (
         'for word in "$@"; do\n'
-        '  if [ "$word" = add ] || [ "$word" = init ]; then\n'
+        '  if [ "$word" = add ]; then\n'
         "    trap '' TERM\n"
         f'    touch "{folder}/half-made"\n'
         f'    echo $$ > "{started}"\n'
@@ -245,23 +283,23 @@ async def test_a_worktree_whose_git_another_program_killed_goes_as_after_a_cut(t
     await until(lambda: not any(alive(pid) for pid in process_ids(started)))
     assert not folder.exists()
     assert not entries.exists() or list(entries.iterdir()) == []
-    assert await git('branch', '--list', 'verifold/ada', cwd=project) == ''
+    assert await git('branch', '--list', 'verifold/*/ada', cwd=project) == ''
     assert list((project / '.git').rglob('*.lock')) == []
     (home / '.gitconfig').unlink()
     assert (await agent_folder(project, 'ada') / 'data.csv').read_text() == 'x,y\n'
 
 
-@pytest.mark.parametrize('holds', ["the project's last commit", 'nothing', 'another commit'])
+@pytest.mark.parametrize('holds', ["the commit of the lab's copy", 'nothing', 'another commit'])
 async def test_a_cut_worktree_removes_the_lock_that_git_left_at_the_branch_of_the_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, holds: str
 ) -> None:
     project = await committed_project(tmp_path / 'project')
-    head = await git('rev-parse', 'HEAD', cwd=project)
+    copy = await copied(project)
     folder, started = project / '.verifold' / 'agents' / 'ada', tmp_path / 'git.pid'
-    lock = project / '.git' / 'refs' / 'heads' / 'verifold' / 'ada.lock'
+    lock = project / '.git' / 'refs' / 'heads' / f'{agent_branch(copy, "ada")}.lock'
     # A stand-in for Git that is Git itself, but for the command that adds the worktree. That one writes the
     # lock of the new branch, as Git does, with the branch's commit in it or before it wrote that, and never ends.
-    written = {"the project's last commit": head, 'nothing': '', 'another commit': 'f' * 40}[holds]
+    written = {"the commit of the lab's copy": copy.commit, 'nothing': '', 'another commit': 'f' * 40}[holds]
     script = (
         'for word in "$@"; do\n'
         '  if [ "$word" = add ]; then\n'
@@ -291,7 +329,7 @@ async def test_a_cut_worktree_removes_the_lock_that_git_left_at_the_branch_of_th
         assert not lock.exists()
         # So a later call makes the branch and the folder.
         assert (await agent_folder(project, 'ada') / 'data.csv').read_text() == 'x,y\n1,2\n'
-        assert await git('rev-parse', 'verifold/ada', cwd=project) == head
+        assert await git('rev-parse', agent_branch(copy, 'ada'), cwd=project) == copy.commit
 
 
 async def test_a_new_folder_that_verifold_cannot_hold_open_does_not_stay(
@@ -320,8 +358,9 @@ async def test_a_new_folder_that_verifold_cannot_hold_open_does_not_stay(
 
 async def test_a_cut_worktree_keeps_a_branch_that_was_there_before_the_call(tmp_path: Path, home: Path) -> None:
     project, started = await a_project_whose_checkout_never_ends(tmp_path, home)
-    # The agent's branch is from an earlier lab.
-    await git('branch', 'verifold/ada', cwd=project)
+    copy = await copied(project)
+    # The agent's branch of the lab's copy is there before the call, as after the person removed its folder.
+    await git('branch', agent_branch(copy, 'ada'), copy.commit, cwd=project)
     adding = asyncio.create_task(agent_folder(project, 'ada'))
     await until(lambda: bool(process_ids(started)))
 
@@ -330,7 +369,7 @@ async def test_a_cut_worktree_keeps_a_branch_that_was_there_before_the_call(tmp_
         await adding
 
     assert not (project / '.verifold' / 'agents' / 'ada').exists()
-    assert await git('rev-parse', 'verifold/ada', cwd=project) == await git('rev-parse', 'HEAD', cwd=project)
+    assert await git('rev-parse', agent_branch(copy, 'ada'), cwd=project) == copy.commit
 
 
 @pytest.mark.parametrize(
@@ -347,7 +386,7 @@ async def test_a_folder_with_a_file_that_appears_before_git_starts_is_still_ther
 ) -> None:
     project = await committed_project(tmp_path / 'project')
     folder = project / '.verifold' / 'agents' / 'ada'
-    commit_of_project, run_git = folders.commit_of, folders.git
+    copy_of_project, run_git = folders.start_copy, folders.git
 
     def put() -> None:
         # Another program makes the folder, or puts its file into the one that is there.
@@ -356,10 +395,10 @@ async def test_a_folder_with_a_file_that_appears_before_git_starts_is_still_ther
         folder.mkdir(exist_ok=True)
         (folder / 'mine.txt').write_text('In no commit.')
 
-    async def look(*args: object) -> str | None:
+    async def look(*args: object) -> StartCopy | None:
         if appears == 'before Verifold makes the folder':
             put()
-        return await commit_of_project(*args)  # ty: ignore[invalid-argument-type]
+        return await copy_of_project(*args)  # ty: ignore[invalid-argument-type]
 
     async def run(*args: str, **options: object) -> str:
         if args[:2] == ('worktree', 'add') and appears != 'before Verifold makes the folder':
@@ -368,7 +407,7 @@ async def test_a_folder_with_a_file_that_appears_before_git_starts_is_still_ther
                 raise GitTimeout('git worktree add did not end in 1800 seconds, so Verifold ended it.')
         return await run_git(*args, **options)  # ty: ignore[invalid-argument-type]
 
-    monkeypatch.setattr(folders, 'commit_of', look)
+    monkeypatch.setattr(folders, 'start_copy', look)
     monkeypatch.setattr(folders, 'git', run)
     refused = {
         'before Verifold makes the folder': (OSError, 'Something else made .* at the same moment'),
@@ -411,25 +450,26 @@ async def test_a_look_at_the_folder_that_the_system_refuses_makes_nothing_and_re
     assert await agent_folder(project, 'ada') == folder
 
 
-async def test_a_new_repository_that_git_could_not_make_leaves_no_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_copy_that_git_could_not_make_leaves_no_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     project = tmp_path / 'project'
     project.mkdir()
-    # A stand-in for Git that fails, and that makes a part of the new repository before it does.
-    made = 'for word in "$@"; do if [ "$word" = init ]; then mkdir .git; echo half > .git/HEAD; fi; done'
-    stand_in_git(tmp_path, f'{made}\nexit 1', monkeypatch)
+    # A stand-in for Git that fails every command, so Verifold cannot make its repository for the folder.
+    with monkeypatch.context() as patched:
+        stand_in_git(tmp_path, 'exit 1', patched)
+        with pytest.raises(GitError, match=r'git init --bare --quiet .* failed'):
+            await agent_folder(project, 'ada')
 
-    with pytest.raises(GitError, match='git init --quiet failed'):
-        await agent_folder(project, 'ada')
-
-    # The folder is gone with that part, so a later call does not take it for the agent's own.
+    # No folder is left that a later call would take for the agent's own, and that call makes the folder.
     assert not (project / '.verifold' / 'agents' / 'ada').exists()
+    assert (await agent_folder(project, 'ada') / '.git').is_file()
 
 
 async def test_git_fetches_no_object_that_the_project_lacks_when_it_makes_an_agents_folder(tmp_path: Path) -> None:
     project = await committed_project(tmp_path / 'project')
     blob = await git('rev-parse', 'HEAD:data.csv', cwd=project)
+    # The index knows the file as it is, from a time well before the index, so Git does not read the file again.
+    os.utime(project / 'data.csv', (1_000_000_000, 1_000_000_000))
+    await git('update-index', '--refresh', cwd=project)
     ran = tmp_path / 'ran'
     # The project's repository names a remote for the objects that it lacks, over a transport that runs a
     # command, and it lost a file of its last commit.
@@ -455,8 +495,10 @@ async def test_a_worktree_that_git_refuses_in_an_ordinary_project_gives_gits_own
     tmp_path: Path,
 ) -> None:
     project = await committed_project(tmp_path / 'project')
+    copy = await copied(project)
     # The agent's branch is checked out in another worktree already, so Git refuses a second one.
-    await git('worktree', 'add', '--quiet', '-b', 'verifold/ada', str(tmp_path / 'other'), cwd=project)
+    branch = agent_branch(copy, 'ada')
+    await git('worktree', 'add', '--quiet', '-b', branch, str(tmp_path / 'other'), copy.commit, cwd=project)
 
     with pytest.raises(GitError, match=r'git worktree add .* failed') as refused:
         await agent_folder(project, 'ada')
@@ -471,11 +513,16 @@ async def test_a_worktree_that_git_refuses_in_an_ordinary_project_gives_gits_own
 async def test_in_a_partial_clone_the_error_names_commands_that_fetch_what_the_folder_needs(tmp_path: Path) -> None:
     origin = await committed_project(tmp_path / 'origin')
     await git('config', 'uploadpack.allowFilter', 'true', cwd=origin)
-    # A clone without the files of its commits, and without a checkout that would have fetched them.
+    # A clone without the files of its commits, and without a checkout that would have fetched them. Its index
+    # and its folder hold the file of the last commit, whose object the clone lacks.
     project = tmp_path / 'project'
     await plain_git(
         'clone', '--quiet', '--filter=blob:none', '--no-checkout', f'file://{origin}', str(project), cwd=tmp_path
     )
+    await git('read-tree', 'HEAD', cwd=project)
+    (project / 'data.csv').write_text('x,y\n1,2\n')
+    os.utime(project / 'data.csv', (1_000_000_000, 1_000_000_000))
+    await git('update-index', '--refresh', cwd=project)
 
     with pytest.raises(GitError) as refused:
         await agent_folder(project, 'ada')
