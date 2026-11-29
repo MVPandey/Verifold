@@ -73,7 +73,7 @@ export function NeedsPage({ api, data, now }: PageProps): ReactElement {
   );
 }
 
-export function NeedCard(props: {
+function NeedCard(props: {
   readonly item: PostView;
   readonly agents: readonly AgentView[];
   readonly paused: boolean;

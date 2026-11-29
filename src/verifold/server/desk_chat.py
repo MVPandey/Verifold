@@ -3,7 +3,7 @@
 from verifold.protocol.app import DeskAction, DeskView
 from verifold.protocol.events import BudgetSet, DeliverableSet, Posted, QuestionRevised, TimeSet
 from verifold.protocol.ids import PERSON, PostId
-from verifold.protocol.posts import HeadlineNumber, Round
+from verifold.protocol.posts import Round
 from verifold.society.board import Board
 from verifold.society.views import thread_view
 
@@ -54,10 +54,6 @@ def desk_actions(board: Board) -> tuple[DeskAction, ...]:
 
 def _posted(entry: Posted, on: PostId) -> DeskAction:
     post = entry.post
-    if isinstance(post, HeadlineNumber):
-        return DeskAction(
-            on=on, at=entry.at, kind='milestones', post=post.id, thread=post.thread, milestones=post.milestones
-        )
     kind = 'round' if isinstance(post, Round) else 'post'
     return DeskAction(on=on, at=entry.at, kind=kind, post=post.id, thread=post.thread)
 

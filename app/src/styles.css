@@ -3252,6 +3252,10 @@ a.file:hover {
     right: 18px;
     z-index: 40;
   }
+  /* The line of a lab that is open to read starts under the count in the corner, so the count covers none of it. */
+  .read-only:has(~ .f-top .o-count) {
+    padding-top: 48px;
+  }
   .f-members .f-panel {
     top: auto;
     left: 0;
@@ -4596,9 +4600,6 @@ button.v-count:hover {
 .a-fold a {
   color: var(--ink2);
 }
-.a-fold-closing {
-  margin: 2px 0 0;
-}
 .k-card {
   list-style: none;
   margin: 6px 0 12px;
@@ -5095,12 +5096,6 @@ button.v-count:hover {
   background: var(--card);
   color: var(--ink);
   font: inherit;
-}
-.d-choice-row input.d-unit {
-  flex: 0 1 90px;
-}
-.d-choice p.d-milestones {
-  margin-top: 18px;
 }
 @media (max-width: 1000px) {
   .d-tabs,

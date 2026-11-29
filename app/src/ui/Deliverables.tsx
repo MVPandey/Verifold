@@ -44,6 +44,8 @@ export function DeliverDoor(props: {
   readonly open: boolean;
   readonly onToggle: () => void;
 }): ReactElement {
+  // A lab that is open to read takes no deliverable, so the door offers none to add.
+  const readOnly = useReadOnly();
   return (
     <button
       type="button"
@@ -63,7 +65,7 @@ export function DeliverDoor(props: {
           ))}
         </span>
       )}
-      <u>{props.open ? 'Close' : props.list.length === 0 ? 'Add' : 'Open'}</u>
+      <u>{props.open ? 'Close' : props.list.length === 0 && !readOnly ? 'Add' : 'Open'}</u>
     </button>
   );
 }
@@ -265,7 +267,7 @@ function Item(props: Shared & { readonly item: Deliverable }): ReactElement {
  * note, the detail behind "Read the detail", what the person decided about it, and the person's buttons. A button names the offer by its author. No
  * text of an agent stands inside a sentence of the app or inside a control's name.
  */
-export function OfferBlock(
+function OfferBlock(
   props: Shared & {
     readonly item: Deliverable;
     readonly offer: DeliverableOffer;

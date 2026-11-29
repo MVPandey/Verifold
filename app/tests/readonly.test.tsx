@@ -14,13 +14,14 @@ import type {
   ThreadView,
 } from '../src/api/types.ts';
 import { memberLine, stateLine } from '../src/model/agents.ts';
-import { clock } from '../src/model/format.ts';
+import { clock, dayClock } from '../src/model/format.ts';
 import type { ActionPost } from '../src/model/allowances.ts';
 import { openToRead, readLine } from '../src/model/readonly.ts';
 import { quietBand, turnLine } from '../src/model/status.ts';
+import { clockLine, endLine, recordLine } from '../src/model/time.ts';
 import { ActionRequest, AllowanceCard, usePress } from '../src/ui/Allowances.tsx';
 import { DashboardTab } from '../src/ui/Dashboard.tsx';
-import { Deliverables } from '../src/ui/Deliverables.tsx';
+import { DeliverDoor, Deliverables } from '../src/ui/Deliverables.tsx';
 import { Composer } from '../src/ui/parts.tsx';
 import { LabPage, QuestionForm } from '../src/ui/LabPage.tsx';
 import { NeedsPage } from '../src/ui/NeedsPage.tsx';
@@ -147,12 +148,20 @@ describe('a lab that is open to read', () => {
 
   it('shows the lab page with its question, its threads, and its rail, and nothing to send, edit, or open', () => {
     Object.assign(globalThis, { window: { localStorage: { getItem: () => '{}' } } });
+    const wait = {
+      kind: 'answer',
+      agent: 'agent-1',
+      what: 'Which data?',
+      since: '2026-11-06T14:20:00Z',
+      post: 'p-9',
+      thread: 't-1',
+    } as const;
     const page = both(
       <LabPage
         api={{} as Api}
         data={{
           setup: null,
-          lab,
+          lab: { ...lab, waits: [wait] },
           threads: [summary()],
           needs: [],
           report: null,
@@ -174,9 +183,14 @@ describe('a lab that is open to read', () => {
     assert.deepEqual(sends(page.read), []);
     assert.ok(page.read.includes(lab.question));
     assert.ok(page.read.includes('The lab is open to read'));
+    // What waits for the person is in the rail, and nothing there is to answer.
+    assert.ok(page.runs.includes('<em>Answer</em>'));
+    assert.ok(page.read.includes(`<b>${agents[0]?.agent.name ?? ''}</b> ${wait.what}`));
+    assert.ok(page.read.includes('<em>Open</em>'));
+    assert.equal(page.read.includes('<em>Answer</em>'), false);
   });
 
-  it('offers no round, no new question, and no second of a proposal, also where the first screen shows them', () => {
+  it('offers no round, no new question, and no second of a proposal', () => {
     const round = both(<RoundOpener round={null} now={now} onOpen={() => Promise.resolve()} />);
     const question = both(
       <QuestionForm
@@ -363,7 +377,7 @@ describe('a lab that is open to read', () => {
     const top = both(
       <Top
         folder="~/code/sort-bench"
-        route={{ page: 'wall' }}
+        route={{ page: 'lab' }}
         open={{
           lab,
           threads: [summary()],
@@ -399,6 +413,22 @@ describe('a lab that is open to read', () => {
       assert.equal(top.read.includes(control), false, control);
     }
     assert.ok(top.read.includes('2 agents, no live activity'));
+    // No server runs the lab, so the clock says what the record covers, and the time panel counts no time down.
+    assert.ok(top.runs.includes(`<summary>${clockLine(lab, now)}</summary>`));
+    assert.ok(top.read.includes(`<summary>${recordLine(lab, [summary()], now)}</summary>`));
+    const opening = dayClock(lab.opened_at, now);
+    assert.equal(
+      recordLine(lab, [summary()], now),
+      `Record from ${opening} to ${dayClock(summary().last_at, now)}`,
+    );
+    assert.equal(recordLine(lab, [], now), `Record from ${opening} to ${opening}`);
+    assert.ok(top.runs.includes(endLine(lab, now)));
+    assert.equal(top.read.includes(endLine(lab, now)), false);
+    assert.ok(
+      top.read.includes(
+        `<p>In the record, the lab ends at ${dayClock(lab.ends_at ?? '', now)}.</p>`,
+      ),
+    );
     assert.ok(sheet.runs.includes('What you can do'));
     assert.equal(sheet.read.includes('What you can do'), false);
   });
@@ -444,6 +474,10 @@ describe('a lab that is open to read', () => {
       assert.equal(deliverables.read.includes(control), false, control);
     }
     assert.ok(deliverables.read.includes('A one-page answer.'));
+    // With no deliverable, the door to the panel offers none to add.
+    const door = both(<DeliverDoor list={[]} open={false} onToggle={() => undefined} />);
+    assert.ok(door.runs.includes('<u>Add</u>'));
+    assert.ok(door.read.includes('<u>Open</u>'));
   });
 
   it('shows the norms as pages without Edit', () => {

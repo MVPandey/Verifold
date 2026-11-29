@@ -9,10 +9,9 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import Literal
 
-from verifold.protocol.app import NEEDS, AgentActivity, Closing, Missed, Need, Outcomes, PostRef, ProfileEdit, Wait
+from verifold.protocol.app import NEEDS, AgentActivity, Missed, Need, Outcomes, PostRef, ProfileEdit, Wait
 from verifold.protocol.events import Posted, ProfileSet
 from verifold.protocol.ids import PERSON, AgentId, ThreadId
-from verifold.protocol.join import line_text
 from verifold.protocol.posts import (
     Action,
     Answer,
@@ -21,7 +20,6 @@ from verifold.protocol.posts import (
     Close,
     MoveRequest,
     Objection,
-    Post,
     Reading,
     Report,
     Result,
@@ -77,51 +75,21 @@ def waits(board: Board, now: datetime | None = None) -> tuple[Wait, ...]:
 
 
 def missed(board: Board, now: datetime | None = None) -> tuple[Missed, ...]:
-    """
-    Return the asks and actions for the person that stopped waiting before an answer, the newest first.
-
-    Each one has its asker's closing words. They come from the board's index of replies, so they add work that
-    grows with the replies to these posts and not with the record. Each is one line of `MAX_LINE` characters at most.
-    """
+    """Return the asks and actions for the person that stopped waiting before an answer, the newest first."""
     found = (
-        _missed(board, entry, entry.post) for entry in missed_posts(board, now) if isinstance(entry.post, Ask | Action)
+        Missed(
+            kind='approval' if isinstance(entry.post, Action) or entry.post.request == 'permission' else 'answer',
+            agent=entry.post.author,
+            what=_what(entry.post),
+            since=entry.at,
+            post=entry.post.id,
+            thread=entry.post.thread,
+            ended_at=_ended_at(board, entry),
+        )
+        for entry in missed_posts(board, now)
+        if isinstance(entry.post, Ask | Action)
     )
     return tuple(reversed(tuple(found)))
-
-
-def _missed(board: Board, entry: Posted, post: Ask | Action) -> Missed:
-    ended = _ended_at(board, entry)
-    return Missed(
-        kind='approval' if isinstance(post, Action) or post.request == 'permission' else 'answer',
-        agent=post.author,
-        what=_what(post),
-        since=entry.at,
-        post=post.id,
-        thread=post.thread,
-        ended_at=ended,
-        closing=_closing(board, post, ended),
-    )
-
-
-def _closing(board: Board, post: Ask | Action, ended: datetime) -> Closing | None:
-    # The asker's first reply from the end on. The answer that ends a request of a harness has the asker as its
-    # author, and Verifold wrote it, so it is no closing.
-    reply = next(
-        (
-            entry.post
-            for entry in board.replies(post.id)
-            if entry.post.author == post.author and entry.at >= ended and not _by_verifold(entry.post)
-        ),
-        None,
-    )
-    if reply is None:
-        return None
-    return Closing(id=reply.id, thread=reply.thread, author=reply.author, text=line_text(reply.text))
-
-
-def _by_verifold(post: Post) -> bool:
-    # A post that Verifold wrote in an agent's name.
-    return isinstance(post, Answer) and (post.ends_request or post.for_request is not None)
 
 
 def _ended_at(board: Board, entry: Posted) -> datetime:

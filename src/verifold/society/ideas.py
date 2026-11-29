@@ -38,7 +38,6 @@ from verifold.protocol.join import (
     IdeaState,
     IdeaView,
     MapView,
-    Retirement,
     TryLine,
     line_text,
 )
@@ -262,9 +261,8 @@ def map_view(board: Board, now: datetime, *, whole: bool = False) -> MapView:
     Return the map as the board shows it: each branch with its counts and its ideas, in force first.
 
     The caller passes the board as its reader sees it, so an idea that is sealed for the reader hangs on no branch.
-    With `whole`, as for the person, every idea is there with its whole text, and each retired branch has the
-    reading that retired it with that reading's reason. Otherwise the map holds the newest `MAX_MAP_IDEAS` ideas,
-    each text cut to `MAX_LINE` characters.
+    With `whole`, as for the person, every idea is there with its whole text. Otherwise the map holds the newest
+    `MAX_MAP_IDEAS` ideas, each text cut to `MAX_LINE` characters.
     """
     found = ideas_of(board)
     listed = found.ideas if whole else found.ideas[-MAX_MAP_IDEAS:]
@@ -277,7 +275,6 @@ def map_view(board: Board, now: datetime, *, whole: bool = False) -> MapView:
                 **dict(_line(board, item, now)),
                 added_by=item.added.post.id,
                 retired_by=item.retired.post.id if item.retired else None,
-                retirement=_retirement(item.retired) if whole and item.retired else None,
                 idea_list=tuple(view for view in views.values() if view.branch == item.branch.id),
             )
             for item in ordered
@@ -287,13 +284,6 @@ def map_view(board: Board, now: datetime, *, whole: bool = False) -> MapView:
         sealed=sum(_sealed(entry.post) for entry in found.ideas),
         left_out=len(found.ideas) - len(listed),
     )
-
-
-def _retirement(entry: Posted) -> Retirement:
-    # The reading's own reason: the coordinator's line of why, or else the reading's headline.
-    post = entry.post
-    words = post.why if isinstance(post, Reading) and post.why else post.text
-    return Retirement(id=post.id, thread=post.thread, author=post.author, at=entry.at, text=line_text(words))
 
 
 def _idea_view(board: Board, entry: Posted, found: Ideas, *, whole: bool) -> IdeaView:

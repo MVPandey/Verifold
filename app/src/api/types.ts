@@ -123,73 +123,10 @@ export interface Wait {
   readonly thread: string;
 }
 
-/**
- * The asker's own words after its ask or action for the person stopped waiting: its first post that replies to it
- * after the end. The answer that Verifold writes in the asker's name when a request of a harness ends is never one.
- */
-export interface Closing extends PostRef {
-  readonly author: string;
-  /** The post's headline as a post's line shows it: whole, or cut to 300 characters with a mark that says so. */
-  readonly text: string;
-}
-
 /** An ask or an action for the person that stopped waiting before the person answered, so nothing was done for it. */
 export interface Missed extends Wait {
   /** When it stopped waiting. */
   readonly ended_at: string;
-  /** The asker's own words after the end, or `null` when it wrote none. An older server sends none. */
-  readonly closing?: Closing | null;
-}
-
-/** A post by its ID, its thread, its author, and its time, so that the app can link to it and name who wrote it. */
-export interface PostMark extends PostRef {
-  readonly author: string;
-  readonly at: string;
-}
-
-/** A result whose state changed in the period of `Changes`, and the check that decides its state now. */
-export interface ResultCheck {
-  readonly result: PostMark;
-  /**
-   * The newest check of the result that counts and has the outcome of the result's state now: one that holds for a
-   * confirmed result, and one that fails for a result that did not hold. A check counts while its own author has not
-   * conceded an objection to it. It is in the result's thread.
-   */
-  readonly check: PostMark;
-}
-
-/**
- * What changed in one thread in the period of `Changes`, counted from the record. A result is confirmed while its
- * standing is `checked` or `held_up`, the rule of `ThreadSummary.checked`. It did not hold while a check of it that
- * fails counts. An objection alone is no test, so a result that only an objection disputes is neither. A result
- * counts in its state now when that state is not its state at the start of the period.
- */
-export interface ThreadChanges {
-  readonly thread: string;
-  /** How many results were posted in the thread in the period, also the ones that their authors conceded since. */
-  readonly results: number;
-  /** How many results of the thread are confirmed now and were not confirmed at the start. */
-  readonly confirmed: number;
-  /** How many results of the thread did not hold now and had not failed a check at the start. */
-  readonly failed: number;
-  /** The confirmed results whose checks are the newest, at most three, oldest check first. */
-  readonly confirmed_posts: readonly ResultCheck[];
-  /** The results that did not hold, chosen and ordered as `confirmed_posts`. */
-  readonly failed_posts: readonly ResultCheck[];
-}
-
-/**
- * What changed in the lab's threads in the lab's last 24 hours: counts of the record, and posts by reference. The
- * period ends at the lab's present, the time of its newest post, also in a lab that ended. It starts 24 hours before
- * that, or at the lab's opening when the lab is younger. A post of the person does not start it again. Each result
- * counts once at most, in its state now: one that held and then failed a check in the period did not hold. Nothing
- * here ranks a thread or a post.
- */
-export interface Changes {
-  /** When the period starts: 24 hours before the lab's newest post, or the lab's opening when that is later. */
-  readonly start: string;
-  /** Each thread with a count that is not zero, in the order that the threads opened. */
-  readonly threads: readonly ThreadChanges[];
 }
 
 /**
@@ -708,14 +645,6 @@ export interface LabView {
   readonly actions_paused?: string | null;
   /** The asks and actions that stopped waiting before the person answered, the newest first. */
   readonly missed?: readonly Missed[];
-  /**
-   * When the person's newest post was written, or `null` while the person wrote none. Every post of the person
-   * counts: the question that opens the lab, a message, an answer, and the post that records a press, such as a yes.
-   * An older server sends none.
-   */
-  readonly person_wrote_at?: string | null;
-  /** What changed in the lab's threads in its last 24 hours, or since it opened. An older server sends none. */
-  readonly changes?: Changes;
   /** The lab's headline number, or `null` while nobody named one. An older server sends none. */
   readonly headline_number?: HeadlineView | null;
   /** The version of the dashboard that stands, or `null` while the lab has none. */
@@ -761,54 +690,17 @@ export interface MeasureView {
   readonly standing: Standing;
 }
 
-/**
- * The person's milestones for the headline number: the values that the person aims at, in the order that the number
- * reaches them, in one unit. Two or more go one way: each one above the one before it, or each one below it.
- */
-export interface Milestones {
-  /** Each value as an exact decimal string, in the person's order. */
-  readonly values: readonly string[];
-  readonly unit: string;
-}
-
 /** The lab's headline number: its label, who named it, and the newest measure with that label, or `null`. */
 export interface HeadlineView {
   readonly label: string;
-  /** The post that named the label. With the person's milestones, the post that stated them. */
+  /** The post that named the label. */
   readonly post: string;
-  /** The person, the desk for the person, or the agent that held the coordinator seat. */
+  /** The person, or the agent that held the coordinator seat. */
   readonly named_by: string;
   readonly named_at: string;
   /** The coordinator's one line of why. Empty for the person's naming. */
   readonly why: string;
   readonly measure: MeasureView | null;
-  /**
-   * The oldest measure with the label that its author did not concede, whatever its unit: `measure` itself while the
-   * label has one. A measure with a label from before a renaming is none. An older server sends none.
-   */
-  readonly first?: MeasureView | null;
-  /**
-   * `measure`'s value minus `first`'s, as an exact decimal string, or `null` when the two units differ. An older
-   * server sends none.
-   */
-  readonly change?: string | null;
-  /**
-   * The person's milestones for the label, or `null` while the person stated none. A naming of another label ends
-   * them. An older server sends none.
-   */
-  readonly milestones?: Milestones | null;
-  /**
-   * How many milestones `measure` reached, counted from the first: its value is at each one, or beyond it in the
-   * direction of the milestones. One milestone rises when `first` is at it or below it. `null` while nothing is
-   * counted: no milestones, no measure, `measure` in another unit than the milestones, or one milestone with no
-   * `first` in its unit.
-   */
-  readonly reached?: number | null;
-  /**
-   * The index in `milestones.values` of the next milestone, the first one that `measure` has not reached. `null`
-   * when every milestone is reached, and while nothing is counted.
-   */
-  readonly next_milestone?: number | null;
 }
 
 /** The version of the dashboard that stands: its post, its page's path, its author, when it came, and its size. */
@@ -1415,8 +1307,6 @@ export type Post =
       /** The label of the lab's headline number from now on. An empty label takes it back. */
       readonly kind: 'headline_number';
       readonly label: string;
-      /** The person's milestones that the naming states. Absent from every other naming. */
-      readonly milestones?: Milestones | null;
     })
   | (PostBase & {
       /** One version of the lab's dashboard: the page that `evidence` pins, with its size in bytes. */
@@ -1685,15 +1575,7 @@ export interface SpareSeats {
 
 /** What the desk did on the person's word. */
 export type DeskDeed =
-  | 'post'
-  | 'round'
-  | 'question'
-  | 'deliverable'
-  | 'time'
-  | 'budget'
-  | 'milestones'
-  | 'interrupt'
-  | 'allowance';
+  'post' | 'round' | 'question' | 'deliverable' | 'time' | 'budget' | 'interrupt' | 'allowance';
 
 /** One action of the desk, with the person's post in the desk chat that it rests on. */
 export interface DeskAction {
@@ -1715,8 +1597,6 @@ export interface DeskAction {
   readonly dollars?: number | null;
   /** For a draft of an allowance: its ID. The draft allows nothing until the person confirms it. */
   readonly allowance?: string | null;
-  /** For the milestones of the headline number: the ones that the desk stated, `null` when it took them back. */
-  readonly milestones?: Milestones | null;
 }
 
 /** What the panel for the desk shows: the desk, the desk chat, and what the desk did on the person's word. */
@@ -1810,8 +1690,8 @@ export interface PostLine {
   readonly text: string;
   /** A line leaves out each field that holds nothing, so the post that it replies to and its author's line can be absent. */
   readonly reply_to?: string | null;
-  /** The post's place in the record. A line has no time: a thread's `last_at` dates its newest post. */
   readonly seq: number;
+  readonly at: string;
   /** Who the author is. Absent for a post of the person. */
   readonly by?: Byline | null;
 }
@@ -1859,10 +1739,6 @@ export interface ThreadSummary {
   readonly crossed: number;
   /** When the newest result of a line of work came. `null` without one, and for any other thread. */
   readonly last_result_at: string | null;
-  /** When the newest plan of a line of work came. `null` without one, and for any other thread. */
-  readonly last_plan_at: string | null;
-  /** When each author's newest post in the thread was written, by author, the person among them, the newest first. */
-  readonly newest_post_at: Readonly<Record<string, string>>;
   /** How many obstacles of a line of work are open: ruled-out posts that no plan and no result builds on. */
   readonly open_obstacles: number;
   /** The thread's tasks that are open, claimed, or handed back, oldest first. */
@@ -2002,22 +1878,10 @@ export interface IdeaView {
   readonly sealed?: boolean;
 }
 
-/** The reading that retired a branch: the post, its author, its time, and the reading's own reason. */
-export interface Retirement {
-  readonly id: string;
-  readonly thread: string;
-  readonly author: string;
-  readonly at: string;
-  /** The reading's `why` when it has one, or else its headline: whole, or cut to 300 characters with a mark. */
-  readonly text: string;
-}
-
 /** A branch on the map: its counts, the readings that added and retired it, and its ideas in the order posted. */
 export interface BranchView extends BranchLine {
   readonly added_by: string;
   readonly retired_by?: string | null;
-  /** The reading in `retired_by`, with its author, its time, and its reason. Absent while the branch is in force. */
-  readonly retirement?: Retirement | null;
   readonly idea_list?: readonly IdeaView[];
 }
 

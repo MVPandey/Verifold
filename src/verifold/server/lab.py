@@ -64,7 +64,7 @@ from verifold.protocol.events import (
 )
 from verifold.protocol.ids import PERSON, AgentId, BranchId, DeliverableId, PostId, ThreadId
 from verifold.protocol.join import ActRequest, MeasureRequest, PostRequest
-from verifold.protocol.measures import Milestones, same_label
+from verifold.protocol.measures import same_label
 from verifold.protocol.moves import (
     AddMove,
     AddSeat,
@@ -110,7 +110,6 @@ from verifold.society.candidates import check_names_candidate, check_read
 from verifold.society.coordinator import check_asks, check_why, covers_now, permission_choice, time_given
 from verifold.society.dashboards import DASHBOARD_TITLE, check_page_held, dashboard_thread
 from verifold.society.deliverables import accepted, check_decidable, live, offers_title, told_at
-from verifold.society.desk import speaks_for_person
 from verifold.society.errors import RejectedEvent
 from verifold.society.fold import apply, fold
 from verifold.society.given import name_for, picture_for
@@ -793,11 +792,8 @@ class Lab:
         """
         board = self._board
         named = naming(board)
-        # The person's naming of the coordinator's label makes it the person's, which the coordinator then keeps. The
-        # desk's naming for the person is the person's already, so the person's naming of its label keeps its
-        # milestones. A naming of another label holds no milestones.
-        same = same_label(headline_label(board), label)
-        if same and (named is None or (speaks_for_person(named.post) if by == PERSON else named.post.author == by)):
+        # The person's naming of the coordinator's label makes it the person's, which the coordinator then keeps.
+        if same_label(headline_label(board), label) and (named is None or named.post.author == by):
             return None
         who = 'The person' if by == PERSON else 'The coordinator'
         text = (
@@ -805,52 +801,6 @@ class Lab:
             if label
             else f"{who} took back the lab's headline number."
         )
-        return await self._name(label, by, text, why=why or None)
-
-    async def set_milestones(self, milestones: Milestones | None, on: Said | None = None) -> Posted | None:
-        """
-        Record the person's milestones for the label of the headline number that stands, and return the post, or `None`.
-
-        The post names that label again with the milestones, in the question's thread, so it tells the lab as a
-        naming does. `None` takes the milestones back. With `on`, the desk states them on the person's word, and its
-        post is for the person. Milestones that stand already record nothing.
-
-        Raises:
-            RejectedEvent: The lab has no headline number, or the step breaks a rule of the record, as
-                `society.measures.check_measure_post` and `society.desk.check_desk_post` say.
-
-        """
-        board = self._board
-        named = naming(board)
-        if named is None or not isinstance(named.post, HeadlineNumber) or not named.post.label:
-            raise RejectedEvent(
-                'The lab has no headline number, so its milestones have no label. The person names the label of the '
-                'headline number first.'
-            )
-        label = named.post.label
-        # Only the person's naming holds milestones, so the same ones stand on the person's word already.
-        if named.post.milestones == milestones:
-            return None
-        if milestones is None:
-            said = (MILESTONES_TAKEN_BACK_FOR_PERSON if on else MILESTONES_TAKEN_BACK).format(label=label)
-        else:
-            stated = MILESTONES_STATED_FOR_PERSON if on else MILESTONES_STATED
-            said = stated.format(label=label, values=_milestone_values(milestones))
-        return await self._name(label, on.by if on else PERSON, said, milestones=milestones, on=on)
-
-    async def _name(  # noqa: PLR0913
-        self,
-        label: str,
-        by: AgentId,
-        text: str,
-        *,
-        why: str | None = None,
-        milestones: Milestones | None = None,
-        on: Said | None = None,
-    ) -> Posted:
-        # A naming of the headline number in the question's thread. A lab from before the question had a thread gets
-        # one thread for these posts.
-        board = self._board
         thread = question_thread(board) or next(
             (
                 opened.thread.id
@@ -867,14 +817,11 @@ class Lab:
                 author=by,
                 text=text,
                 label=label,
-                why=why,
-                milestones=milestones,
-                for_person=on is not None,
-                on=on.post if on else None,
+                why=why or None,
             )
             return Posted(seq=seq, at=at, post=named)
 
-        opens = () if thread else (_open_thread(HEADLINE_TITLE, by, for_person=on is not None),)
+        opens = () if thread else (_open_thread(HEADLINE_TITLE, by),)
         posted = await self._commit(*opens, build)
         return posted.posts[-1]
 
@@ -1608,19 +1555,6 @@ DELIVERABLES_TITLE: Final = 'Deliverables'
 HEADLINE_TITLE: Final = 'The headline number'
 """The title of the thread that names the headline number in a lab from before the question had a thread."""
 
-MILESTONES_STATED: Final = 'The person stated the milestones of the headline number "{label}": {values}.'
-MILESTONES_TAKEN_BACK: Final = 'The person took back the milestones of the headline number "{label}".'
-MILESTONES_STATED_FOR_PERSON: Final = (
-    'The desk stated the milestones of the headline number "{label}" for the person: {values}.'
-)
-MILESTONES_TAKEN_BACK_FOR_PERSON: Final = (
-    'The desk took back the milestones of the headline number "{label}" for the person.'
-)
-"""
-The text of the post that tells the lab of the person's milestones, which Verifold writes. The values come in the
-person's order, each with its unit.
-"""
-
 TOLD_WINDOW: Final = timedelta(seconds=60)
 """How long after a post about a new sentence or a removal the next such change sends no post."""
 
@@ -1904,15 +1838,6 @@ def _reach_limits(board: Board, at: datetime, events: list[Event], disk: DiskUse
     event = LimitReached(seq=board.seq + 1, at=at, limit=limit, disk_bytes=total if limit == 'disk' else None)
     events.append(event)
     return apply(board, event)
-
-
-def _milestone_values(milestones: Milestones) -> str:
-    # The values in the person's order, each with its unit, as a measure's text writes a value.
-    *rest, last = (f'{value:f} {milestones.unit}'.rstrip() for value in milestones.values)
-    if not rest:
-        return last
-    # A list of three or more takes a comma before its "and".
-    return f'{", ".join(rest)}{"," if len(rest) > 1 else ""} and {last}'
 
 
 def _headline(text: str) -> str:

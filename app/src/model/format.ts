@@ -42,21 +42,9 @@ export function tokens(count: number): string {
   return `${Math.round(count / 1_000_000)}M`;
 }
 
-/** Return an amount in US dollars as `$0.37` or `$1,250.00`. */
+/** Return an amount in US dollars as `$0.37`. */
 export function money(usd: number): string {
-  return `$${grouped(usd.toFixed(2))}`;
-}
-
-/**
- * Return a plain decimal with a comma between each group of three digits before the point, as a person writes it:
- * `10000.5` reads `10,000.5`, and `-1234` reads `-1,234`. The digits stay as they are, so no value changes. A text
- * that is no plain decimal comes back as it is.
- */
-export function grouped(value: string): string {
-  const match = /^(-?)(\d+)(\.\d+)?$/.exec(value);
-  if (!match) return value;
-  const [, sign = '', whole = '', part = ''] = match;
-  return `${sign}${whole.replace(/\B(?=(\d{3})+$)/g, ',')}${part}`;
+  return `$${usd.toFixed(2)}`;
 }
 
 /**
@@ -70,48 +58,29 @@ export function article(count: number): 'a' | 'an' {
 }
 
 /**
- * Return a plain decimal rounded half away from zero to `places` digits after the point, with no groups: `0.1434` to 2
- * places reads `0.14`, `-2.4` to 2 places reads `-2.40`, and `119.5` to 0 places reads `120`. A text that is no plain
- * decimal comes back as it is.
- */
-export function rounded(value: string, places: number): string {
-  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(value.trim());
-  if (!match) return value;
-  const [, sign = '', whole = '0', part = ''] = match;
-  let digits = BigInt(`${whole}${part}`);
-  if (part.length > places) {
-    const divisor = 10n ** BigInt(part.length - places);
-    const rest = digits % divisor;
-    digits = digits / divisor + (rest * 2n >= divisor ? 1n : 0n);
-  } else {
-    digits *= 10n ** BigInt(places - part.length);
-  }
-  const text = digits.toString().padStart(places + 1, '0');
-  const point = text.length - places;
-  const number = places > 0 ? `${text.slice(0, point)}.${text.slice(point)}` : text;
-  return digits === 0n ? number : `${sign}${number}`;
-}
-
-/** Return how many digits a plain decimal has after its point: 2 for `119.77`, and 0 for `60`. */
-export function placesOf(value: string): number {
-  return value.split('.')[1]?.length ?? 0;
-}
-
-/**
  * Return a decimal as the person reads it on the lab's page, rounded half away from zero. A value of 1 or more has
  * exactly two digits after the point, or none when it is whole: `119.7695` reads `119.77`, `46.6` reads `46.60`, and
  * `60.00` reads `60`. A value below 1 has four significant digits at most, with no zeros at the end: `0.123456` reads
- * `0.1235`. The digits before the point stand in groups of three, as `10,000.50`. A text that is no plain decimal
- * comes back as it is. The record and the thread keep the exact value.
+ * `0.1235`. A text that is no plain decimal comes back as it is. The record and the thread keep the exact value.
  */
 export function readable(value: string): string {
   const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(value.trim());
   if (!match) return value;
-  const [, , whole = '0', part = ''] = match;
+  const [, sign = '', whole = '0', part = ''] = match;
   const first = part.search(/[1-9]/);
   if (BigInt(whole) === 0n && first < 0) return '0';
   const cents = BigInt(whole) > 0n;
-  const [number = '', fraction = ''] = rounded(value, cents ? 2 : first + 4).split('.');
-  const kept = cents ? (/^0+$/.test(fraction) ? '' : fraction) : fraction.replace(/0+$/, '');
-  return grouped(kept ? `${number}.${kept}` : number);
+  const keep = cents ? 2 : first + 4;
+  let digits = BigInt(`${whole}${part}`);
+  if (part.length > keep) {
+    const divisor = 10n ** BigInt(part.length - keep);
+    const rest = digits % divisor;
+    digits = digits / divisor + (rest * 2n >= divisor ? 1n : 0n);
+  } else {
+    digits *= 10n ** BigInt(keep - part.length);
+  }
+  const text = digits.toString().padStart(keep + 1, '0');
+  const tail = text.slice(text.length - keep);
+  const fraction = cents ? (/^0+$/.test(tail) ? '' : tail) : tail.replace(/0+$/, '');
+  return `${sign}${text.slice(0, text.length - keep)}${fraction ? `.${fraction}` : ''}`;
 }

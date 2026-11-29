@@ -5,14 +5,13 @@ import type { Api } from '../api/client.ts';
 import { messageOf } from '../api/client.ts';
 import type { AgentView, HarnessOption, Invitation, LabView, ThreadSummary } from '../api/types.ts';
 import { earlierReruns, labTotal } from '../model/agents.ts';
-import { ageLine, readEndLine } from '../model/home.ts';
 import { href } from '../model/route.ts';
 import type { Route } from '../model/route.ts';
 import { nearLimit, pauseTold, seatLines } from '../model/pace.ts';
 import { modelSummary, needsModel, newSeat, seatChoice } from '../model/setup.ts';
 import { stopLine } from '../model/settings.ts';
 import { WAITS_ID, needGroups, turnLine, waitsLine, whereLine } from '../model/status.ts';
-import { clockLine, endLine, moreTime } from '../model/time.ts';
+import { clockLine, endLine, moreTime, readEndLine, recordLine } from '../model/time.ts';
 import { MarksAndRoles, Name, Profiles, Who } from './Picture.tsx';
 import { InvitationText, OpenFolder, ShownProfile, StartAgain } from './Profile.tsx';
 import { LimitsPanel } from './Limits.tsx';
@@ -45,6 +44,7 @@ export function Top(props: {
   // The invitation is here, and not in the member list, because the list starts again on every new page. It holds
   // the only copy of the agent's token, so it stays until the person closes it.
   const [invitation, setInvitation] = useState<Invitation | null>(null);
+  const readOnly = useReadOnly();
   const current = (on: boolean): 'page' | undefined => (on ? 'page' : undefined);
 
   // Escape closes an open panel, and so does a press anywhere outside it. While a profile is open, both belong
@@ -68,15 +68,24 @@ export function Top(props: {
   const waits = open ? waitsLine(open.lab.waits.length) : null;
   return (
     <header className="f-top">
-      <a className="f-brand" href={href({ page: 'home' })}>
+      <a className="f-brand" href={href({ page: 'lab' })}>
         verifold
       </a>
       <span>{open ? name : 'New lab'}</span>
       <nav className="f-nav" aria-label="Pages">
         {open ? (
           <>
-            {/* The lab's page has its own top and no top bar, so this link never names the page that shows. */}
-            <a href={href({ page: 'home' })}>Lab</a>
+            <a
+              href={href({ page: 'lab' })}
+              aria-current={current(
+                route.page === 'lab' ||
+                  route.page === 'thread' ||
+                  route.page === 'dashboard' ||
+                  route.page === 'map',
+              )}
+            >
+              Lab
+            </a>
             <a href={href({ page: 'needs' })} aria-current={current(route.page === 'needs')}>
               Needs you
               {open.needs > 0 ? <span className="count">{open.needs}</span> : null}
@@ -96,10 +105,9 @@ export function Top(props: {
           {waits ? (
             <a
               className="o-count"
-              href={href({ page: 'home' })}
+              href={href({ page: 'lab' })}
               onClick={(event) => {
-                // On the wall the list is on the screen already, so the press goes to it and keeps the place. Elsewhere
-                // it leads to the lab's page, whose "Needs you" comes first.
+                // On the lab page the list is on the screen already, so the press goes to it and keeps the place.
                 const list = document.getElementById(WAITS_ID);
                 if (!list) return;
                 event.preventDefault();
@@ -122,10 +130,10 @@ export function Top(props: {
             onInvitation={setInvitation}
           />
           <details key={place} className="f-pop f-time" name="top">
-            {/* A lab that is open to read runs nowhere from here, so its clock says what the record covers. */}
+            {/* No server runs a lab that is open to read, so its clock says what the record covers. */}
             <summary>
-              {open.lab.open_to_read
-                ? ageLine(open.lab, open.now, open.threads)
+              {readOnly
+                ? recordLine(open.lab, open.threads, open.now)
                 : clockLine(open.lab, open.now)}
             </summary>
             <TimePanel lab={open.lab} now={open.now} api={open.api} onChange={open.onChange} />
@@ -151,7 +159,7 @@ export function Top(props: {
  * last. A row shows who the member is, the seats that it holds, its roles, its status in its own words, and what
  * it does now. A press on a row opens the member's profile, where the person's actions are.
  */
-export function Members(props: {
+function Members(props: {
   readonly api: Api;
   readonly onChange: () => void;
   readonly lab: LabView;
@@ -443,7 +451,7 @@ function InviteAgent(props: {
 }
 
 /** The lab's time: when it ends, more time, and the stop with its confirmation. Its budget and disk limit follow. */
-export function TimePanel(props: {
+function TimePanel(props: {
   readonly lab: LabView;
   readonly now: Date;
   readonly api: Api;
@@ -458,7 +466,7 @@ export function TimePanel(props: {
   if (readOnly) {
     return (
       <div className="f-panel timebox">
-        <p>{readEndLine(lab, props.now) ?? endLine(lab, props.now)}</p>
+        <p>{readEndLine(lab, props.now)}</p>
         <LimitsPanel lab={lab} api={props.api} onChange={props.onChange} />
         <LabPaceControls lab={lab} api={props.api} onChange={props.onChange} />
       </div>
