@@ -68,15 +68,22 @@ export interface MenuEntry {
 
 /**
  * Return the first seats: the person's saved choices for new labs, or one agent of each harness that this computer
- * has. A harness that this computer doesn't have gets a seat with no agents.
+ * has, and then the desk. A harness that this computer doesn't have gets a seat with no agents.
+ *
+ * The desk is the saved desk while this computer has its harness. Otherwise it is a seat of the harness of the
+ * first saved seat that this computer has, or of the first harness that it has, with that harness's own default
+ * model, effort, and mode, as `verifold run` adds it. So Verifold picks no model. Without any harness, no seat starts
+ * and the setup has no desk.
  */
 export function firstSeats(
   harnesses: readonly HarnessOption[],
   defaults: SetupDefaults,
 ): readonly Seat[] {
-  let room = MAX_AGENTS;
-  return harnesses.flatMap((option): readonly Seat[] => {
-    const saved = (defaults.agents ?? []).filter((choice) => choice.harness === option.name);
+  const work = (defaults.agents ?? []).filter((choice) => choice.desk !== true);
+  // One place stays for the desk.
+  let room = MAX_AGENTS - 1;
+  const seats = harnesses.flatMap((option): readonly Seat[] => {
+    const saved = work.filter((choice) => choice.harness === option.name);
     if (defaults.agents === null || saved.length === 0 || !option.available) {
       // One of each harness that this computer has, for as long as the lab has room. With saved choices, a
       // harness that they leave out starts none.
@@ -84,25 +91,71 @@ export function firstSeats(
       room -= count;
       return [newSeat(option.name, count)];
     }
-    const listed = new Set(option.offer?.models.map((model) => model.value));
-    return saved.map((choice) => ({
-      harness: option.name,
-      count: choice.count,
-      model: choice.model ?? '',
-      // A saved model that the harness does not list now stays as a typed one.
-      typed: option.offer !== null && choice.model !== null && !listed.has(choice.model),
-      effort: choice.effort ?? '',
-      mode: choice.mode ?? '',
-      role: choice.role ?? '',
-      family: choice.family ?? '',
-      onCall: choice.on_call ?? false,
-      coordinator: choice.coordinator ?? false,
-      // A saved choice switches on no power. The person does that for each lab.
-      powers: [],
-      desk: choice.desk ?? false,
-      acting: choice.acting ?? false,
-    }));
+    return saved.map((choice) => savedSeat(choice, option));
   });
+  const ready = (name: string): HarnessOption | undefined =>
+    harnesses.find((option) => option.name === name && option.available);
+  const kept = defaults.agents?.find((choice) => choice.desk === true);
+  const own = kept ? ready(kept.harness) : undefined;
+  if (kept && own) return [...seats, savedSeat(kept, own)];
+  const first =
+    work.find((choice) => ready(choice.harness))?.harness ??
+    harnesses.find((option) => option.available)?.name;
+  return first === undefined ? seats : [...seats, { ...newSeat(first), desk: true }];
+}
+
+function savedSeat(choice: SavedChoice, option: HarnessOption): Seat {
+  const listed = new Set(option.offer?.models.map((model) => model.value));
+  return {
+    harness: option.name,
+    count: choice.count,
+    model: choice.model ?? '',
+    // A saved model that the harness does not list now stays as a typed one.
+    typed: option.offer !== null && choice.model !== null && !listed.has(choice.model),
+    effort: choice.effort ?? '',
+    mode: choice.mode ?? '',
+    role: choice.role ?? '',
+    family: choice.family ?? '',
+    onCall: choice.on_call ?? false,
+    coordinator: choice.coordinator ?? false,
+    // A saved choice switches on no power. The person does that for each lab.
+    powers: [],
+    desk: choice.desk ?? false,
+    acting: choice.acting ?? false,
+  };
+}
+
+/** Return the title of the harness of the saved desk when this computer does not have it, or `null`. */
+export function awayDesk(
+  harnesses: readonly HarnessOption[],
+  defaults: SetupDefaults,
+): string | null {
+  const kept = defaults.agents?.find((choice) => choice.desk === true);
+  if (!kept) return null;
+  const option = harnesses.find((harness) => harness.name === kept.harness);
+  return option?.available ? null : (option?.title ?? kept.harness);
+}
+
+/**
+ * Return the setup's seats with the seat at `index` changed, as `withSeat` does, with one more rule: the setup keeps
+ * its desk after the other seats. A seat that the person turns into the desk gives one of its agents to the desk,
+ * and the desk before it goes, because a lab has one desk at most.
+ */
+export function changeSeat(seats: readonly Seat[], index: number, changed: Seat): readonly Seat[] {
+  const old = seats[index];
+  if (old === undefined || old.desk || !changed.desk) return withSeat(seats, index, changed);
+  const desk = {
+    ...changed,
+    count: 1,
+    coordinator: false,
+    onCall: false,
+    powers: [],
+    acting: false,
+  };
+  const left = seats.flatMap((seat, at) =>
+    seat.desk ? [] : [at === index ? { ...old, count: Math.max(0, old.count - 1) } : seat],
+  );
+  return [...left, desk];
 }
 
 /**
@@ -143,9 +196,9 @@ export function withSeat(seats: readonly Seat[], index: number, changed: Seat): 
   );
 }
 
-/** Return the seats with one more seat of a harness, after the harness's other seats. */
+/** Return the seats with one more seat of a harness, after the harness's other seats. The desk stays after them all. */
 export function addSeat(seats: readonly Seat[], harness: string): readonly Seat[] {
-  const last = seats.map((seat) => seat.harness).lastIndexOf(harness);
+  const last = seats.map((seat) => (seat.desk ? '' : seat.harness)).lastIndexOf(harness);
   const count = agentCount(seats) < MAX_AGENTS ? 1 : 0;
   return [...seats.slice(0, last + 1), newSeat(harness, count), ...seats.slice(last + 1)];
 }
@@ -174,9 +227,12 @@ export function needsModel(seat: Seat): boolean {
   return seat.typed && seat.count > 0 && seat.model.trim() === '';
 }
 
-/** Return whether the seats start agents and every one of them is on call, so that no agent starts by itself. */
+/**
+ * Return whether the seats start agents and every one of them is on call, so that no agent starts by itself. The desk
+ * waits for the person, so it does not count.
+ */
 export function allOnCall(seats: readonly Seat[]): boolean {
-  const chosen = seats.filter((seat) => seat.count > 0);
+  const chosen = seats.filter((seat) => seat.count > 0 && !seat.desk);
   return chosen.length > 0 && chosen.every((seat) => seat.onCall);
 }
 
@@ -206,6 +262,18 @@ export function oneFamily(
 /** Return how many agents the seats start. */
 export function agentCount(seats: readonly Seat[]): number {
   return seats.reduce((sum, seat) => sum + seat.count, 0);
+}
+
+/** Return how many agents of the lab's work the seats start: every agent but the desk. */
+export function workCount(seats: readonly Seat[]): number {
+  return agentCount(seats.filter((seat) => !seat.desk));
+}
+
+/** Return what the start button says: the agents of the work, and the desk when the seats have one. */
+export function startLabel(seats: readonly Seat[]): string {
+  const working = workCount(seats);
+  const desk = seats.some((seat) => seat.desk && seat.count > 0) ? ' and the desk' : '';
+  return `Start lab with ${String(working)} ${working === 1 ? 'agent' : 'agents'}${desk}`;
 }
 
 /** A lab's budget in tokens and in US dollars. `null` means no budget of that kind. */
@@ -294,12 +362,18 @@ export function seatChoice(seat: Seat): AgentChoice {
   };
 }
 
-/** Return what new labs start with, in words. */
+/**
+ * Return what new labs start with, in words. Without a saved desk, the setup and `verifold run` add one, so the
+ * words say so.
+ */
 export function defaultsLine(defaults: SetupDefaults, harnesses: readonly HarnessOption[]): string {
   const agents =
     defaults.agents === null
-      ? 'One agent of each harness that this computer has'
-      : defaults.agents.map((choice) => agentWords(choice, harnesses)).join('; ');
+      ? 'One agent of each harness that this computer has, and a desk'
+      : [
+          ...defaults.agents.map((choice) => agentWords(choice, harnesses)),
+          ...(defaults.agents.some((choice) => choice.desk === true) ? [] : ['a desk']),
+        ].join('; ');
   const time =
     defaults.minutes === null ? 'No time limit' : `Time limit: ${duration(defaults.minutes)}`;
   const kinds = [

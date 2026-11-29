@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { ReactElement } from 'react';
 
 import type { Api } from '../api/client.ts';
@@ -9,17 +9,21 @@ import {
   addSeat,
   agentCount,
   allOnCall,
+  awayDesk,
+  changeSeat,
   firstSeats,
   initials,
   modelSummary,
   needsModel,
+  newSeat,
   oneFamily,
   removeSeat,
   sentences,
   setupChoices,
+  startLabel,
   startRequest,
   step,
-  withSeat,
+  workCount,
 } from '../model/setup.ts';
 import type { Seat } from '../model/setup.ts';
 import { messageOf } from '../api/client.ts';
@@ -67,6 +71,10 @@ export function SetupPage(props: {
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const total = agentCount(picks);
+  const working = workCount(picks);
+  const desk = picks.findIndex((seat) => seat.desk);
+  const deskSeat = picks[desk];
+  const away = awayDesk(props.setup.harnesses, defaults);
   const family = oneFamily(picks, props.setup.harnesses);
   // A saved time limit that isn't one of the usual ones gets a button of its own.
   const [times] = useState<readonly TimeChoice[]>(() =>
@@ -176,18 +184,40 @@ export function SetupPage(props: {
             <HarnessSeats
               key={option.name}
               option={option}
+              // The desk has a section of its own.
               seats={picks.flatMap((seat, index) =>
-                seat.harness === option.name ? [[seat, index] as const] : [],
+                seat.harness === option.name && !seat.desk ? [[seat, index] as const] : [],
               )}
               full={total >= MAX_AGENTS}
               onStep={(index, change) => setPicks((old) => step(old, index, change))}
-              onSeat={(index, changed) => setPicks((old) => withSeat(old, index, changed))}
+              onSeat={(index, changed) => setPicks((old) => changeSeat(old, index, changed))}
               onAdd={() => setPicks((old) => addSeat(old, option.name))}
               onRemove={(index) => setPicks((old) => removeSeat(old, index))}
             />
           ))}
         </div>
       </section>
+
+      {deskSeat ? (
+        <section className="section">
+          <h2>The desk</h2>
+          <p className="sub">
+            The desk is the agent that you talk to. It answers you in the desk chat and acts on your
+            word, and it does none of the lab’s work. It is one more agent, and it takes a turn only
+            when you write to it.
+          </p>
+          {away ? (
+            <p className="quiet">
+              Your saved desk is a seat of {away}, which this computer does not have.
+            </p>
+          ) : null}
+          <DeskRow
+            harnesses={props.setup.harnesses}
+            seat={deskSeat}
+            onSeat={(changed) => setPicks((old) => changeSeat(old, desk, changed))}
+          />
+        </section>
+      ) : null}
 
       <section className="section">
         <h3>Can your agents run in auto mode?</h3>
@@ -239,14 +269,14 @@ export function SetupPage(props: {
           type="button"
           disabled={
             starting ||
-            total === 0 ||
+            working === 0 ||
             !question.trim() ||
             picks.some(needsModel) ||
             chosenBudget === null
           }
           onClick={start}
         >
-          {starting ? 'Starting' : `Start lab with ${total} ${total === 1 ? 'agent' : 'agents'}`}
+          {starting ? 'Starting' : startLabel(picks)}
         </button>
         <span className="quiet">You can stop the lab at any time.</span>
       </div>
@@ -270,7 +300,7 @@ export function SetupPage(props: {
         <button
           className="linkbtn"
           type="button"
-          disabled={total === 0}
+          disabled={working === 0}
           onClick={() => save('project')}
         >
           In this project
@@ -278,7 +308,7 @@ export function SetupPage(props: {
         <button
           className="linkbtn"
           type="button"
-          disabled={total === 0}
+          disabled={working === 0}
           onClick={() => save('all')}
         >
           In all projects
@@ -294,6 +324,53 @@ export function SetupPage(props: {
           {error}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * The setup's desk: its harness and the seat form, with the harness's own default until the person changes it. The
+ * form has no way to remove the desk or to give it another seat. Another seat becomes the desk from its own menu.
+ */
+function DeskRow(props: {
+  readonly harnesses: readonly HarnessOption[];
+  readonly seat: Seat;
+  readonly onSeat: (seat: Seat) => void;
+}): ReactElement | null {
+  const { seat } = props;
+  const harnessId = useId();
+  const ready = props.harnesses.filter((option) => option.available);
+  const option = ready.find((harness) => harness.name === seat.harness);
+  if (!option) return null;
+  return (
+    <div className="rows harnesses">
+      <div className="hrow">
+        <span className="f-face plain" aria-hidden="true">
+          {initials(option.title)}
+        </span>
+        <div>
+          <span className="hn">{option.title}</span>
+        </div>
+        <details className="modelpick">
+          {/* The section says that this seat is the desk, so its summary needs no mark. */}
+          <summary>{modelSummary({ ...seat, desk: false }, option.offer, option.family)}</summary>
+          <div className="menu">
+            <label htmlFor={harnessId}>Harness</label>
+            <select
+              id={harnessId}
+              value={seat.harness}
+              onChange={(event) => props.onSeat({ ...newSeat(event.target.value), desk: true })}
+            >
+              {ready.map((harness) => (
+                <option key={harness.name} value={harness.name}>
+                  {harness.title}
+                </option>
+              ))}
+            </select>
+            <SeatFields option={option} seat={seat} onSeat={props.onSeat} held />
+          </div>
+        </details>
+      </div>
     </div>
   );
 }

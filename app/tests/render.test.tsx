@@ -26,9 +26,13 @@ import type {
   RerunLine,
   RoundView,
   SettingsView,
+  SetupDefaults,
+  SetupView,
+  StartRequest,
   ThreadSummary,
   ThreadView,
 } from '../src/api/types.ts';
+import type { Seat } from '../src/model/setup.ts';
 import { clock, dayClock } from '../src/model/format.ts';
 import { builderLine, lineFacts, obstacleGroups } from '../src/model/obstacles.ts';
 import { repliesLabel } from '../src/model/turns.ts';
@@ -3717,7 +3721,36 @@ describe('a member that left', () => {
 });
 
 describe('the setup screen', () => {
-  it('offers one agent of each harness that this computer has', () => {
+  /** The part of the setup page that shows the desk. */
+  const deskPart = (html: string): string =>
+    html.slice(
+      html.indexOf('<h2>The desk</h2>'),
+      html.indexOf('Can your agents run in auto mode?'),
+    );
+  const setupOf = (harnesses: readonly HarnessOption[], defaults: SetupDefaults): SetupView => ({
+    folder: '~/code',
+    harnesses,
+    question: null,
+    defaults,
+    defaults_from: null,
+    findings_deliverable: FINDINGS,
+  });
+  const both = HARNESSES.map((option) => ({ ...option, available: true, offer: OFFER }));
+  const opus = { harness: 'claude-code', count: 1, model: 'opus', effort: null, mode: null };
+  const savedDesk = {
+    harness: 'codex',
+    count: 1,
+    model: 'haiku',
+    effort: null,
+    mode: null,
+    role: 'front',
+    desk: true,
+  };
+  const DESK_LINE =
+    'The desk is the agent that you talk to. It answers you in the desk chat and acts on your word, ' +
+    'and it does none of the lab’s work. It is one more agent, and it takes a turn only when you write to it.';
+
+  it('offers one agent of each harness that this computer has, and fills in the desk', () => {
     const api = {} as Api;
     const html = renderToStaticMarkup(
       <SetupPage
@@ -3734,10 +3767,28 @@ describe('the setup screen', () => {
         onRefresh={() => undefined}
       />,
     );
+    const desk = deskPart(html);
 
     assert.ok(html.includes('~/code/sort-bench'));
     assert.ok(html.includes('Not found on this computer'));
-    assert.ok(html.includes('Start lab with 1 agent'));
+    assert.ok(html.includes('>Start lab with 1 agent and the desk</button>'));
+    // The desk is a seat of the first harness that this computer has, with that harness's own defaults.
+    assert.ok(desk.includes(`<p class="sub">${DESK_LINE}</p>`));
+    assert.ok(desk.includes('<span class="hn">Claude Code</span>'));
+    assert.ok(desk.includes('<summary>Opus, High effort (your default)</summary>'));
+    // Its harness, model, and the other things of a seat change there. Only a harness that this computer has
+    // shows, and nothing removes the desk or gives it another seat.
+    assert.ok(desk.includes('>Harness</label>'));
+    assert.ok(desk.includes('<option value="claude-code" selected="">Claude Code</option>'));
+    assert.equal(desk.includes('value="codex"'), false);
+    assert.ok(desk.includes('placeholder="None. Such as: driver"'));
+    for (const mark of ['Remove seat', 'On call.', 'Coordinator.', 'Desk.', 'Acting.', 'stepper']) {
+      assert.equal(desk.includes(mark), false, mark);
+    }
+    assert.equal(desk.includes('Your saved desk'), false);
+    // The seat of the work can still become the desk.
+    assert.equal(html.split('Desk. It answers you').length - 1, 1);
+    assert.ok(html.includes('A lab has one. The desk takes a turn only when you write to it.'));
     assert.ok(
       html.includes(
         'Its first choices come from <code>~/code/sort-bench/.verifold/settings.json</code>.',
@@ -3797,15 +3848,17 @@ describe('the setup screen', () => {
       />,
     );
 
-    assert.ok(html.includes('Start lab with 3 agents'));
+    assert.ok(html.includes('>Start lab with 3 agents and the desk</button>'));
     assert.ok(html.includes('<summary>Opus, High effort</summary>'));
     assert.ok(html.includes('<summary>fable · direction creator, coordinator, on call</summary>'));
     assert.ok(html.includes('Seat 2'));
     assert.ok(html.includes('Model ID'));
     assert.ok(html.includes('value="fable"'));
     assert.equal(html.split('Remove seat').length - 1, 2);
-    // Only what the harness reported is offered: it said nothing about the effort levels of this model.
-    assert.equal(html.split('>Effort</label>').length - 1, 1);
+    // Only what the harness reported is offered: it said nothing about the effort levels of this model. The
+    // other menu of effort levels is the desk's, which has the harness's own model.
+    assert.equal(html.split('>Effort</label>').length - 1, 2);
+    assert.ok(deskPart(html).includes('>Effort</label>'));
   });
 
   it('says that nothing starts by itself when every seat is on call', () => {
@@ -3854,10 +3907,101 @@ describe('the setup screen', () => {
     const empty = page({ ...claude, offer: { ...OFFER, models: [], efforts: [], modes: [] } });
 
     assert.ok(asking.includes('Asking Claude Code what it offers.'));
-    assert.equal(asking.includes('<select'), false);
+    // The one menu is the desk's choice of harness.
+    assert.equal(asking.split('<select').length - 1, 1);
+    assert.ok(deskPart(asking).includes('<select'));
     assert.ok(typed.includes('placeholder="Your default"'));
     assert.ok(typed.includes('Leave a field blank to keep your own setting for Claude Code.'));
     assert.ok(empty.includes('Claude Code offers no model, effort, or mode choices.'));
+  });
+
+  it('fills in the saved desk, and says so when this computer no longer has its harness', () => {
+    const page = (harnesses: readonly HarnessOption[]): string =>
+      renderToStaticMarkup(
+        <SetupPage
+          api={{} as Api}
+          setup={setupOf(harnesses, { ...DEFAULTS, agents: [opus, savedDesk] })}
+          onStarted={() => undefined}
+          onRefresh={() => undefined}
+        />,
+      );
+    const kept = page(both);
+    const away = page(HARNESSES);
+
+    assert.ok(deskPart(kept).includes('<span class="hn">Codex</span>'));
+    assert.ok(deskPart(kept).includes('<summary>Haiku · front</summary>'));
+    assert.ok(deskPart(kept).includes('value="front"'));
+    assert.equal(kept.includes('Your saved desk'), false);
+    // The saved desk is no seat of the work: Codex has no agent of the work.
+    assert.ok(kept.includes('>Start lab with 1 agent and the desk</button>'));
+    assert.ok(kept.includes('aria-label="Codex agents">0</output>'));
+    // Without Codex, the desk is a seat of the first saved harness that this computer has, with its defaults.
+    assert.ok(
+      deskPart(away).includes(
+        '<p class="quiet">Your saved desk is a seat of Codex, which this computer does not have.</p>',
+      ),
+    );
+    assert.ok(deskPart(away).includes('<span class="hn">Claude Code</span>'));
+    assert.ok(deskPart(away).includes('<summary>Opus, High effort (your default)</summary>'));
+  });
+
+  it('makes another seat the desk in place of the one that it filled in, and starts the lab with it', () => {
+    const sent: StartRequest[] = [];
+    const api = {
+      start: (request: StartRequest) => {
+        sent.push(request);
+        return Promise.resolve();
+      },
+    } as unknown as Api;
+    const props = {
+      api,
+      setup: setupOf(both, DEFAULTS),
+      onStarted: () => undefined,
+      onRefresh: () => undefined,
+    };
+    const html = live([
+      {
+        render: () => SetupPage(props),
+        then: (tree) => {
+          // The person ticks "Desk." in the menu of the Codex seat, and types the question.
+          const codex = tree.find(
+            (element) => element.props['option'] === both[1] && 'onAdd' in element.props,
+          );
+          assert.ok(codex);
+          const [only] = codex.props['seats'] as readonly (readonly [Seat, number])[];
+          assert.ok(only);
+          const [seat, index] = only;
+          (codex.props['onSeat'] as (index: number, seat: Seat) => void)(index, {
+            ...seat,
+            desk: true,
+          });
+          const question = tree.find((element) => element.type === 'textarea');
+          (question?.props['onChange'] as (event: { target: { value: string } }) => void)({
+            target: { value: 'Is it faster?' },
+          });
+        },
+      },
+      {
+        render: () => SetupPage(props),
+        then: (tree) => {
+          press(tree, 'Start lab with 1 agent and the desk');
+        },
+      },
+      { render: () => SetupPage(props) },
+    ]);
+
+    assert.ok(deskPart(html).includes('<span class="hn">Codex</span>'));
+    assert.ok(html.includes('aria-label="Codex agents">0</output>'));
+    // A lab has one desk: the one that the setup filled in went, and its agent with it.
+    assert.deepEqual(
+      sent.map((request) => request.agents),
+      [
+        [
+          { harness: 'claude-code', count: 1 },
+          { harness: 'codex', count: 1, desk: true },
+        ],
+      ],
+    );
   });
 });
 
@@ -3948,7 +4092,9 @@ describe('the settings page', () => {
       html.includes('The running lab still follows “Stop them”. Choose an answer to change it.'),
     );
     assert.equal(html.includes('has its own setting'), false);
-    assert.ok(html.includes('Claude Code: 2 agents (opus). No auto mode. Time limit: 1 h 30 min.'));
+    assert.ok(
+      html.includes('Claude Code: 2 agents (opus); a desk. No auto mode. Time limit: 1 h 30 min.'),
+    );
     assert.ok(html.includes('Use the choices for all projects'));
     assert.ok(html.includes('takes only a lower limit from this project’s file.'));
   });
@@ -3978,7 +4124,9 @@ describe('the settings page', () => {
     assert.equal(html.includes('The running lab still follows “Stop them”'), false);
     assert.ok(html.includes('The running lab still follows “The agent waits”.'));
     assert.ok(
-      html.includes('One agent of each harness that this computer has. Auto mode. No time limit.'),
+      html.includes(
+        'One agent of each harness that this computer has, and a desk. Auto mode. No time limit.',
+      ),
     );
     assert.equal(html.includes('Use Verifold&#x27;s defaults'), false);
     assert.ok(html.includes('This project has saved choices of its own, and they win over these.'));

@@ -148,10 +148,19 @@ def _ignore(_: object) -> None:
     """Drop what a hook reports."""
 
 
+def _nothing() -> None:
+    """Hear nothing."""
+
+
 @dataclass(frozen=True, slots=True)
 class ServeHooks:
-    """What the caller of `serve` hears: the link to the app, and what each sweep of the lab's processes did."""
+    """What the caller of `serve` hears: a lab's start, the link to the app, and what each sweep of processes did."""
 
+    starting: Callable[[], None] = _nothing
+    """
+    Called once before the lab of `start` starts: after the checks of the folder and the record, and before the record
+    holds the lab or any agent joins.
+    """
     ready: Callable[[str], None] = _ignore
     """Gets the link to the app, with the person's token, once the server listens."""
     swept: Callable[[Sweep], None] = _ignore
@@ -1128,6 +1137,7 @@ async def serve(
                 if resumed:
                     await host.resume(resumed)
                 elif start:
+                    hooks.starting()
                     await host.start(start)
                 else:
                     group.create_task(host.probe())

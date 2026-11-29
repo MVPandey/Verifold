@@ -33,6 +33,8 @@ export function SeatFields(props: {
   readonly option: HarnessOption;
   readonly seat: Seat;
   readonly onSeat: (seat: Seat) => void;
+  /** The seat is the setup's desk, which holds no other seat, so only its role and family follow the menus. */
+  readonly held?: boolean;
 }): ReactElement {
   const { option, seat } = props;
   return (
@@ -44,7 +46,13 @@ export function SeatFields(props: {
       ) : (
         <Typed title={option.title} pick={seat} onPick={props.onSeat} />
       )}
-      <FactFields value={seat} family={option.family} onChange={props.onSeat} desk />
+      <FactFields
+        value={seat}
+        family={option.family}
+        onChange={props.onSeat}
+        desk
+        held={props.held ?? false}
+      />
     </>
   );
 }
@@ -60,6 +68,8 @@ export function FactFields<T extends Facts>(props: {
   readonly onChange: (value: T) => void;
   /** Whether the seat can be the desk. An invited agent cannot. */
   readonly desk?: boolean;
+  /** The seat is the desk already, which holds no other seat, so the fields hold only its role and family. */
+  readonly held?: boolean;
 }): ReactElement {
   const { value } = props;
   const roleId = useId();
@@ -82,39 +92,44 @@ export function FactFields<T extends Facts>(props: {
         value={value.family}
         onChange={(event) => props.onChange({ ...value, family: event.target.value })}
       />
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={value.onCall}
-          onChange={(event) => props.onChange({ ...value, onCall: event.target.checked })}
-        />
-        On call. Only a post that names it wakes it.
-      </label>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={value.coordinator}
-          onChange={(event) => props.onChange({ ...value, coordinator: event.target.checked })}
-        />
-        Coordinator. A lab has one.
-      </label>
+      {props.held ? null : (
+        <>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={value.onCall}
+              onChange={(event) => props.onChange({ ...value, onCall: event.target.checked })}
+            />
+            On call. Only a post that names it wakes it.
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={value.coordinator}
+              onChange={(event) => props.onChange({ ...value, coordinator: event.target.checked })}
+            />
+            Coordinator. A lab has one.
+          </label>
+        </>
+      )}
       {value.coordinator ? (
         <PowerChoices
           value={value.powers ?? []}
           onChange={(powers) => props.onChange({ ...value, powers })}
         />
       ) : null}
-      {props.desk ? (
+      {props.desk && !props.held ? (
         <label className="check">
           <input
             type="checkbox"
             checked={value.desk ?? false}
             onChange={(event) => props.onChange({ ...value, desk: event.target.checked })}
           />
-          Desk. It answers you in the desk chat and acts on your word. A lab has one.
+          Desk. It answers you in the desk chat and acts on your word. A lab has one. The desk takes
+          a turn only when you write to it.
         </label>
       ) : null}
-      {props.desk ? (
+      {props.desk && !props.held ? (
         <label className="check">
           <input
             type="checkbox"
