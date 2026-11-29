@@ -1545,6 +1545,23 @@ async def test_read_in_a_process_of_its_own_starts_nothing_writes_nothing_and_st
     assert folder_state(project) == before
 
 
+@pytest.mark.usefixtures('project', 'default_sigint')
+def test_read_stops_on_ctrl_c_without_a_word_about_agents_that_it_never_started(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def serve_to_read(*_: object, **__: object) -> None:
+        os.kill(os.getpid(), signal.SIGINT)
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr('verifold.cli.serve_to_read', serve_to_read)
+
+    main(['read'])
+
+    out = capsys.readouterr().out
+    assert 'agents' not in out
+    assert out.splitlines() == ['Stopping the server.', 'Stopped. `verifold read` wrote nothing in this folder.']
+
+
 @pytest.mark.usefixtures('project')
 def test_read_stops_quietly_on_a_ctrl_c_that_comes_before_the_server_listens(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
