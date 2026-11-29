@@ -246,7 +246,7 @@ describe('a number for the person', () => {
         '0',
         '-3.14',
         '-0.0004567',
-        '1,234,567.89',
+        '1234567.89',
       ],
     );
     // A text that is no plain decimal stays as it is.
@@ -263,21 +263,25 @@ describe('a time with its day', () => {
 });
 
 describe('route', () => {
-  it('reads each page from the fragment, and anything else is the lab’s page', () => {
+  it('reads each page from the fragment, and anything else is the lab', () => {
     assert.deepEqual(
       ['#/', '#/needs', '#/thread/t-12', '#/thread/t-3/p-40', '#/thread/x', '#token=abc', ''].map(
         parseRoute,
       ),
       [
-        { page: 'home' },
+        { page: 'lab' },
         { page: 'needs' },
         { page: 'thread', id: 't-12', post: null },
         { page: 'thread', id: 't-3', post: 'p-40' },
-        { page: 'home' },
-        { page: 'home' },
-        { page: 'home' },
+        { page: 'lab' },
+        { page: 'lab' },
+        { page: 'lab' },
       ],
     );
+    // Links that an earlier version of the app made, under `#/home` and `#/threads`, show the lab page.
+    for (const old of ['#/home', '#/home/line/b-2/t-3/p-40', '#/home/thread/t-3', '#/threads']) {
+      assert.deepEqual(parseRoute(old), { page: 'lab' }, old);
+    }
     assert.equal(href({ page: 'thread', id: 't-3', post: null }), '#/thread/t-3');
     assert.equal(href({ page: 'thread', id: 't-3', post: 'p-40' }), '#/thread/t-3/p-40');
     const file = { page: 'file', post: 'p-7', path: 'out/final answer.md' } as const;
@@ -1420,6 +1424,7 @@ describe('seen', () => {
         text: 'Go on.',
         reply_to: null,
         seq: 9,
+        at: '2026-11-06T14:10:00Z',
         by: null,
       },
     });

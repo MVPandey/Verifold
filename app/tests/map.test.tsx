@@ -342,7 +342,7 @@ describe('the lab page with a map', () => {
     );
     assert.ok(
       wall.includes(
-        '<nav class="d-tabs" aria-label="The lab"><a href="#/threads" class="on" aria-current="page">Wall</a><a href="#/map">Map</a></nav>',
+        '<nav class="d-tabs" aria-label="The lab"><a href="#/" class="on" aria-current="page">Wall</a><a href="#/map">Map</a></nav>',
       ),
     );
     assert.ok(wall.includes('id="card-t-3"'));
@@ -358,9 +358,7 @@ describe('the lab page with a map', () => {
       />,
     );
     assert.ok(
-      map.includes(
-        '<a href="#/threads">Wall</a><a href="#/map" class="on" aria-current="page">Map</a>',
-      ),
+      map.includes('<a href="#/">Wall</a><a href="#/map" class="on" aria-current="page">Map</a>'),
     );
     assert.ok(map.includes('Overnight interest rates'));
     assert.ok(!map.includes('id="card-t-3"'));

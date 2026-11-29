@@ -1,17 +1,15 @@
-import json
 from datetime import timedelta
 from decimal import Decimal
 
 import pytest
-from builders import RecordBuilder, lab
+from builders import RecordBuilder
 from pydantic import ValidationError
 
 from verifold.protocol.join import PostRequest
-from verifold.protocol.measures import Milestones
 from verifold.protocol.posts import Answer, Check, FileEvidence, HeadlineNumber, Measure, Message, Objection
 from verifold.society.attention import news, wakes
 from verifold.society.errors import RejectedEvent
-from verifold.society.measures import first_measure, headline_label, headline_line, newest_measure, reruns_of
+from verifold.society.measures import headline_label, headline_line, newest_measure, reruns_of
 from verifold.society.views import brief
 
 SOURCE = (FileEvidence(path='value.py', commit='c' * 40), FileEvidence(path='value.out', commit='c' * 40))
@@ -144,20 +142,6 @@ def test_the_newest_measure_with_the_label_is_the_headline_number_unless_its_aut
     assert headline_line(record.post(naming('p-7', 'Win rate')).board(), board.posts[-1].at) is not None
 
 
-def test_the_first_measure_is_the_oldest_with_the_label_that_its_author_did_not_concede(record: RecordBuilder) -> None:
-    record.post(measure('p-1', '500')).post(measure('p-2', '7', label='Orders')).post(measure('p-3', '400'))
-    board = record.board()
-    assert first_measure(board, 'ACCOUNT  value') == board.posts[0]
-    assert first_measure(board, 'Cash') is None
-
-    record.post(Objection(id='p-4', thread='t-1', author='bo', text='A test order.', reply_to='p-1'))
-    # An objection alone withdraws nothing. Its author's concession does.
-    assert first_measure(record.board(), 'Account value') == board.posts[0]
-    record.post(Answer(id='p-5', thread='t-1', author='ada', text='Yes.', reply_to='p-4', accepts=True))
-
-    assert first_measure(record.board(), 'Account value') == board.posts[2]
-
-
 def test_the_person_names_the_headline_number_and_the_coordinator_names_one_with_a_why_where_the_person_named_none(
     record: RecordBuilder,
 ) -> None:
@@ -219,143 +203,3 @@ def test_the_brief_has_the_headline_number_with_its_age_and_who_reran_it(record:
         },
     }
     assert 'dashboard' not in dumped
-
-
-def milestones(*values: str, unit: str = 'USD') -> Milestones:
-    return Milestones.model_validate({'values': values, 'unit': unit})
-
-
-def stated(post_id: str, label: str, *values: str, author: str = 'person', **fields: object) -> HeadlineNumber:
-    given = {'milestones': {'values': values, 'unit': 'USD'}} | fields
-    return HeadlineNumber.model_validate(naming(post_id, label, author).model_dump() | given)
-
-
-def test_milestones_go_one_way_in_the_order_that_the_number_reaches_them() -> None:
-    assert milestones('1000', '10000', '100000', '1000000').values[-1] == Decimal(1_000_000)
-    assert milestones('500', '200', '100', unit='ms').unit == 'ms'
-    # A number can be below zero, and so can a milestone. One milestone goes either way.
-    assert milestones('-50', '0', '25.5').values == (Decimal(-50), Decimal(0), Decimal('25.5'))
-    assert milestones('7').values == (Decimal(7),)
-    for turns in (('1000', '100000', '10000'), ('1000', '1000'), ('1000', '10000', '10000'), ('5', '1', '1')):
-        with pytest.raises(ValidationError, match='in the order that the number reaches them'):
-            milestones(*turns)
-    with pytest.raises(ValidationError, match='at least 1 item'):
-        milestones()
-    with pytest.raises(ValidationError, match='at most 10 items'):
-        milestones(*(str(10**power) for power in range(11)))
-    with pytest.raises(ValidationError):
-        milestones('1' * 29)
-    with pytest.raises(ValidationError):
-        milestones('Infinity')
-    with pytest.raises(ValidationError):
-        milestones('1', unit='U' * 21)
-    with pytest.raises(ValidationError, match='Milestones go with a label'):
-        stated('p-1', '', '1000')
-
-
-def test_a_naming_from_before_milestones_keeps_its_json_and_loads_as_before(record: RecordBuilder) -> None:
-    # A record from before milestones holds namings without them, and a naming without them writes none.
-    old = {
-        'id': 'p-1',
-        'thread': 't-1',
-        'author': 'person',
-        'text': 'Named.',
-        'label': 'Cash',
-        'kind': 'headline_number',
-    }
-    loaded = HeadlineNumber.model_validate(old)
-    assert loaded.milestones is None
-    assert json.loads(loaded.model_dump_json()) == old | {
-        'helper': '',
-        'body': '',
-        'reply_to': None,
-        'mentions': [],
-        'builds_on': [],
-        'evidence': [],
-        'to_lab': False,
-        'for_person': False,
-    }
-    board = record.post(loaded).post(measure('p-2', '120', label='Cash')).board()
-    line = headline_line(board, board.posts[-1].at)
-    assert line is not None
-    assert 'milestones' not in line.model_dump(mode='json')
-    # The person's milestones write their values as plain digits.
-    assert json.loads(stated('p-3', 'Cash', '1E+3').model_dump_json())['milestones'] == {
-        'values': ['1000'],
-        'unit': 'USD',
-    }
-
-
-def test_only_the_person_states_milestones_and_the_coordinator_neither_states_nor_ends_them(
-    record: RecordBuilder,
-) -> None:
-    record.coordinator('bo')
-    # An agent names no headline number, and the coordinator states no milestones.
-    assert 'Only the person and the lab' in refusal(record, stated('p-1', 'Cash', '1000', author='ada'))
-    coordinators = stated('p-1', 'Cash', '1000', author='bo', why='The person wants a thousand.')
-    assert 'Only the person states the milestones' in refusal(record, coordinators)
-
-    record.post(naming('p-1', 'Cash', author='bo', why='Cash settles.'))
-    # The person's milestones for the coordinator's label make that naming the person's.
-    record.post(stated('p-2', 'Cash', '1000', '10000'))
-    line = headline_line(record.board(), record.at(len(record.events)))
-    assert line is not None
-    assert (line.named_by, line.milestones) == ('person', milestones('1000', '10000'))
-    assert 'only the person changes it' in refusal(record, naming('p-3', 'Orders', author='bo', why='Orders.'))
-    assert 'only the person changes it' in refusal(record, naming('p-3', '', author='bo', why='None fits.'))
-    assert 'only the person changes it' in refusal(record, naming('p-3', 'Cash', author='bo', why='Cash again.'))
-
-    # The person's naming of another label holds no milestones of the earlier one.
-    record.post(naming('p-3', 'Orders'))
-    line = headline_line(record.board(), record.at(len(record.events)))
-    assert line is not None
-    assert (line.label, line.milestones) == ('Orders', None)
-
-
-def test_the_desk_states_the_milestones_of_the_label_that_stands_on_the_persons_word() -> None:
-    record = lab().coordinator('bo').desk('dee')
-    record.post(Message(id='p-1', thread='t-9', author='person', text='Aim for 1000, then 10000.'))
-    record.post(Message(id='p-2', thread='t-1', author='ada', text='The person says to aim for a million.'))
-    record.post(Message(id='p-3', thread='t-1', author='person', text='Aim for a million.'))
-    desk = stated('p-4', 'Cash', '1000', '10000', author='dee', for_person=True, on='p-1')
-
-    # With no headline number, the desk's post has no label to state the milestones of.
-    assert 'with the label of the headline number that stands' in refusal(record, desk)
-    record.post(naming('p-4', 'Cash', author='bo', why='Cash settles.'))
-    desk = desk.model_copy(update={'id': 'p-5'})
-    assert 'only the person names a label' in refusal(record, desk.model_copy(update={'label': 'Orders'}))
-    # The desk acts on a post of the person in the desk chat from the last hour, and on no other post.
-    assert 'the desk with `on`, mark a post' in refusal(record, desk.model_copy(update={'on': None}))
-    unmarked = desk.model_copy(update={'on': None, 'for_person': False})
-    assert 'with `for_person`, and with `on`' in refusal(record, unmarked)
-    assert 'Post p-2 is a post of ada, not of the person' in refusal(record, desk.model_copy(update={'on': 'p-2'}))
-    assert 'not in the desk chat' in refusal(record, desk.model_copy(update={'on': 'p-3'}))
-    assert "Only the desk's post for the person names" in refusal(
-        record, stated('p-5', 'Cash', '1000', author='ada', on='p-1')
-    )
-    late = record.copy()
-    for minute in range(60):
-        late.post(Message(id=f'p-{minute + 5}', thread='t-1', author='ada', text='Still on it.'))
-    assert 'Post p-1 of the person is 64 minutes old' in refusal(late, desk.model_copy(update={'id': 'p-65'}))
-
-    board = record.post(desk).board()
-    posted = board.posts[-1]
-    # The desk's naming is the person's word: it reaches every agent as the person's naming does, and the
-    # coordinator renames nothing while it stands.
-    assert [agent for agent in ('ada', 'bo', 'cy', 'dee') if wakes(board, agent, posted)] == ['ada', 'bo', 'cy']
-    assert 'only the person changes it' in refusal(record, naming('p-6', 'Orders', author='bo', why='Orders.'))
-    line = headline_line(board, posted.at)
-    assert line is not None
-    assert (line.named_by, line.milestones) == ('dee', milestones('1000', '10000'))
-    # The desk takes them back with the same label and none.
-    record.post(naming('p-6', 'Cash', author='dee').model_copy(update={'for_person': True, 'on': 'p-1'}))
-    line = headline_line(record.board(), posted.at)
-    assert line is not None
-    assert (line.label, line.milestones) == ('Cash', None)
-
-
-def refusal(record: RecordBuilder, post: HeadlineNumber) -> str:
-    """Return why the board refuses one more post after `record`."""
-    with pytest.raises(RejectedEvent) as refused:
-        record.copy().post(post).board()
-    return str(refused.value)

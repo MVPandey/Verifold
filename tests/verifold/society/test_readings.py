@@ -181,7 +181,7 @@ def test_the_desk_posts_no_reading_hears_none_and_reads_it_in_its_overview() -> 
 
     assert refusal(record.copy().post(reading('p-1', 'dee'))) == (
         "The desk is no part of the lab's work, so the board takes no reading from it. Outside the desk chat, the "
-        "desk posts for the person a `message`, a `round`, or the person's milestones of the headline number."
+        'desk posts for the person a `message` or a `round`.'
     )
     assert refusal(record.copy().post(reading('p-1', 'ada', 't-9'))).startswith('A reading is for the whole lab')
     board = record.post(reading('p-1', 'ada', body=DETAIL)).board()

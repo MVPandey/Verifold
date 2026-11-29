@@ -117,11 +117,8 @@ function unseenLine(view: AgentView, now: Date): StateLine {
   return { text: `${UNSEEN} Its last turn in the record ended ${ended}.`, dot: 'idle' };
 }
 
-/**
- * What every line of a member of a lab that is open to read starts with. The record holds no live activity, so the
- * page says so where a lab that runs says who works now.
- */
-export const UNSEEN = 'No live activity shows here.';
+/** What every line of a member of a lab that is open to read starts with. */
+const UNSEEN = 'No live activity shows here.';
 
 /** Return what an agent is doing, in one line, with how long it has done it. */
 export function stateLine(activity: AgentActivity, now: Date): StateLine {

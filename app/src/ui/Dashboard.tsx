@@ -2,15 +2,12 @@ import { useId, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
 
 import type { Api } from '../api/client.ts';
-import type { AgentView, DashboardMeta, HeadlineView, LabView, Milestones } from '../api/types.ts';
+import type { AgentView, DashboardMeta, HeadlineView, LabView } from '../api/types.ts';
 import {
   FRAME_PATH,
   FRAME_SANDBOX,
   bylineParts,
   headlineMark,
-  MILESTONES_FORM,
-  milestoneValues,
-  milestonesLine,
   namedLine,
   sendPage,
   statusLine,
@@ -99,7 +96,7 @@ export function LabTabs(props: {
   const shown = (tab: LabTab, offered: boolean | undefined): boolean =>
     offered === true || props.tab === tab;
   const tabs: readonly (readonly [LabTab, string, string])[] = [
-    ['wall', 'Wall', href({ page: 'wall' })],
+    ['wall', 'Wall', href({ page: 'lab' })],
     ...(shown('dashboard', props.dashboard)
       ? ([['dashboard', 'Dashboard', href({ page: 'dashboard' })]] as const)
       : []),
@@ -211,11 +208,8 @@ export function AgentPage(props: { readonly html: string }): ReactElement {
   );
 }
 
-/**
- * The person's control for the headline number: the label that stands, who named it, a field to name another, and,
- * while a label stands, the person's milestones for it.
- */
-export function HeadlineChoice(props: {
+/** The person's control for the headline number: the label that stands, who named it, and a field to name another. */
+function HeadlineChoice(props: {
   readonly api: Api;
   readonly lab: LabView;
   readonly now: Date;
@@ -229,7 +223,7 @@ export function HeadlineChoice(props: {
   const field = useId();
   const choices = useId();
   const readOnly = useReadOnly();
-  // A lab that is open to read takes no label and no milestones, so the section says what stands and no more.
+  // A lab that is open to read takes no label, so the section says what stands and no more.
   if (readOnly) {
     return (
       <section className="d-choice" aria-label="The headline number">
@@ -239,9 +233,6 @@ export function HeadlineChoice(props: {
             ? `The status line shows the newest measure labeled “${headline.label}”. ${namedLine(headline, lab.agents, props.now)}`
             : 'The lab has no headline number.'}
         </p>
-        {headline ? (
-          <p className="d-milestones">{milestonesLine(headline) ?? 'No milestones.'}</p>
-        ) : null}
       </section>
     );
   }
@@ -301,91 +292,6 @@ export function HeadlineChoice(props: {
         ) : null}
       </form>
       <Refusal error={press.error} />
-      {headline ? (
-        <MilestonesChoice key={headline.post} api={api} headline={headline} reload={props.reload} />
-      ) : null}
     </section>
-  );
-}
-
-/**
- * The person's milestones for the label that stands: the ones that stand with the next one, and one field for the
- * values with one for their unit. The unit starts as the unit of the milestones that stand, or else of the newest
- * measure, and the person sees it and can change it before they press.
- */
-function MilestonesChoice(props: {
-  readonly api: Api;
-  readonly headline: HeadlineView;
-  readonly reload: () => void;
-}): ReactElement {
-  const { api, headline } = props;
-  const stated = headline.milestones ?? null;
-  const [values, setValues] = useState('');
-  const [unit, setUnit] = useState(stated?.unit ?? headline.measure?.unit ?? '');
-  const [wrong, setWrong] = useState<string | null>(null);
-  const press = usePress();
-  const field = useId();
-  const unitField = useId();
-  const send = (milestones: Milestones | null): void => {
-    press.run(() =>
-      api.setMilestones(milestones).then(() => {
-        setValues('');
-        props.reload();
-      }),
-    );
-  };
-  return (
-    <>
-      <p className="d-milestones">
-        {milestonesLine(headline) ??
-          'No milestones yet. They are values that you aim at for this number, in the order that it reaches them.'}
-      </p>
-      <form
-        className="d-choice-row"
-        onSubmit={(event: FormEvent) => {
-          event.preventDefault();
-          const parsed = milestoneValues(values);
-          setWrong(parsed ? null : MILESTONES_FORM);
-          if (parsed) send({ values: parsed, unit: unit.trim() });
-        }}
-      >
-        <label htmlFor={field}>Milestones</label>
-        <input
-          id={field}
-          value={values}
-          placeholder="1000, 10000, 100000"
-          inputMode="decimal"
-          onChange={(event) => {
-            setValues(event.target.value);
-          }}
-        />
-        <label htmlFor={unitField}>Unit</label>
-        <input
-          id={unitField}
-          className="d-unit"
-          value={unit}
-          maxLength={20}
-          onChange={(event) => {
-            setUnit(event.target.value);
-          }}
-        />
-        <button type="submit" className="btn primary" disabled={press.busy || !values.trim()}>
-          Set them
-        </button>
-        {stated ? (
-          <button
-            type="button"
-            className="btn"
-            disabled={press.busy}
-            onClick={() => {
-              send(null);
-            }}
-          >
-            Take them back
-          </button>
-        ) : null}
-      </form>
-      <Refusal error={wrong ?? press.error} />
-    </>
   );
 }

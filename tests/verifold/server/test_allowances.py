@@ -211,27 +211,6 @@ async def test_a_yes_after_the_offer_ended_decides_nothing_and_says_so(acting: L
     assert (gone.post, gone.ended_at) == (asked.action, START + timedelta(minutes=30))
 
 
-async def test_a_missed_action_carries_what_its_author_wrote_after_the_offer_ended(acting: Lab, clock: Clock) -> None:
-    bo = Member(await started(acting), 'bo')
-    asked = await bo.act(action('40', minutes=30))
-
-    async def say(text: str, author: str) -> None:
-        await acting.post(PostRequest(kind='message', text=text, thread=asked.thread, reply_to=asked.action), author)
-
-    await say('The order waits for your yes.', 'bo')
-    clock.pass_minutes(31)
-    await say('Too late for this one.', 'ada')
-    await say('The offer ended, so I placed no order.', 'bo')
-
-    (gone,) = missed(acting.board, acting.now())
-    assert gone.closing is not None
-    assert (gone.closing.author, gone.closing.text, gone.closing.thread) == (
-        'bo',
-        'The offer ended, so I placed no order.',
-        asked.thread,
-    )
-
-
 async def test_the_drawn_amount_follows_the_real_cost_of_the_newest_receipt(acting: Lab) -> None:
     bo = Member(await started(acting), 'bo')
     done = await bo.act(action('10'))

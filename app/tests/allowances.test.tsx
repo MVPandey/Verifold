@@ -19,11 +19,9 @@ import {
   allowanceHeading,
   amount,
   askEnds,
-  closingLine,
   draftFacts,
   meterPercent,
   minus,
-  missedHeading,
   missedRow,
   requestWords,
   shownAllowances,
@@ -270,32 +268,6 @@ describe('the words of an allowance', () => {
     assert.deepEqual([...actionIds([action(), postView(result('p-2'))])], ['p-12']);
   });
 
-  it('counts what stopped waiting since the person last wrote, and keeps the old line without that time', () => {
-    const items = [
-      missed({ post: 'p-7', ended_at: '2026-11-06T14:20:00Z' }),
-      missed({ post: 'p-6', ended_at: '2026-11-06T13:26:00Z' }),
-      missed(),
-    ];
-
-    assert.equal(missedHeading(items, undefined, now), 'Missed while you were away · 3');
-    assert.equal(missedHeading(items, null, now), 'Missed while you were away · 3');
-    // An item that ended when the person wrote is not after it.
-    assert.equal(
-      missedHeading(items, '2026-11-06T13:26:00Z', now),
-      '1 missed since you last wrote, 1 h ago · 3 in all',
-    );
-    assert.equal(
-      missedHeading(items, '2026-11-06T12:26:00Z', now),
-      '3 missed since you last wrote, 2 h ago',
-    );
-    assert.equal(
-      missedHeading(items, '2026-11-06T14:25:30Z', now),
-      '0 missed since you last wrote, just now · 3 in all',
-    );
-    const closing = { id: 'p-9', thread: 't-2', author: 'agent-1', text: 'I placed no order.' };
-    assert.equal(closingLine(closing, agents), 'After it ended, Rowan wrote: I placed no order.');
-  });
-
   it('names an action in a thread and a draft of the desk in the desk chat', () => {
     const context = { called: () => 'Rowan', author: null };
     assert.equal(act(action().post, null, context), 'declared an action, which waits for you');
@@ -519,37 +491,7 @@ describe('the cards of an allowance', () => {
     assert.ok(html.includes('<summary><u>Missed while you were away · 2</u></summary>'));
     assert.ok(html.includes('Their time ended before you answered. Nothing was done.'));
     assert.ok(html.includes('href="#/thread/t-2/p-5"'));
-    assert.equal(html.includes('a-fold-closing'), false);
     assert.equal(renderToStaticMarkup(<MissedFold lab={labView()} now={now} />), '');
-  });
-
-  it('counts what was missed since the person last wrote and shows each closing as its askers words', () => {
-    const closing = {
-      id: 'p-9',
-      thread: 't-3',
-      author: 'agent-1',
-      text: 'I placed <b>no</b> order.',
-    };
-    const html = renderToStaticMarkup(
-      <MissedFold
-        lab={labView({
-          agents,
-          missed: [missed({ closing }), missed({ post: 'p-5', closing: null })],
-          person_wrote_at: '2026-11-06T12:26:00Z',
-        })}
-        now={now}
-      />,
-    );
-
-    assert.ok(html.includes('<summary><u>2 missed since you last wrote, 2 h ago</u></summary>'));
-    assert.ok(html.includes('Their time ended before you answered. Nothing was done.'));
-    // The closing links to the asker's post, and its words stay text.
-    assert.ok(
-      html.includes(
-        '<p class="a-fold-closing"><a href="#/thread/t-3/p-9">After it ended, Rowan wrote: I placed &lt;b&gt;no&lt;/b&gt; order.</a></p>',
-      ),
-    );
-    assert.equal(html.match(/a-fold-closing/g)?.length, 1);
   });
 });
 

@@ -15,7 +15,6 @@ import type {
   InviteRequest,
   LabView,
   MapView,
-  Milestones,
   NormsName,
   NormsView,
   PaceMove,
@@ -106,8 +105,6 @@ export interface Api {
   dashboard(): Promise<DashboardPage | null>;
   /** Name the label of the lab's headline number. An empty label takes it back. */
   nameHeadline(label: string): Promise<LabView>;
-  /** State the milestones of the headline number that stands. `null` takes them back. */
-  setMilestones(milestones: Milestones | null): Promise<LabView>;
   /** The map of the lab: the branches of the question, each with its counts and its ideas. */
   map(): Promise<MapView>;
   /** The text of a file that backs a post. */
@@ -314,8 +311,6 @@ export function createApi(
           team: summary.team ?? [],
           members: summary.members ?? [],
           last_result_at: summary.last_result_at ?? null,
-          last_plan_at: summary.last_plan_at ?? null,
-          newest_post_at: summary.newest_post_at ?? {},
           open_obstacles: summary.open_obstacles ?? 0,
           tasks: summary.tasks ?? [],
         })),
@@ -329,7 +324,6 @@ export function createApi(
     needs: () => request('/needs'),
     dashboard: () => request('/dashboard'),
     nameHeadline: (label) => request('/headline', { label }),
-    setMilestones: (milestones) => request('/headline/milestones', { milestones }),
     report: () => request('/report'),
     // A server from before this route has none, and the page must still load.
     reading: () =>

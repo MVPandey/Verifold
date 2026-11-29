@@ -53,7 +53,6 @@ from verifold.server.conversation import conversation_view
 from verifold.server.desk_chat import desk_view
 from verifold.server.errors import LabExists, NoLab, ServerError
 from verifold.server.measures import dashboard_meta, headline_view, measure_labels
-from verifold.server.since import changes
 from verifold.server.status import agent_need, all_outcomes, in_turn, missed, profile_edits, thread_needs, waits
 from verifold.society.alarms import alarm_line
 from verifold.society.board import Board
@@ -349,8 +348,6 @@ def lab_view(
         allowances=allowances,
         actions_paused=paused.at if (paused := board.actions_paused) else None,
         missed=missed(board, now),
-        person_wrote_at=wrote[-1].at if (wrote := board.posts_of(PERSON)) else None,
-        changes=changes(board),
         headline_number=headline_view(board),
         dashboard=dashboard_meta(board),
         measure_labels=measure_labels(board),
@@ -366,18 +363,11 @@ def cards(lab: LabReads) -> tuple[ThreadCard, ...]:
             **dict(summary),
             last_result_at=result_at,
             last_plan_at=plan_at,
-            newest_post_at=_newest_posts(board, summary.thread.id),
             tasks=_task_cards(board, summary.thread.id, now),
         )
         for summary in thread_summaries(board, PERSON, now)
         for result_at, plan_at in (line_times(board, summary.thread),)
     )
-
-
-def _newest_posts(board: Board, thread_id: ThreadId) -> dict[AgentId, datetime]:
-    # A later post of an author replaces the time of its earlier one, so each author keeps its newest.
-    newest = {entry.post.author: entry.at for entry in board.thread_posts(thread_id)}
-    return dict(sorted(newest.items(), key=lambda pair: pair[1], reverse=True))
 
 
 def _task_cards(board: Board, thread_id: ThreadId, now: datetime) -> tuple[TaskCard, ...]:

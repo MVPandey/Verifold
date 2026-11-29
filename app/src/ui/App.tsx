@@ -3,12 +3,8 @@ import type { ReactElement } from 'react';
 
 import type { Api } from '../api/client.ts';
 import { openToRead } from '../model/readonly.ts';
-import { href } from '../model/route.ts';
-import type { Route } from '../model/route.ts';
 import { useLab, useNow, useRoute } from './hooks.ts';
-import type { PageProps } from './hooks.ts';
 import { FilePage } from './FilePage.tsx';
-import { HomePage } from './Home.tsx';
 import { LabPage } from './LabPage.tsx';
 import { Manifold } from './Manifold.tsx';
 import { NeedsPage } from './NeedsPage.tsx';
@@ -49,10 +45,7 @@ export function App(props: { readonly api: Api; readonly token: string }): React
             <SetupPage
               api={props.api}
               setup={data.setup}
-              onStarted={() => {
-                openLab(window.location);
-                data.reload();
-              }}
+              onStarted={data.reload}
               onRefresh={data.reload}
             />
           )}
@@ -60,93 +53,62 @@ export function App(props: { readonly api: Api; readonly token: string }): React
       </>
     );
   }
-  return (
-    <Profiles value={profiles}>
-      <LabPages api={props.api} data={{ ...data, lab: data.lab }} now={now} route={route} />
-    </Profiles>
-  );
-}
-
-/** Set the address to the lab's page. A lab that starts opens there, whatever page the address named before. */
-export function openLab(location: Pick<Location, 'hash'>): void {
-  location.hash = href({ page: 'home' });
-}
-
-/**
- * The page of a lab that started, by its route. The lab's page has its own top and frame. Every other page has the top
- * bar: the wall of all the threads with its tabs, a thread on the wall, Needs you, a file, the norms, and the settings.
- */
-export function LabPages(props: PageProps & { readonly route: Route }): ReactElement {
-  const { api, data, now, route } = props;
-  const { lab } = data;
+  const shared = { api: props.api, data: { ...data, lab: data.lab }, now };
   // A lab that is open to read says so at the top of every page, and its pages offer nothing to send.
-  const open = openToRead(lab);
+  const open = openToRead(data.lab);
   const line = open ? <ReadOnlyLine open={open} now={now} /> : null;
-  const error = data.error ? (
-    <p className="banner" role="alert">
-      {data.error}
-    </p>
-  ) : null;
-  if (route.page === 'home') {
-    // The lab's page fills the screen under the line of a lab that is open to read and under an error.
-    return (
-      <ReadOnly.Provider value={open !== null}>
-        <div className="h-page">
-          {line}
-          {error}
-          <HomePage api={api} data={data} now={now} place={route} />
-        </div>
-      </ReadOnly.Provider>
-    );
-  }
   const onWall =
-    route.page === 'wall' ||
+    route.page === 'lab' ||
     route.page === 'thread' ||
     route.page === 'dashboard' ||
     route.page === 'map';
   return (
     <ReadOnly.Provider value={open !== null}>
-      {onWall ? <Manifold /> : null}
-      {line}
-      <Top
-        folder={data.setup?.folder ?? ''}
-        route={route}
-        open={{
-          lab,
-          threads: data.threads,
-          harnesses: data.setup?.harnesses ?? [],
-          needs: data.needs.length,
-          now,
-          api,
-          onChange: data.reload,
-        }}
-      />
-      {error}
-      <main className={onWall ? 'wall' : 'page'}>
-        {route.page === 'needs' ? (
-          <NeedsPage api={api} data={data} now={now} />
-        ) : route.page === 'file' ? (
-          <FilePage api={api} post={route.post} path={route.path} />
-        ) : route.page === 'norms' ? (
-          <NormsPage api={api} labOpen />
-        ) : route.page === 'settings' ? (
-          <SettingsPage
-            api={api}
-            labOpen
-            harnesses={data.setup?.harnesses ?? []}
-            onChanged={data.reload}
-          />
-        ) : (
-          <LabPage
-            api={api}
-            data={data}
-            now={now}
-            open={route.page === 'thread' ? route.id : null}
-            post={route.page === 'thread' ? route.post : null}
-            tab={route.page === 'dashboard' || route.page === 'map' ? route.page : 'wall'}
-          />
-        )}
-      </main>
+      <Profiles value={profiles}>
+        {onWall ? <Manifold /> : null}
+        {line}
+        <Top
+          folder={data.setup.folder}
+          route={route}
+          open={{
+            lab: data.lab,
+            threads: data.threads,
+            harnesses: data.setup.harnesses,
+            needs: data.needs.length,
+            now,
+            api: props.api,
+            onChange: data.reload,
+          }}
+        />
+        {data.error ? (
+          <p className="banner" role="alert">
+            {data.error}
+          </p>
+        ) : null}
+        <main className={onWall ? 'wall' : 'page'}>
+          {route.page === 'needs' ? (
+            <NeedsPage {...shared} />
+          ) : route.page === 'file' ? (
+            <FilePage api={props.api} post={route.post} path={route.path} />
+          ) : route.page === 'norms' ? (
+            <NormsPage api={props.api} labOpen />
+          ) : route.page === 'settings' ? (
+            <SettingsPage
+              api={props.api}
+              labOpen
+              harnesses={data.setup.harnesses}
+              onChanged={data.reload}
+            />
+          ) : (
+            <LabPage
+              {...shared}
+              open={route.page === 'thread' ? route.id : null}
+              post={route.page === 'thread' ? route.post : null}
+              tab={route.page === 'dashboard' || route.page === 'map' ? route.page : 'wall'}
+            />
+          )}
+        </main>
+      </Profiles>
     </ReadOnly.Provider>
   );
 }

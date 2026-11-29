@@ -51,24 +51,6 @@ describe('the API client', () => {
     assert.equal(read?.init.method, 'GET');
   });
 
-  it('names the headline number, and states its milestones or takes them back', async () => {
-    const server = serverThatAnswers(200, '{}');
-    const api = createApi('secret', server.fetcher);
-
-    await api.nameHeadline('Account value');
-    await api.setMilestones({ values: ['1000', '10000'], unit: 'USD' });
-    await api.setMilestones(null);
-
-    assert.deepEqual(
-      server.calls.map((call) => [call.input, call.init.body]),
-      [
-        ['/api/headline', '{"label":"Account value"}'],
-        ['/api/headline/milestones', '{"milestones":{"values":["1000","10000"],"unit":"USD"}}'],
-        ['/api/headline/milestones', '{"milestones":null}'],
-      ],
-    );
-  });
-
   it('reads the norms and saves one file by its name', async () => {
     const server = serverThatAnswers(200, '{"files": [], "told": "p-4"}');
     const api = createApi('secret', server.fetcher);
@@ -365,21 +347,6 @@ describe('the API client', () => {
 
     assert.deepEqual([threads[0]?.members, thread.members], [[], []]);
     assert.deepEqual(kept.members, ['agent-1']);
-  });
-
-  it('reads threads from a server from before the newest plan and the newest posts by author', async () => {
-    const old = '[{"thread": {"id": "t-1", "title": "A", "opened_by": "agent-1"}, "posts": 2}]';
-    const now =
-      '[{"thread": {"id": "t-1", "title": "A", "opened_by": "agent-1"}, "posts": 2,' +
-      ' "last_plan_at": "2026-11-06T14:09:00Z", "newest_post_at": {"agent-2": "2026-11-06T14:12:00Z"}}]';
-    const [before] = await createApi('secret', serverThatAnswers(200, old).fetcher).threads();
-    const [after] = await createApi('secret', serverThatAnswers(200, now).fetcher).threads();
-
-    assert.deepEqual([before?.last_plan_at, before?.newest_post_at], [null, {}]);
-    assert.deepEqual(
-      [after?.last_plan_at, after?.newest_post_at],
-      ['2026-11-06T14:09:00Z', { 'agent-2': '2026-11-06T14:12:00Z' }],
-    );
   });
 
   it('escapes thread IDs in the path', async () => {

@@ -30,7 +30,7 @@ from verifold.protocol.allowances import ActionNeed, AllowanceId, Amount, Bound,
 from verifold.protocol.deliverables import DeliverableLine
 from verifold.protocol.events import AlarmCondition, Halt, Limit, Note, Posted, Question, RequestAnswered, RoundEnd
 from verifold.protocol.ids import PERSON, AgentId, BranchId, Parent, PostId, ThreadId
-from verifold.protocol.measures import MeasureLabel, MeasureUnit, MeasureValue, Milestones
+from verifold.protocol.measures import MeasureLabel, MeasureUnit, MeasureValue
 from verifold.protocol.moves import LabSetting, Move, SeatChoice, Why
 from verifold.protocol.posts import (
     IDEA_PARTS,
@@ -1028,20 +1028,6 @@ class IdeaView(Sparse):
     sealed: bool = False
 
 
-class Retirement(Sparse):
-    """The reading that retired a branch: the post, its author, its time, and the reading's own reason."""
-
-    id: PostId
-    thread: ThreadId
-    author: AgentId
-    at: AwareDatetime
-    text: str
-    """
-    The reading's `why` when it has one, as the coordinator's readings do, or else its headline, as a post's line
-    shows it: whole, or cut to `MAX_LINE` characters with a mark that says so.
-    """
-
-
 class BranchView(BranchLine):
     """A branch on the map: its counts, the reading that added it and the one that retired it, and its ideas."""
 
@@ -1049,11 +1035,6 @@ class BranchView(BranchLine):
     """The reading that added the branch."""
     retired_by: PostId | None = None
     """The reading that retired the branch, or `None` while it is in force."""
-    retirement: Retirement | None = None
-    """
-    In the person's map only: the reading in `retired_by`, with its author, its time, and its reason. `None` while
-    the branch is in force, and in an agent's map, where `thread` shows the reading.
-    """
     idea_list: tuple[IdeaView, ...] = ()
     """The ideas that hang on the branch, in the order that they were posted."""
 
@@ -2008,17 +1989,11 @@ class ActResult(Record):
 
 
 class HeadlineNumberLine(Sparse):
-    """The lab's headline number: its label, who named it, the person's milestones, and the newest measure with it."""
+    """The lab's headline number: its label, who named it, and the newest measure with that label."""
 
     label: str
     named_by: AgentId
-    """The person, the desk for the person, or the agent that held the coordinator seat when it named the label."""
-    milestones: Milestones | None = None
-    """
-    The values that the person aims at for the number, in the order that the number reaches them, while the person
-    stated some. They are the person's word. The board checks no measure against them and wakes nobody when the
-    number reaches one.
-    """
+    """The person, or the agent that held the coordinator seat when it named the label."""
     measure: MeasureLine | None = None
     """The newest measure with the label that its author did not concede. `None` while no measure has the label."""
 

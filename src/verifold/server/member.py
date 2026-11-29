@@ -48,7 +48,6 @@ from verifold.protocol.join import (
     Update,
     holds_whole,
 )
-from verifold.protocol.measures import Milestones
 from verifold.protocol.moves import AddMove, AddSeat, Move
 from verifold.protocol.posts import Action, FileEvidence, Task
 from verifold.protocol.votes import Badge, BadgeAction, Direction
@@ -1091,26 +1090,6 @@ class Member:
             return 'The lab has this budget already, so the board recorded nothing.'
         kinds = [*((f'{tokens:,} tokens',) if tokens else ()), *((f'{dollars:g} dollars',) if dollars else ())]
         return f'The board set the budget of the lab to {" and ".join(kinds)}.'
-
-    async def set_milestones(self, on: PostId, milestones: Milestones | None) -> str:
-        """
-        State the person's milestones of the headline number, or take them back, and return what the board recorded.
-
-        The board records them with the label of the headline number that stands, in a post of the desk for the
-        person.
-
-        Raises:
-            DeskOnly: The agent does not hold the desk seat.
-            RejectedEvent: `on` is no post of the person in the desk chat from the last hour, or the lab has no
-                headline number.
-
-        """
-        said = self._said(on)
-        named = await self._lab.set_milestones(milestones, on=said)
-        if named is None:
-            return 'The headline number has these milestones already, so the board recorded nothing.'
-        done = 'took back the milestones' if milestones is None else 'stated the milestones'
-        return f'The board {done} of the headline number in post {named.post.id}, which tells the lab.'
 
     async def draft_allowance(self, on: PostId, terms: AllowanceTerms) -> str:
         """

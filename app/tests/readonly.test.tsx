@@ -176,7 +176,7 @@ describe('a lab that is open to read', () => {
     assert.ok(page.read.includes('The lab is open to read'));
   });
 
-  it('offers no round, no new question, and no second of a proposal, also where the first screen shows them', () => {
+  it('offers no round, no new question, and no second of a proposal', () => {
     const round = both(<RoundOpener round={null} now={now} onOpen={() => Promise.resolve()} />);
     const question = both(
       <QuestionForm
@@ -363,7 +363,7 @@ describe('a lab that is open to read', () => {
     const top = both(
       <Top
         folder="~/code/sort-bench"
-        route={{ page: 'wall' }}
+        route={{ page: 'lab' }}
         open={{
           lab,
           threads: [summary()],

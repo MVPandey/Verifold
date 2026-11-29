@@ -215,7 +215,7 @@ export function Wall(
         <a
           className="f-label"
           href={href(
-            answerOpen ? { page: 'wall' } : { page: 'thread', id: question.thread.id, post: null },
+            answerOpen ? { page: 'lab' } : { page: 'thread', id: question.thread.id, post: null },
           )}
           aria-expanded={answerOpen}
         >
@@ -766,7 +766,7 @@ function Faces(props: {
 }
 
 /** Where a thread's ideas come from, or where they go: the linked threads by title, each with its agents. */
-export function Cross(props: {
+function Cross(props: {
   readonly label: string;
   readonly links: readonly ThreadLink[];
   readonly threads: readonly ThreadSummary[];
@@ -918,7 +918,7 @@ interface CandidatePlace {
  * several stand side by side, as many as the width holds, in the order that they came. With `answered`, the lab
  * is closed: the candidate that its close names shows alone, and the others are folded under it.
  */
-export function Candidates(
+function Candidates(
   props: CandidatePlace & { readonly view: CandidatesView; readonly answered: boolean },
 ): ReactElement {
   const { view, answered, ...place } = props;
@@ -1258,7 +1258,7 @@ function Card(props: {
         <div className="f-card-title">
           <h2>
             <a
-              href={href(open ? { page: 'wall' } : { page: 'thread', id, post: null })}
+              href={href(open ? { page: 'lab' } : { page: 'thread', id, post: null })}
               aria-expanded={open}
             >
               {title}
@@ -1324,7 +1324,7 @@ function Card(props: {
  * The pieces of work of a thread that an agent handed out and that are not done: what each asks for, and who is
  * on it for how long. A closed card lists a few, and the opened thread lists every one.
  */
-export function WorkList(props: {
+function WorkList(props: {
   readonly tasks: readonly TaskCard[];
   readonly open: boolean;
   readonly agents: readonly AgentView[];

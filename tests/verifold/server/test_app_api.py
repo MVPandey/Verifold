@@ -34,10 +34,9 @@ from verifold.protocol.events import Posted, TurnSummary
 from verifold.protocol.ids import PERSON
 from verifold.protocol.join import ActRequest, FileText, PostRequest
 from verifold.protocol.moves import AddSeat
-from verifold.protocol.posts import MAX_BODY, Ask, FileEvidence, Message, Objection, PermissionShown, Result
+from verifold.protocol.posts import MAX_BODY, Ask, FileEvidence, Objection, PermissionShown, Result
 from verifold.protocol.settings import Settings
 from verifold.protocol.usage import DiskUse, LimitWindow, SeatLimits, Usage
-from verifold.server import since as since_module
 from verifold.server import status as status_module
 from verifold.server.activity import Activity
 from verifold.server.app_api import app_api
@@ -514,37 +513,6 @@ async def test_the_person_posts_a_headline_of_1000_characters_which_is_more_than
     assert (posted.status_code, len(posted.json()['post']['text'])) == (200, 1000)
     assert refused.status_code == 422
     assert 'The headline has 1001 characters, and the limit is 1000. `body` takes the detail' in refused.text
-
-
-async def test_the_person_states_the_milestones_of_the_headline_number_and_takes_them_back(
-    client: httpx2.AsyncClient, lab: Lab
-) -> None:
-    milestones = {'milestones': {'values': ['1000', '10000'], 'unit': 'USD'}}
-    early = await client.post('/headline/milestones', json=milestones)
-    await client.post('/headline', json={'label': 'Account value'})
-    stated = await client.post('/headline/milestones', json=milestones)
-    turned = await client.post('/headline/milestones', json={'milestones': {'values': ['1000', '1000'], 'unit': 'USD'}})
-    many = await client.post('/headline/milestones', json={'milestones': {'values': [str(n) for n in range(11)]}})
-    taken = await client.post('/headline/milestones', json={'milestones': None})
-
-    assert (early.status_code, early.json()['detail']) == (
-        400,
-        (
-            'The lab has no headline number, so its milestones have no label. The person names the label of the '
-            'headline number first.'
-        ),
-    )
-    assert stated.status_code == 200
-    assert stated.json()['headline_number']['milestones'] == {'values': ['1000', '10000'], 'unit': 'USD'}
-    assert (stated.json()['headline_number']['reached'], stated.json()['headline_number']['next_milestone']) == (
-        None,
-        None,
-    )
-    assert (turned.status_code, many.status_code) == (422, 422)
-    assert 'in the order that the number reaches them' in turned.text
-    assert taken.status_code == 200
-    assert taken.json()['headline_number']['milestones'] is None
-    assert [entry.post.author for entry in lab.board.posts[-3:]] == [PERSON, PERSON, PERSON]
 
 
 async def test_the_person_reads_why_a_post_failed_when_another_program_changed_the_record(
@@ -1336,7 +1304,6 @@ def test_the_lab_view_of_a_long_record_does_work_that_grows_with_the_record_and_
 
     monkeypatch.setattr(board_module, '_index', counted_index)
     monkeypatch.setattr(status_module, 'standing', counted_standing)
-    monkeypatch.setattr(since_module, 'standing', counted_standing)
     counts = []
     for events in (2_000, 6_000):
         board = long_record(events)
@@ -1347,74 +1314,12 @@ def test_the_lab_view_of_a_long_record_does_work_that_grows_with_the_record_and_
         taken = time.perf_counter() - started
         results = sum(isinstance(entry.post, Result) for entry in board.posts)
         assert sum(len(agent.outcomes.refuted) for agent in view.agents) > events // 40
-        # One index for the board, and two questions for each result: what became of it, and what changed in the
-        # lab's last day. No result here is confirmed or failed a check, so nothing asks about the board a day ago.
-        assert (built, len(asked)) == ([len(board.posts)], 2 * results)
+        # One index for the board, and one question for each result.
+        assert (built, len(asked)) == ([len(board.posts)], results)
         counts.append(len(asked))
         # A loose bound on the time too: the scan of every post for each result took seconds here.
         assert taken < 3.0, f'The lab view of {events} events took {taken:.2f} seconds.'
     assert counts[1] < 3.1 * counts[0]
-
-
-def test_the_lab_view_says_when_the_person_last_wrote_and_the_desks_post_for_the_person_is_the_desks(
-    activity: Activity,
-) -> None:
-    record = RecordBuilder().join('ada').desk('dee').thread('t-1', opened_by='ada')
-    board = record.board()
-    assert lab_view(board, activity, board.opened.at).person_wrote_at is None
-
-    record.post(Message(id='p-1', thread='t-9', author=PERSON, text='Stop the tail line.'))
-    record.post(Message(id='p-2', thread='t-1', author='dee', text='Stop the tail line.', for_person=True, on='p-1'))
-    record.post(Message(id='p-3', thread='t-1', author='ada', text='Stopped.'))
-    board = record.board()
-
-    # The desk's post carries the person's word, but the desk wrote it, and so did the agent after it.
-    assert lab_view(board, activity, board.posts[-1].at).person_wrote_at == board.posts[0].at
-
-
-async def test_the_app_reads_what_changed_in_the_last_day_who_posted_last_where_and_why_a_branch_ended(
-    client: httpx2.AsyncClient, lab: Lab
-) -> None:
-    await client.post('/posts', json={'kind': 'message', 'text': 'Check it, please.', 'thread': 't-1'})
-    check = PostRequest(kind='check', text='Same.', thread='t-1', reply_to='p-1', outcome='holds', method='code_read')
-    await lab.post(check, 'bo')
-    await lab.post(PostRequest(kind='reading', text='Two parts.', thread='t-1', branches=('Rates', 'Sports')), 'ada')
-    await lab.post(PostRequest(kind='reading', text='Sports settle late.', thread='t-1', retires=('b-2',)), 'bo')
-
-    view = (await client.get('/lab')).json()
-    (card,) = (await client.get('/threads')).json()
-    branches = (await client.get('/map')).json()['branches']
-    at = {entry.post.id: entry.at.isoformat().replace('+00:00', 'Z') for entry in lab.board.posts}
-
-    # The lab is younger than a day, so the period is the whole lab, also after the person wrote. Bo confirmed ada's
-    # result, and bo's check is the one that the page names.
-    assert view['changes'] == {
-        'start': view['opened_at'],
-        'threads': [
-            {
-                'thread': 't-1',
-                'results': 1,
-                'confirmed': 1,
-                'failed': 0,
-                'confirmed_posts': [
-                    {
-                        'result': {'id': 'p-1', 'thread': 't-1', 'author': 'ada', 'at': at['p-1']},
-                        'check': {'id': 'p-3', 'thread': 't-1', 'author': 'bo', 'at': at['p-3']},
-                    }
-                ],
-                'failed_posts': [],
-            }
-        ],
-    }
-    # Each author's newest post in the thread, the newest first, the person among them.
-    assert list(card['newest_post_at'].items()) == [('bo', at['p-5']), ('ada', at['p-4']), ('person', at['p-2'])]
-    assert branches[1]['retirement'] == {
-        'id': 'p-5',
-        'thread': 't-1',
-        'author': 'bo',
-        'at': at['p-5'],
-        'text': 'Sports settle late.',
-    }
 
 
 async def test_the_person_votes_gives_promising_seconds_and_declines_through_the_app(

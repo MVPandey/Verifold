@@ -57,7 +57,7 @@ from verifold.protocol.join import (
     ThreadSummary,
     ThreadView,
 )
-from verifold.protocol.measures import HeadlineLabel, MeasureChange, MeasureValue, Milestones
+from verifold.protocol.measures import HeadlineLabel, MeasureValue
 from verifold.protocol.moves import SeatGrant
 from verifold.protocol.posts import MAX_BODY, MAX_HEADLINE, Body
 from verifold.protocol.record import Record
@@ -186,26 +186,6 @@ class Wait(Record):
     thread: ThreadId
 
 
-class PostRef(Record):
-    """A post by its ID and its thread, so that the app can link to it."""
-
-    id: PostId
-    thread: ThreadId
-
-
-class Closing(PostRef):
-    """
-    The asker's own words after its ask or action for the person stopped waiting.
-
-    They are the asker's first post that replies to the ask or the action after its end. The answer that Verifold
-    writes in the asker's name when a request of a harness ends is not the asker's words, so it is never one.
-    """
-
-    author: AgentId
-    text: str
-    """The post's headline as a post's line shows it: whole, or cut to `MAX_LINE` characters with a mark that says so."""
-
-
 class Missed(Wait):
     """
     An ask or an action for the person that stopped waiting before the person answered, so nothing was done for it.
@@ -216,73 +196,13 @@ class Missed(Wait):
 
     ended_at: AwareDatetime
     """When it stopped waiting."""
-    closing: Closing | None = None
-    """The asker's own words after the end, or `None` when no post of the asker replies to it after the end."""
 
 
-class PostMark(PostRef):
-    """A post by its ID, its thread, its author, and its time, so that the app can link to it and name who wrote it."""
+class PostRef(Record):
+    """A post by its ID and its thread, so that the app can link to it."""
 
-    author: AgentId
-    at: AwareDatetime
-
-
-class ResultCheck(Record):
-    """A result whose state changed in the period of `Changes`, and the check that decides its state now."""
-
-    result: PostMark
-    check: PostMark
-    """
-    The newest check of the result that counts and has the outcome of the result's state now: `holds` for a result
-    that is confirmed, and `fails` for a result that did not hold. A check counts while its own author has not
-    conceded an objection to it. It replies to the result, so it is in the result's thread.
-    """
-
-
-MAX_TESTED = 3
-"""The most results of each state that one thread's changes name by reference."""
-
-
-class ThreadChanges(Record):
-    """
-    What changed in one thread in the period of `Changes`, counted from the record.
-
-    A result is confirmed while its standing is `checked` or `held_up`, by the rule of `ThreadSummary.checked`. A
-    result did not hold while a check of it that fails counts, as `ResultCheck.check` says. An objection alone is no
-    test, so a result that only an objection disputes is in neither state. A result counts in its state now when that
-    state is not its state at the start of the period. A result that came after the start had no state then.
-    """
-
+    id: PostId
     thread: ThreadId
-    results: int = 0
-    """How many results were posted in the thread in the period, also the ones that their authors conceded since."""
-    confirmed: int = 0
-    """How many results of the thread are confirmed now and were not confirmed at the start."""
-    failed: int = 0
-    """How many results of the thread did not hold now and had not failed a check at the start."""
-    confirmed_posts: tuple[ResultCheck, ...] = ()
-    """
-    The confirmed results with the newest checks in `ResultCheck.check`, at most `MAX_TESTED`, in the order of those
-    checks, oldest first.
-    """
-    failed_posts: tuple[ResultCheck, ...] = ()
-    """The results that did not hold, chosen and ordered as `confirmed_posts`."""
-
-
-class Changes(Record):
-    """
-    What changed in the lab's threads in the lab's last 24 hours: counts of the record, and posts by reference.
-
-    The period ends at the lab's present, the time of its newest post, also in a lab that is out of time, at a
-    limit, or closed. It starts 24 hours before that, or at the lab's opening when the lab is younger. A post of the
-    person does not start it again. Each result counts once at most, in its state now. So a result that held and then
-    failed a check in the period counts as one that did not hold. Nothing here ranks a thread or a post.
-    """
-
-    start: AwareDatetime
-    """When the period starts: 24 hours before the lab's newest post, or the lab's opening when that is later."""
-    threads: tuple[ThreadChanges, ...] = ()
-    """Each thread with a count that is not zero, in the order that the threads opened."""
 
 
 class Outcomes(Record):
@@ -435,17 +355,12 @@ class TaskCard(Record):
 
 
 class ThreadCard(ThreadSummary):
-    """A thread's summary as the person's app shows it on its card, with the times of some of its newest posts."""
+    """A thread's summary as the person's app shows it on its card, with the times of the line's newest result and plan."""
 
     last_result_at: AwareDatetime | None = None
     """When the newest result of the line of work was posted. `None` without one, and for any other thread."""
     last_plan_at: AwareDatetime | None = None
     """When the newest plan of the line of work was posted. `None` without one, and for any other thread."""
-    newest_post_at: dict[AgentId, AwareDatetime] = Field(default_factory=dict)
-    """
-    When each author's newest post in the thread was written, by author, the person among them, the newest first.
-    It has one entry for each author, so it grows with the authors of the thread and not with its posts.
-    """
     tasks: tuple[TaskCard, ...] = ()
     """The thread's tasks that are open, claimed, or handed back, oldest first. A done or withdrawn task is not here."""
 
@@ -564,58 +479,18 @@ class MeasureView(Record):
 
 
 class HeadlineView(Record):
-    """
-    The lab's headline number: its label, who named it and when and why, and the newest measure with that label.
-
-    With the person's milestones, `reached` and `next_milestone` say where the newest measure stands among them. Only
-    the app reads these two: the board checks no measure against a milestone and wakes nobody when one is reached.
-    """
+    """The lab's headline number: its label, who named it and when and why, and the newest measure with that label."""
 
     label: str
     post: PostId
-    """The post that named the label. With the person's milestones, it is the post that stated them."""
+    """The post that named the label."""
     named_by: AgentId
-    """The person, the desk for the person, or the agent that held the coordinator seat."""
+    """The person, or the agent that held the coordinator seat."""
     named_at: AwareDatetime
     why: str = ''
     """The coordinator's one line of why. Empty for the person's naming."""
     measure: MeasureView | None = None
     """The newest measure with the label that its author did not concede. `None` while no measure has the label."""
-    first: MeasureView | None = None
-    """
-    The oldest measure with the label that its author did not concede, whatever its unit. It is `measure` itself
-    while the label has one such measure, and `None` while it has none.
-
-    Only a measure with the label that stands now counts, as `same_label` compares two labels. After a renaming, a
-    measure with the earlier label does not count, because the board does not know whether two labels name one
-    number.
-    """
-    change: MeasureChange | None = None
-    """
-    The value of `measure` minus the value of `first`, exactly. `None` when the two units are not the same text, so
-    that no difference is made between two units.
-    """
-    milestones: Milestones | None = None
-    """
-    The person's milestones for the label, in the person's order, or `None` while the person stated none. A naming of
-    another label ends them, and the coordinator's naming holds none.
-    """
-    reached: int | None = None
-    """
-    How many of the milestones `measure` reached, counted from the first. A milestone is reached when the value of
-    `measure` is at it or beyond it, in the direction of the milestones: above it for milestones that rise, and below
-    it for milestones that fall. Two or more milestones go one way, as the record keeps them. One milestone rises
-    when `first` is at it or below it, and falls when `first` is above it. Only the newest measure counts. So a
-    milestone that the number passed, and then fell back from, is not reached. `None` while nothing is counted: the
-    lab has no milestones or no measure with the label, `measure` is in another unit than the milestones, or one
-    milestone has no `first` in its unit.
-    """
-    next_milestone: int | None = None
-    """
-    The index in `milestones.values` of the next milestone: the first one that `measure` has not reached, which is
-    `reached` while that is less than the number of milestones. `None` when every milestone is reached, and while
-    nothing is counted.
-    """
 
 
 class DashboardMeta(Record):
@@ -644,12 +519,6 @@ class HeadlineRequest(Record):
     """The person names the label of the lab's headline number. An empty label leaves the lab without one."""
 
     label: HeadlineLabel
-
-
-class MilestonesRequest(Record):
-    """The person states the milestones of the headline number that stands, or takes them back with `None`."""
-
-    milestones: Milestones | None = None
 
 
 class OpenToRead(Record):
@@ -744,14 +613,6 @@ class LabView(Record):
     """When the person paused every action, while the pause stands. `None` while actions may go on."""
     missed: tuple[Missed, ...] = ()
     """The asks and actions for the person that stopped waiting before the person answered, the newest first."""
-    person_wrote_at: AwareDatetime | None = None
-    """
-    When the person's newest post was written, or `None` while the person wrote none. Every post of the person
-    counts: the question that opens the lab, a message, an answer, and the post that records a press of the
-    person, such as a yes to a request.
-    """
-    changes: Changes
-    """What changed in the lab's threads in the lab's last 24 hours, or since the lab opened when it is younger."""
     headline_number: HeadlineView | None = None
     """The lab's headline number, or `None` while nobody named one."""
     dashboard: DashboardMeta | None = None
@@ -1285,13 +1146,10 @@ class TimeRequest(Record):
     minutes: int = Field(ge=0, le=MAX_MINUTES)
 
 
-type DeskDeed = Literal[
-    'post', 'round', 'question', 'deliverable', 'time', 'budget', 'milestones', 'interrupt', 'allowance'
-]
+type DeskDeed = Literal['post', 'round', 'question', 'deliverable', 'time', 'budget', 'interrupt', 'allowance']
 """
 What the desk did on the person's word: a post for the person, a round, a revision of the question, a change of a
-deliverable, a new end of the lab, a new budget, the person's milestones of the headline number, the end of an
-agent's turn, or a draft of an allowance.
+deliverable, a new end of the lab, a new budget, the end of an agent's turn, or a draft of an allowance.
 """
 
 
@@ -1323,8 +1181,6 @@ class DeskAction(Record):
     """For a new budget: the budget in tokens and in dollars that the desk set. `None` for a kind without one."""
     allowance: AllowanceId | None = None
     """For a draft of an allowance: its ID. The draft allows nothing until the person confirms it."""
-    milestones: Milestones | None = None
-    """For the milestones of the headline number: the ones that the desk stated, or `None` when it took them back."""
 
 
 class DeskView(Record):

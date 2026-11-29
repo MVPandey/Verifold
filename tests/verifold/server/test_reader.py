@@ -516,7 +516,6 @@ def test_the_reader_loads_no_module_that_writes_the_record_or_starts_an_agent() 
         'verifold.server.project_files',
         'verifold.server.read_api',
         'verifold.server.reader',
-        'verifold.server.since',
         'verifold.server.status',
         'verifold.server.web',
     }
