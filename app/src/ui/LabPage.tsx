@@ -1122,7 +1122,8 @@ function Under(props: {
 
 /**
  * What waits for the person: the approvals first, then the answers, each with who asks, what, and how long it has
- * waited. A row goes to the Needs you page, where the person answers.
+ * waited. A row goes to the Needs you page, where the person answers. In a lab that is open to read, nobody answers
+ * there, so a row offers to open the item.
  */
 function Waits(props: {
   readonly lab: LabView;
@@ -1130,6 +1131,7 @@ function Waits(props: {
   /** The posts whose waits show as cards of their own, and not as rows here. */
   readonly skip: ReadonlySet<string>;
 }): ReactElement | null {
+  const readOnly = useReadOnly();
   const groups = waitGroups(props.lab, props.now)
     .map((group) => ({
       ...group,
@@ -1149,7 +1151,7 @@ function Waits(props: {
                 <b>{row.name}</b> {row.wait.what}
               </span>
               <time dateTime={row.wait.since}>{row.waited}</time>
-              <em>{group.word}</em>
+              <em>{readOnly ? 'Open' : group.word}</em>
             </a>
           ))}
         </div>

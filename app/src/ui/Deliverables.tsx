@@ -44,6 +44,8 @@ export function DeliverDoor(props: {
   readonly open: boolean;
   readonly onToggle: () => void;
 }): ReactElement {
+  // A lab that is open to read takes no deliverable, so the door offers none to add.
+  const readOnly = useReadOnly();
   return (
     <button
       type="button"
@@ -63,7 +65,7 @@ export function DeliverDoor(props: {
           ))}
         </span>
       )}
-      <u>{props.open ? 'Close' : props.list.length === 0 ? 'Add' : 'Open'}</u>
+      <u>{props.open ? 'Close' : props.list.length === 0 && !readOnly ? 'Add' : 'Open'}</u>
     </button>
   );
 }

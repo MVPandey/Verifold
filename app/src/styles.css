@@ -3252,6 +3252,10 @@ a.file:hover {
     right: 18px;
     z-index: 40;
   }
+  /* The line of a lab that is open to read starts under the count in the corner, so the count covers none of it. */
+  .read-only:has(~ .f-top .o-count) {
+    padding-top: 48px;
+  }
   .f-members .f-panel {
     top: auto;
     left: 0;

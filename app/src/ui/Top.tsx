@@ -11,7 +11,7 @@ import { nearLimit, pauseTold, seatLines } from '../model/pace.ts';
 import { modelSummary, needsModel, newSeat, seatChoice } from '../model/setup.ts';
 import { stopLine } from '../model/settings.ts';
 import { WAITS_ID, needGroups, turnLine, waitsLine, whereLine } from '../model/status.ts';
-import { clockLine, endLine, moreTime } from '../model/time.ts';
+import { clockLine, endLine, moreTime, readEndLine, recordLine } from '../model/time.ts';
 import { MarksAndRoles, Name, Profiles, Who } from './Picture.tsx';
 import { InvitationText, OpenFolder, ShownProfile, StartAgain } from './Profile.tsx';
 import { LimitsPanel } from './Limits.tsx';
@@ -44,6 +44,7 @@ export function Top(props: {
   // The invitation is here, and not in the member list, because the list starts again on every new page. It holds
   // the only copy of the agent's token, so it stays until the person closes it.
   const [invitation, setInvitation] = useState<Invitation | null>(null);
+  const readOnly = useReadOnly();
   const current = (on: boolean): 'page' | undefined => (on ? 'page' : undefined);
 
   // Escape closes an open panel, and so does a press anywhere outside it. While a profile is open, both belong
@@ -129,7 +130,12 @@ export function Top(props: {
             onInvitation={setInvitation}
           />
           <details key={place} className="f-pop f-time" name="top">
-            <summary>{clockLine(open.lab, open.now)}</summary>
+            {/* No server runs a lab that is open to read, so its clock says what the record covers. */}
+            <summary>
+              {readOnly
+                ? recordLine(open.lab, open.threads, open.now)
+                : clockLine(open.lab, open.now)}
+            </summary>
             <TimePanel lab={open.lab} now={open.now} api={open.api} onChange={open.onChange} />
           </details>
           <ShownProfile
@@ -455,11 +461,12 @@ function TimePanel(props: {
   const [error, setError] = useState<string | null>(null);
   const { lab } = props;
   const readOnly = useReadOnly();
-  // A lab that is open to read takes no more time and no stop, so the panel says what stands and no more.
+  // A lab that is open to read takes no more time and no stop, so the panel says what stands and no more. No server
+  // counts down to the lab's end, so the panel names the end that the record holds and no time left.
   if (readOnly) {
     return (
       <div className="f-panel timebox">
-        <p>{endLine(lab, props.now)}</p>
+        <p>{readEndLine(lab, props.now)}</p>
         <LimitsPanel lab={lab} api={props.api} onChange={props.onChange} />
         <LabPaceControls lab={lab} api={props.api} onChange={props.onChange} />
       </div>
