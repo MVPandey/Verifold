@@ -8,6 +8,7 @@ import type {
   RerunLine,
   RoundEnd,
   RoundView,
+  SetupDefaults,
   ThreadSummary,
   Wait,
 } from '../src/api/types.ts';
@@ -110,6 +111,8 @@ import {
 } from '../src/model/settings.ts';
 import {
   agentCount,
+  awayDesk,
+  changeSeat,
   defaultsLine,
   effortsOf,
   addSeat,
@@ -127,9 +130,11 @@ import {
   modeEntries,
   modelSummary,
   setupChoices,
+  startLabel,
   startRequest,
   step,
   withModel,
+  workCount,
 } from '../src/model/setup.ts';
 import { clockLine, endLine, MAX_MINUTES, moreTime } from '../src/model/time.ts';
 import type { ActContext } from '../src/model/turns.ts';
@@ -1458,13 +1463,19 @@ describe('seen', () => {
 });
 
 describe('setup', () => {
-  it('starts with one agent of each harness that this computer has', () => {
+  it('starts with one agent of each harness that this computer has, and the desk', () => {
     const picks = firstSeats(HARNESSES, DEFAULTS);
     assert.deepEqual(
-      picks.map((pick) => pick.count),
-      [1, 0],
+      picks.map((pick) => [pick.harness, pick.count, pick.desk]),
+      [
+        ['claude-code', 1, false],
+        ['codex', 0, false],
+        ['claude-code', 1, true],
+      ],
     );
+    // The desk is one of the lab's agents, so the others have room for one fewer.
     assert.equal(agentCount(step(step(picks, 0, 30), 1, -1)), 20);
+    assert.equal(step(picks, 0, 30)[0]?.count, 19);
     // The limit is for the whole lab: a second seat gets only the room that the first leaves.
     const both = [newSeat('claude-code', 15), newSeat('codex', 0)];
     assert.deepEqual(
@@ -1489,7 +1500,115 @@ describe('setup', () => {
       ...HARNESSES[0],
       name: `h${String(number)}`,
     })) as typeof HARNESSES;
+    // One place stays for the desk.
     assert.equal(agentCount(firstSeats(many, DEFAULTS)), 20);
+    assert.equal(workCount(firstSeats(many, DEFAULTS)), 19);
+    // Without a harness on this computer, no seat starts and the setup has no desk.
+    const none = HARNESSES.map((option) => ({ ...option, available: false }));
+    assert.equal(
+      firstSeats(none, DEFAULTS).some((pick) => pick.desk),
+      false,
+    );
+  });
+
+  it('fills in the desk from the saved desk, or else with the first harness and its own defaults', () => {
+    const both = HARNESSES.map((option) => ({ ...option, available: true, offer: OFFER }));
+    const saved = (agents: SetupDefaults['agents']): SetupDefaults => ({ ...DEFAULTS, agents });
+    const work = { harness: 'codex', count: 2, model: null, effort: 'low', mode: null };
+    const desk = {
+      harness: 'codex',
+      count: 1,
+      model: 'opus',
+      effort: 'high',
+      mode: 'plan',
+      role: 'front',
+      desk: true,
+    };
+    const kept = firstSeats(both, saved([work, desk]));
+    // With saved choices and no saved desk, the desk is of the first saved seat that this computer has.
+    const first = firstSeats(both, saved([{ ...work, harness: 'gone' }, work]));
+    // A saved desk of a harness that this computer no longer has gives way in the same way.
+    const away = firstSeats(HARNESSES, saved([{ ...work, harness: 'claude-code' }, desk]));
+
+    assert.deepEqual(kept.at(-1), {
+      ...newSeat('codex'),
+      model: 'opus',
+      effort: 'high',
+      mode: 'plan',
+      role: 'front',
+      desk: true,
+    });
+    // The saved desk is no seat of the work: the harness's row keeps the seat of the work only.
+    assert.deepEqual(
+      kept.map((pick) => [pick.harness, pick.count, pick.desk]),
+      [
+        ['claude-code', 0, false],
+        ['codex', 2, false],
+        ['codex', 1, true],
+      ],
+    );
+    assert.deepEqual(first.at(-1), { ...newSeat('codex'), desk: true });
+    assert.deepEqual(away.at(-1), { ...newSeat('claude-code'), desk: true });
+    assert.equal(awayDesk(HARNESSES, saved([desk])), 'Codex');
+    assert.equal(awayDesk(both, saved([desk])), null);
+    assert.equal(awayDesk(HARNESSES, DEFAULTS), null);
+    assert.equal(awayDesk(HARNESSES, saved([{ ...desk, harness: 'gone' }])), 'gone');
+    assert.deepEqual(startRequest('Q?', kept, true, null).agents.at(-1), {
+      harness: 'codex',
+      count: 1,
+      model: 'opus',
+      effort: 'high',
+      mode: 'plan',
+      role: 'front',
+      desk: true,
+    });
+  });
+
+  it('keeps one desk after the other seats, and a seat that becomes the desk takes the place of the old one', () => {
+    const desk = { ...newSeat('claude-code'), desk: true };
+    const seats = [newSeat('claude-code', 2), newSeat('codex', 1), desk];
+    const moved = changeSeat(seats, 0, { ...newSeat('claude-code', 2), model: 'opus', desk: true });
+    const alone = changeSeat(seats, 1, { ...newSeat('codex', 1), coordinator: true, desk: true });
+    const changed = changeSeat(seats, 2, { ...desk, model: 'opus', role: 'front' });
+
+    // The seat gives one of its agents to the desk, and the desk that was filled in goes.
+    assert.deepEqual(
+      moved.map((seat) => [seat.harness, seat.count, seat.model, seat.desk]),
+      [
+        ['claude-code', 1, '', false],
+        ['codex', 1, '', false],
+        ['claude-code', 1, 'opus', true],
+      ],
+    );
+    // A seat of one agent keeps its row with none, and the desk holds no other seat.
+    assert.deepEqual(
+      alone.map((seat) => [seat.harness, seat.count, seat.desk, seat.coordinator]),
+      [
+        ['claude-code', 2, false, false],
+        ['codex', 0, false, false],
+        ['codex', 1, true, false],
+      ],
+    );
+    assert.deepEqual(changed.at(-1), { ...desk, model: 'opus', role: 'front' });
+    assert.equal(changed.length, 3);
+    // Any other change is as `withSeat` makes it.
+    assert.deepEqual(
+      changeSeat(seats, 1, newSeat('codex', 3)),
+      withSeat(seats, 1, newSeat('codex', 3)),
+    );
+    // A new seat of the desk's harness comes before the desk.
+    assert.deepEqual(
+      addSeat(seats, 'claude-code').map((seat) => [seat.harness, seat.desk]),
+      [
+        ['claude-code', false],
+        ['claude-code', false],
+        ['codex', false],
+        ['claude-code', true],
+      ],
+    );
+    assert.equal(startLabel(seats), 'Start lab with 3 agents and the desk');
+    assert.equal(startLabel([newSeat('codex', 1)]), 'Start lab with 1 agent');
+    assert.equal(workCount(seats), 3);
   });
 
   it('sends only the choices that the person made', () => {
@@ -1585,6 +1704,9 @@ describe('setup', () => {
     // A seat with no agent starts nothing, so it does not count.
     assert.equal(allOnCall([called, newSeat('claude-code', 0)]), true);
     assert.equal(allOnCall([newSeat('claude-code', 0)]), false);
+    // The desk waits for the person, so it does not count either.
+    assert.equal(allOnCall([called, { ...newSeat('claude-code'), desk: true }]), true);
+    assert.equal(allOnCall([{ ...newSeat('claude-code'), desk: true }]), false);
   });
 
   it('names the one model family of a lab whose seats are all of it', () => {
@@ -1791,10 +1913,11 @@ describe('choices for new labs', () => {
     assert.deepEqual(firstSeats(HARNESSES, saved), [
       { ...newSeat('claude-code', 2), model: 'opus', mode: 'plan' },
       newSeat('codex', 0),
+      { ...newSeat('claude-code'), desk: true },
     ]);
     assert.deepEqual(
       firstSeats(HARNESSES, DEFAULTS).map((pick) => pick.count),
-      [1, 0],
+      [1, 0, 1],
     );
   });
 
@@ -1841,17 +1964,43 @@ describe('choices for new labs', () => {
         coordinator: true,
       },
       newSeat('codex', 0),
+      { ...newSeat('claude-code'), desk: true },
     ]);
+    // Without a saved desk, the setup fills one in, and the words say so.
     assert.equal(
       defaultsLine(seats, both),
-      'Claude Code: 1 agent (opus, role: driver); Claude Code: 1 agent (fable, anthropic family, role: direction creator, coordinator, on call). Auto mode. No time limit.',
+      'Claude Code: 1 agent (opus, role: driver); Claude Code: 1 agent (fable, anthropic family, role: direction creator, coordinator, on call); a desk. Auto mode. No time limit.',
+    );
+    assert.equal(
+      defaultsLine(
+        {
+          ...seats,
+          agents: [
+            ...seats.agents,
+            {
+              harness: 'claude-code',
+              count: 1,
+              model: 'opus',
+              effort: null,
+              mode: null,
+              desk: true,
+            },
+          ],
+        },
+        both,
+      ),
+      'Claude Code: 1 agent (opus, role: driver); Claude Code: 1 agent (fable, anthropic family, role: direction creator, coordinator, on call); Claude Code: 1 agent (opus, desk). Auto mode. No time limit.',
     );
   });
 
   it('come from the setup as the person left it, and read as words', () => {
     const picks = firstSeats(HARNESSES, saved);
+    // The desk is saved with the other seats.
     assert.deepEqual(setupChoices(picks, false, 45), {
-      agents: [{ harness: 'claude-code', count: 2, model: 'opus', mode: 'plan' }],
+      agents: [
+        { harness: 'claude-code', count: 2, model: 'opus', mode: 'plan' },
+        { harness: 'claude-code', count: 1, desk: true },
+      ],
       auto_mode: false,
       minutes: 45,
       budget_tokens: null,
@@ -1866,19 +2015,19 @@ describe('choices for new labs', () => {
     );
     assert.equal(
       defaultsLine({ ...DEFAULTS, budget_tokens: 5_000_000, budget_dollars: 20 }, HARNESSES),
-      'One agent of each harness that this computer has. Auto mode. No time limit. Budget: 5M tokens and $20.00.',
+      'One agent of each harness that this computer has, and a desk. Auto mode. No time limit. Budget: 5M tokens and $20.00.',
     );
     assert.equal(
       defaultsLine(saved, HARNESSES),
-      'Claude Code: 2 agents (opus, plan mode); Codex: 3 agents (low effort). No auto mode. Time limit: 45 min.',
+      'Claude Code: 2 agents (opus, plan mode); Codex: 3 agents (low effort); a desk. No auto mode. Time limit: 45 min.',
     );
     assert.equal(
       defaultsLine(DEFAULTS, HARNESSES),
-      'One agent of each harness that this computer has. Auto mode. No time limit.',
+      'One agent of each harness that this computer has, and a desk. Auto mode. No time limit.',
     );
     assert.equal(
       defaultsLine({ ...DEFAULTS, findings_record: false }, HARNESSES),
-      'One agent of each harness that this computer has. Auto mode. No time limit. No record of findings.',
+      'One agent of each harness that this computer has, and a desk. Auto mode. No time limit. No record of findings.',
     );
   });
 
