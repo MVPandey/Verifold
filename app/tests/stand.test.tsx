@@ -625,15 +625,15 @@ describe('a press on a face or a name', () => {
   });
 });
 
-describe('the controls that run the lab, in the plan', () => {
+describe('the controls that run the lab, in “Time and agents”', () => {
   const timed = lab({
     ends_at: at(600),
     budget: { ...lab().budget, dollars: 50, spent_dollars: 3.4 },
   });
 
   it('holds the time, the stop, the budget, the disk limit, the pace, and the agents, one press from the first screen', () => {
-    const html = withSheet(data(timed), (tree) => press(tree, 'The plan'));
-    const sheet = between(html, '<aside class="h-sheet" aria-label="The plan">');
+    const html = withSheet(data(timed), (tree) => press(tree, 'Time and agents'));
+    const sheet = between(html, '<aside class="h-sheet" aria-label="Time and agents">');
     for (const part of [
       '<h3 class="h-kicker">Time and limits</h3>',
       'Ends at ',
@@ -651,8 +651,8 @@ describe('the controls that run the lab, in the plan', () => {
     ]) {
       assert.ok(sheet.includes(part), part);
     }
-    // The controls come after what the lab works to.
-    assert.ok(sheet.indexOf('Your question') < sheet.indexOf('Time and limits'));
+    // What the lab works to is in the plan, and not here.
+    assert.equal(sheet.includes('Your question'), false);
     // The member list names the two seats by their roles and shows no seat's label beside a name.
     const members = between(sheet, '<details class="f-pop f-members"');
     assert.ok(members.includes('>Coordinator</button>'));
@@ -681,12 +681,9 @@ describe('the controls that run the lab, in the plan', () => {
     } as unknown as Api;
     const shown = { ...timed, agents: byRole(timed.agents) };
     const props = {
-      lab: shown,
-      threads: THREADS,
-      harnesses: HARNESSES,
-      now: NOW,
       api,
-      onChange: reload,
+      data: data(shown),
+      now: NOW,
       invitation: null,
       onInvitation: () => undefined,
       step: null,
@@ -799,7 +796,7 @@ describe('a lab that has ended', () => {
     }
   });
 
-  it('keeps the buttons while something still waits, and a press opens the plan at the control', () => {
+  it('keeps the buttons while something still waits, and a press opens “Time and agents” at the control', () => {
     const given = data(lab({ out_of_time: true, ends_at: ran }));
     const html = page(given);
     assert.ok(html.includes('>Give it more time</button>'));
@@ -819,7 +816,7 @@ describe('a lab that has ended', () => {
       });
     live([{ render: needs, then: (tree) => press(tree, 'Give it more time') }, { render: needs }]);
     assert.deepEqual(steps, ['time']);
-    // The page opens the plan with the controls, for the control that the lab needs.
+    // The page opens the sheet with the controls, for the control that the lab needs.
     const opened = live([
       {
         render: () => Home({ api: {} as Api, data: given, now: NOW }),
@@ -835,7 +832,7 @@ describe('a lab that has ended', () => {
       },
       { render: () => Home({ api: {} as Api, data: given, now: NOW }) },
     ]);
-    assert.ok(opened.includes('<aside class="h-sheet" aria-label="The plan">'));
+    assert.ok(opened.includes('<aside class="h-sheet" aria-label="Time and agents">'));
     assert.ok(opened.includes('>30 more min</button>'));
   });
 });

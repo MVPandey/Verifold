@@ -332,7 +332,7 @@ function Seconded(props: {
  * A Breakthrough badge that an agent proposed and that waits for its second. The person seconds it in one move,
  * with a line or without one, or declines it. It blocks nothing.
  */
-function Proposal(props: {
+export function Proposal(props: {
   readonly item: PostView;
   readonly line: BadgeLine;
   readonly agents: readonly AgentView[];

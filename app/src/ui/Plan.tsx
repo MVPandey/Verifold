@@ -1,28 +1,29 @@
-import { useContext, useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type { MouseEvent, ReactElement, ReactNode } from 'react';
 
 import type { Api } from '../api/client.ts';
-import type {
-  AgentView,
-  HarnessOption,
-  Invitation,
-  LabView,
-  QuestionVersion,
-  ThreadSummary,
-} from '../api/types.ts';
+import type { AgentView, Invitation, LabView, QuestionVersion } from '../api/types.ts';
 import { author } from '../model/agents.ts';
-import { allowanceHeading, usedLine } from '../model/allowances.ts';
-import { inForce } from '../model/dashboard.ts';
-import { stateLine } from '../model/deliverables.ts';
+import { coordinatorOf } from '../model/coordinator.ts';
+import type { Tab } from '../model/coordinator.ts';
+import { hasDashboard, inForce } from '../model/dashboard.ts';
 import { dayClock } from '../model/format.ts';
 import { asked, closedLine, firstSentence, soFarLine, uncut } from '../model/home.ts';
 import type { NextStep } from '../model/home.ts';
 import { pictureLook } from '../model/identity.ts';
+import { hasMap } from '../model/map.ts';
 import { noteLabel, revisedBy } from '../model/question.ts';
 import { shownAs } from '../model/roles.ts';
 import { href, place } from '../model/route.ts';
+import type { PageProps } from './hooks.ts';
+import { AllowanceCard } from './Allowances.tsx';
+import { CoordinatorSeat } from './Coordinator.tsx';
+import { HeadlineChoice } from './Dashboard.tsx';
+import { DeliverDoor, Deliverables } from './Deliverables.tsx';
+import { QuestionForm } from './LabPage.tsx';
 import { Exact } from './parts.tsx';
 import { Picture, Profiles, RolePicture } from './Picture.tsx';
+import { RoundOpener, RoundPanel } from './Rounds.tsx';
 import { Members, TimePanel } from './Top.tsx';
 
 /**
@@ -176,21 +177,57 @@ export function Sheet(props: {
 }
 
 /**
- * The plan: the person's question in full with its earlier versions, the deliverables, the allowances in force, and
- * what the lab has used so far. The lab has no milestones yet, so the plan has none. What the lab spent and when it
- * ends are in the controls under the plan.
+ * The plan: what the lab works to, with the person's controls for it. The question in full, with "Edit", which puts
+ * the lab page's form in its place, and its earlier versions. The headline number with its milestones, as the
+ * Dashboard tab names them. The deliverables, as the lab page's line that opens their panel. The allowances in force,
+ * each with its meter and the way to end it. Then what the lab has used so far. When the lab ends and what it spent
+ * are in the sheet "Time and agents".
  */
-export function Plan(props: { readonly lab: LabView; readonly now: Date }): ReactElement {
-  const { lab, now } = props;
+export function Plan(props: {
+  readonly lab: LabView;
+  readonly now: Date;
+  readonly api: Api;
+  readonly reload: () => void;
+}): ReactElement {
+  const { lab, now, api, reload } = props;
+  const [editing, setEditing] = useState(false);
+  const [deliverables, setDeliverables] = useState(false);
   // The last version is the question as it is now. The earlier ones show newest first.
   const current = lab.versions.at(-1);
   const earlier = lab.versions.slice(0, -1).reverse();
   const allowances = inForce(lab);
   return (
     <>
-      <h3 className="h-kicker">Your question</h3>
-      <p className="h-whole">{lab.question}</p>
-      {current ? <VersionNotes version={current} /> : null}
+      <h3 className="h-kicker">
+        Your question
+        {editing ? null : (
+          <button
+            type="button"
+            className="linkbtn h-edit"
+            aria-label="Edit the question"
+            onClick={() => {
+              setEditing(true);
+            }}
+          >
+            Edit
+          </button>
+        )}
+      </h3>
+      {editing ? (
+        <QuestionForm
+          question={lab.question}
+          onSave={async (text, note) => {
+            await api.reviseQuestion(text, note);
+            reload();
+          }}
+          onClose={() => {
+            setEditing(false);
+          }}
+        />
+      ) : (
+        <p className="h-whole">{lab.question}</p>
+      )}
+      {current && !editing ? <VersionNotes version={current} /> : null}
       {earlier.length > 0 ? (
         <>
           <h3 className="h-kicker">Earlier versions</h3>
@@ -207,30 +244,48 @@ export function Plan(props: { readonly lab: LabView; readonly now: Date }): Reac
           </ol>
         </>
       ) : null}
-      {lab.deliverables.length > 0 ? (
-        <>
-          <h3 className="h-kicker">Your deliverables</h3>
-          <ul className="h-list">
-            {lab.deliverables.map((item) => (
-              <li key={item.id}>
-                <p>{item.text}</p>
-                <p className="h-dim">{stateLine(item, now)}</p>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : null}
+      <div className="h-part">
+        <HeadlineChoice api={api} lab={lab} now={now} reload={reload} />
+      </div>
+      <h3 className="h-kicker">Your deliverables</h3>
+      <div className="h-part">
+        <DeliverDoor
+          list={lab.deliverables}
+          open={deliverables}
+          onToggle={() => {
+            setDeliverables(!deliverables);
+          }}
+        />
+        {deliverables ? (
+          <Deliverables
+            api={api}
+            list={lab.deliverables}
+            removed={lab.removed_deliverables}
+            lab={lab}
+            agents={lab.agents}
+            now={now}
+            reload={reload}
+            onClose={() => {
+              setDeliverables(false);
+            }}
+          />
+        ) : null}
+      </div>
       {allowances.length > 0 ? (
         <>
           <h3 className="h-kicker">Allowances in force</h3>
-          <ul className="h-list">
+          <div className="h-part">
             {allowances.map((view) => (
-              <li key={view.allowance}>
-                <p>{allowanceHeading(view.terms, lab.agents)}</p>
-                <p className="h-dim">{usedLine(view, now)}</p>
-              </li>
+              <AllowanceCard
+                key={view.allowance}
+                api={api}
+                view={view}
+                lab={lab}
+                now={now}
+                reload={reload}
+              />
             ))}
-          </ul>
+          </div>
         </>
       ) : null}
       <h3 className="h-kicker">So far</h3>
@@ -247,25 +302,27 @@ const STEP_CONTROLS: Readonly<Record<NextStep, string>> = {
 };
 
 /**
- * The controls that run the lab, under the plan. They are the panels of the lab page's top bar, as they are there:
- * the lab's end with more time and the stop, its budget and its disk limit, and its limits of tokens per hour, then the
- * member list with the seats and the ways to add and to invite an agent. A press on a member opens its profile.
+ * The sheet "Time and agents": the controls that run the lab, as the lab page has them. The panels of its top bar: the
+ * lab's end with more time and the stop, its budget and its disk limit, and its limits of tokens per hour, then the
+ * member list with the seats and the ways to add and to invite an agent, where the person also chooses an agent's seat
+ * as the desk. Then the coordinator's seat with its conversation, its log of moves, and its powers, the control that
+ * opens a round with the newest round under it, and the links to the lab's other pages. A press on a member opens its
+ * profile.
  *
- * `lab` names the agents as the first screen does. `step` is the control that a press elsewhere on the page opened
- * the plan for: it scrolls into view and takes the focus.
+ * `data` names the agents as the first screen does. `step` is the control that a press elsewhere on the page opened
+ * the sheet for: it scrolls into view and takes the focus.
  */
-export function Running(props: {
-  readonly lab: LabView;
-  readonly threads: readonly ThreadSummary[];
-  readonly harnesses: readonly HarnessOption[];
-  readonly now: Date;
-  readonly api: Api;
-  readonly onChange: () => void;
-  readonly invitation: Invitation | null;
-  readonly onInvitation: (invitation: Invitation | null) => void;
-  readonly step: NextStep | null;
-}): ReactElement {
-  const { lab, api, onChange, now, step } = props;
+export function Running(
+  props: PageProps & {
+    readonly invitation: Invitation | null;
+    readonly onInvitation: (invitation: Invitation | null) => void;
+    readonly step: NextStep | null;
+  },
+): ReactElement {
+  const { api, data, now, step } = props;
+  const { lab } = data;
+  const onChange = data.reload;
+  const [tab, setTab] = useState<Tab | null>(null);
   const part = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // On the lab page the member list is a fold of the top bar. Here it is open, one press from the first screen.
@@ -286,12 +343,38 @@ export function Running(props: {
         api={api}
         onChange={onChange}
         lab={lab}
-        threads={props.threads}
-        harnesses={props.harnesses}
+        threads={data.threads}
+        harnesses={data.setup?.harnesses ?? []}
         now={now}
         invitation={props.invitation}
         onInvitation={props.onInvitation}
       />
+      {/* The rail of the lab page styles these parts, so they stand in its class here. */}
+      <div className="f-steer h-steer">
+        {coordinatorOf(lab.agents) ? (
+          <>
+            <h3 className="h-kicker">The coordinator</h3>
+            <CoordinatorSeat api={api} data={data} now={now} tab={tab} onTab={setTab} />
+          </>
+        ) : null}
+        <h3 className="h-kicker">Rounds</h3>
+        <RoundOpener
+          round={lab.round}
+          now={now}
+          onOpen={async (request) => {
+            await api.post(request);
+            onChange();
+          }}
+        />
+        <RoundPanel round={lab.round} agents={lab.agents} now={now} />
+      </div>
+      <h3 className="h-kicker">Other pages</h3>
+      <p className="h-pages">
+        {hasMap(data.map) ? <a href={href({ page: 'map' })}>Map</a> : null}
+        {hasDashboard(lab) ? <a href={href({ page: 'dashboard' })}>Dashboard</a> : null}
+        <a href={href({ page: 'norms' })}>Norms</a>
+        <a href={href({ page: 'settings' })}>Settings</a>
+      </p>
     </div>
   );
 }

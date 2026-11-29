@@ -1,10 +1,25 @@
-import type { AgentView, HeadlineView, LabView, Missed, Post, PostView } from '../api/types.ts';
+import type {
+  AgentView,
+  AllowanceView,
+  CandidatesView,
+  CandidateView,
+  Deliverable,
+  DeliverableOffer,
+  HeadlineView,
+  LabView,
+  Missed,
+  Post,
+  PostView,
+  ProposalLine,
+} from '../api/types.ts';
 import { counted } from './agents.ts';
+import { allowanceHeading } from './allowances.ts';
 import { shownValue } from './dashboard.ts';
 import { ago, duration, minutesBetween } from './format.ts';
 import { LIMIT_NAMES, halted } from './limits.ts';
 import { orderNeeds } from './needs.ts';
 import { harnessRequest } from './posts.ts';
+import { doneLine } from './turns.ts';
 
 /**
  * The kinds of what waits for the person on the first screen: an agent's own ask, a request of an agent's harness,
@@ -65,6 +80,135 @@ export function needItems(needs: readonly PostView[], lab: LabView): readonly Ne
     const [one, two] = [at(first.ends), at(second.ends)];
     return one === two ? 0 : one < two ? -1 : 1;
   });
+}
+
+/**
+ * Something else that waits for the person, which is no post among the asks to the person: a draft of an allowance
+ * that waits for the person's confirmation, an agent's offer for a deliverable that waits for the person's decision,
+ * or a Breakthrough badge that an agent proposed and that waits for the person's second. None of them has an end.
+ */
+export type Held =
+  | (HeldFacts & { readonly kind: 'draft'; readonly view: AllowanceView })
+  | (HeldFacts & {
+      readonly kind: 'offer';
+      readonly deliverable: Deliverable;
+      readonly offer: DeliverableOffer;
+    })
+  | (HeldFacts & { readonly kind: 'proposal'; readonly proposal: ProposalLine });
+
+/** What every item of `Held` has: its key in the list, who it is from, when it came, and its one line. */
+interface HeldFacts {
+  readonly key: string;
+  /** The agent that drafted, offered, or proposed it, or the person for a draft of the person's own. */
+  readonly who: string;
+  readonly at: string;
+  /** What the item's age says it is, as "offered" in "offered 3 h ago". */
+  readonly verb: string;
+  /** Its one line, in Verifold's words with the person's or the agent's words after a colon. */
+  readonly line: string;
+}
+
+/**
+ * Return the other things that wait for the person in the order that they came: the drafts of allowances, the offers
+ * for a deliverable that the person did not accept yet, and the Breakthrough badges that wait for a second. An offer
+ * for a deliverable with an accepted offer waits for nothing: the person has what they wanted.
+ */
+export function heldItems(lab: LabView): readonly Held[] {
+  const drafts = (lab.allowances ?? [])
+    .filter((view) => view.state === 'draft')
+    .map((view): Held => ({
+      kind: 'draft',
+      key: `allowance ${view.allowance}`,
+      who: view.by,
+      at: view.drafted_at,
+      verb: 'drafted',
+      line: allowanceHeading(view.terms, lab.agents),
+      view,
+    }));
+  const offers = lab.deliverables
+    .filter((deliverable) => deliverable.state !== 'accepted')
+    .flatMap((deliverable) =>
+      deliverable.offers
+        .filter((offer) => offer.state === 'waiting')
+        .map((offer): Held => ({
+          kind: 'offer',
+          key: `offer ${offer.post}`,
+          who: offer.by,
+          at: offer.at,
+          verb: 'offered',
+          line: `Offers ${filesWord(offer.files.length)} for: ${deliverable.text}`,
+          deliverable,
+          offer,
+        })),
+    );
+  const proposals = lab.proposals.map((proposal): Held => ({
+    kind: 'proposal',
+    key: `proposal ${proposal.post}`,
+    who: proposal.by,
+    at: proposal.at,
+    verb: 'proposed',
+    line: proposal.reason
+      ? `Proposes a Breakthrough badge: ${proposal.reason}`
+      : 'Proposes a Breakthrough badge',
+    proposal,
+  }));
+  return [...drafts, ...offers, ...proposals].sort(
+    (first, second) => Date.parse(first.at) - Date.parse(second.at),
+  );
+}
+
+/** Return "a file" or "3 files". */
+export function filesWord(count: number): string {
+  return count === 1 ? 'a file' : `${String(count)} files`;
+}
+
+/** Return when an item of `Held` closes: never, so it waits until the person answers, with its age. */
+export function heldClosing(item: Held, now: Date): Closing {
+  return {
+    text: 'waits until you answer',
+    ends: false,
+    asked: `${item.verb} ${ago(item.at, now)}`,
+  };
+}
+
+/**
+ * What the first screen says about the lab's answer: the candidate whose first line it shows, how many other
+ * candidates stand, and the line about the close. The close names the candidate that it shows. Without a close, it
+ * shows the newest candidate.
+ */
+export interface AnswerLines {
+  /** "Candidate answers", or "The lab’s answer" while the lab is closed on a candidate. */
+  readonly label: string;
+  /** Whether the lab is closed on a candidate, so that the full view shows that candidate alone. */
+  readonly answered: boolean;
+  readonly shown: CandidateView | null;
+  readonly others: number;
+  /** The close line of the lab page, or `null` while no agent says that the lab is done. */
+  readonly close: string | null;
+}
+
+/** Return what the first screen says about the lab's answer, or `null` while no candidate and no close stand. */
+export function answerLines(candidates: CandidatesView, lab: LabView): AnswerLines | null {
+  const close = doneLine(lab);
+  if (candidates.standing.length === 0 && close === null) return null;
+  const answered = lab.state === 'closed' && candidates.closes_on !== null;
+  const shown = candidates.closes_on ?? candidates.standing.at(-1) ?? null;
+  const others = candidates.standing.filter(
+    (item) => item.candidate.post.id !== shown?.candidate.post.id,
+  ).length;
+  return {
+    label: answered ? 'The lab’s answer' : 'Candidate answers',
+    answered,
+    shown,
+    others,
+    close,
+  };
+}
+
+/** Return the count of the other candidates, as "2 more candidate answers.", or `null` for none. */
+export function othersLine(others: number): string | null {
+  if (others === 0) return null;
+  return `${String(others)} more ${others === 1 ? 'candidate answer' : 'candidate answers'}.`;
 }
 
 /**
@@ -190,6 +334,8 @@ export interface NumberLine {
   readonly change: Change | null;
   /** "It began at $400.", or `null` from an older server. */
   readonly start: string | null;
+  /** "First milestone $1000.", or `null` while the person stated none or nothing is counted. */
+  readonly milestone: string | null;
   readonly checked: string;
 }
 
@@ -212,6 +358,7 @@ export function numberLine(
     value: shownValue(measure),
     change: typeof headline.change === 'string' ? changeSince(headline.change, measure.unit) : null,
     start: first ? `It began at ${shownValue(first)}.` : null,
+    milestone: milestoneLine(headline),
     checked:
       first?.post === measure.post
         ? 'not checked since the start'
@@ -219,6 +366,28 @@ export function numberLine(
           ? 'checked just now'
           : `last checked ${duration(minutes)} ago`,
   };
+}
+
+/**
+ * Return the milestone of the number line: the next one that the newest report has not reached, as "First milestone
+ * $1000." or "Next milestone $10000.", or the words for every milestone reached. `null` while the person stated none
+ * and while the server counts nothing, such as for a report in another unit. The server counts. The app does not.
+ */
+export function milestoneLine(headline: HeadlineView): string | null {
+  const stated = headline.milestones ?? null;
+  const reached = headline.reached ?? null;
+  if (stated === null || reached === null) return null;
+  const shown = (value: string): string => shownValue({ value, unit: stated.unit });
+  const [only] = stated.values;
+  if (reached >= stated.values.length) {
+    return stated.values.length === 1 && only
+      ? `Milestone ${shown(only)} reached.`
+      : 'Every milestone reached.';
+  }
+  const next = headline.next_milestone ?? null;
+  const value = next === null ? undefined : stated.values[next];
+  if (next === null || value === undefined) return null;
+  return `${next === 0 ? 'First' : 'Next'} milestone ${shown(value)}.`;
 }
 
 /** Return a change of the headline number, an exact decimal string such as "-2.40", in words with its unit. */

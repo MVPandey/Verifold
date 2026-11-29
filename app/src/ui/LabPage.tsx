@@ -898,7 +898,7 @@ interface CandidatePlace {
  * several stand side by side, as many as the width holds, in the order that they came. With `answered`, the lab
  * is closed: the candidate that its close names shows alone, and the others are folded under it.
  */
-function Candidates(
+export function Candidates(
   props: CandidatePlace & { readonly view: CandidatesView; readonly answered: boolean },
 ): ReactElement {
   const { view, answered, ...place } = props;

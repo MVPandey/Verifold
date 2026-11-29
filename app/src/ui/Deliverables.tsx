@@ -259,7 +259,7 @@ function Item(props: Shared & { readonly item: Deliverable }): ReactElement {
  * note, the detail behind "Read the detail", what the person decided about it, and the person's buttons. A button names the offer by its author. No
  * text of an agent stands inside a sentence of the app or inside a control's name.
  */
-function OfferBlock(
+export function OfferBlock(
   props: Shared & {
     readonly item: Deliverable;
     readonly offer: DeliverableOffer;

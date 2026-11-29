@@ -2,54 +2,68 @@ import { useState } from 'react';
 import type { ReactElement } from 'react';
 
 import type { Api } from '../api/client.ts';
-import type { AgentView, Invitation } from '../api/types.ts';
+import type { AgentView, Invitation, LabView } from '../api/types.ts';
 import { authorName } from '../model/agents.ts';
 import { isAction, stoppedAllowances } from '../model/allowances.ts';
 import { titlesOf } from '../model/box.ts';
+import { inForce } from '../model/dashboard.ts';
+import { deskOf } from '../model/desk.ts';
 import {
   NEXT_WORDS,
   ageLine,
+  answerLines,
   closedHeading,
   closedSentence,
   closing,
   ended,
   endedLine,
+  filesWord,
   firstSentence,
   hasMore,
+  heldClosing,
+  heldItems,
   needItems,
   needKind,
   nextSteps,
   numberLine,
   stoppedAgents,
 } from '../model/home.ts';
-import type { Answered, Closing, NeedItem, NextStep } from '../model/home.ts';
+import type { Answered, Closing, Held, NeedItem, NextStep } from '../model/home.ts';
 import { middleOf } from '../model/line.ts';
 import type { Middle } from '../model/line.ts';
 import { pauses } from '../model/needs.ts';
 import { personAnswer } from '../model/posts.ts';
 import { byRole } from '../model/roles.ts';
-import { href } from '../model/route.ts';
+import { href, place } from '../model/route.ts';
 import type { HomeRoute } from '../model/route.ts';
+import { waitingProposal } from '../model/votes.ts';
 import { linesOf } from '../model/work.ts';
 import type { Line } from '../model/work.ts';
 import { useThread } from './hooks.ts';
 import type { PageProps, ThreadRead } from './hooks.ts';
 import { ActionRequest, AllowanceCard, Refusal, usePress } from './Allowances.tsx';
-import { Box } from './Box.tsx';
+import { Answer, AnswerSheet } from './Answer.tsx';
+import { BOX, Box } from './Box.tsx';
 import { RequestNeed } from './Coordinator.tsx';
+import { OfferBlock } from './Deliverables.tsx';
 import { LineView, ThreadPane, stayOnPage } from './Line.tsx';
 import { Words } from './Markdown.tsx';
 import { NeedCard } from './NeedsPage.tsx';
-import { Asker, Plan, Running, Sheet, WhatClosed } from './Plan.tsx';
+import { Asker, NameButton, Plan, Running, Sheet, WhatClosed } from './Plan.tsx';
 import { ShownProfile, StartAgain } from './Profile.tsx';
 import { Talk } from './Talk.tsx';
 import { Today } from './Today.tsx';
+import { Proposal } from './Votes.tsx';
+import type { MarkActions } from './Votes.tsx';
 import { Work } from './Work.tsx';
 
-/** A sheet beside the page: the plan, what closed without the person's answer, or the talk with the desk. */
-type SheetName = 'plan' | 'closed' | 'talk';
+/**
+ * A sheet beside the page: the plan, the controls that run the lab, the candidate answers, what closed without the
+ * person's answer, or the talk with the desk.
+ */
+type SheetName = 'plan' | 'run' | 'answer' | 'closed' | 'talk';
 
-/** A sheet that is open, the address where it opened, and for the plan, the control that it opened for. */
+/** A sheet that is open, the address where it opened, and for "Time and agents", the control that it opened for. */
 interface OpenSheet {
   readonly name: SheetName;
   readonly at: string;
@@ -76,13 +90,15 @@ export function HomePage(props: PageProps & { readonly place: HomeRoute }): Reac
 }
 
 /**
- * The lab's first screen: the top with the question, the lab's age, "The plan", and the headline number, then the
- * middle, and at the foot the one box where the person writes. The top and the foot stay in view, the middle scrolls,
- * and a sheet opens over its right side. The middle is the first screen, with what needs the person, what changed
- * today, and the lab's lines of work, or a line of work with its threads and the thread that is open beside them, or
- * a thread by itself.
- * While a thread is open, the box can comment in it. The plan holds the controls that run the lab: its time, its
- * stop, its budget and limits, and its agents. A press on a face or a name opens that agent's profile over the page.
+ * The lab's first screen: the top with the question, the lab's age, "The plan", "Time and agents", the headline
+ * number with its milestone, and "Pause all actions" while an allowance is in force, then the middle, and at the foot
+ * the one box where the person writes. The top and the foot stay in view, the middle scrolls, and a sheet opens over
+ * its right side. The middle is the first screen, with what needs the person, the lab's answer while one stands, what
+ * changed today, and the lab's lines of work, or a line of work with its threads and the thread that is open beside
+ * them, or a thread by itself.
+ * While a thread is open, the box can comment in it. The plan holds what the lab works to, with the controls that
+ * change it. "Time and agents" holds the controls that run the lab: its time, its stop, its budget and limits, its
+ * agents, the coordinator, and its rounds. A press on a face or a name opens that agent's profile over the page.
  *
  * Outside an opened thread, the page names the holder of the desk "Desk" and the holder of the coordinator seat
  * "Coordinator", each with the picture of its role. Inside an opened thread, and on the profile, every agent keeps
@@ -115,6 +131,9 @@ export function Home(
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const number = numberLine(lab.headline_number, now);
   const over = endedLine(lab, now);
+  const answer = answerLines(data.candidates, data.lab);
+  // An allowance lets an agent act in the world with the person's money, so its stop stays on the first screen.
+  const pause = inForce(lab).length > 0;
   const close = (): void => {
     setSheet(null);
   };
@@ -161,6 +180,17 @@ export function Home(
             >
               The plan
             </button>
+            <button
+              type="button"
+              className="linkbtn h-link"
+              aria-expanded={sheet === 'run'}
+              onClick={() => {
+                toggle('run');
+              }}
+            >
+              Time and agents
+            </button>
+            {pause ? <PauseActions api={api} lab={lab} reload={data.reload} /> : null}
           </div>
           {number ? (
             <p className="h-number">
@@ -169,6 +199,7 @@ export function Home(
                 <span className={`h-change ${number.change.way}`}>{number.change.text}</span>
               ) : null}
               {number.start ? <span className="h-start">{number.start}</span> : null}
+              {number.milestone ? <span className="h-start h-mile">{number.milestone}</span> : null}
               <span>{number.checked}</span>
             </p>
           ) : null}
@@ -187,7 +218,8 @@ export function Home(
         ) : middle.kind === 'thread' ? (
           <div className="l-page l-alone">{pane(null, middle.work)}</div>
         ) : (
-          <main className="h-scroll">
+          // The cards of the lab page that stand here link to a thread on the lab page. It opens on this page instead.
+          <main className="h-scroll" onClickCapture={stayOnPage(undefined)}>
             <div className="h-in">
               <NeedsYou
                 api={api}
@@ -201,9 +233,20 @@ export function Home(
                   setSheet({ name: 'closed', at: here, step: null });
                 }}
                 onStep={(step) => {
-                  setSheet({ name: 'plan', at: here, step });
+                  setSheet({ name: 'run', at: here, step });
                 }}
               />
+              {answer ? (
+                <Answer
+                  lines={answer}
+                  lab={data.lab}
+                  now={now}
+                  open={sheet === 'answer'}
+                  onOpen={() => {
+                    toggle('answer');
+                  }}
+                />
+              ) : null}
               <Today facts={data} now={now} />
               <Work facts={data} now={now} />
               <p className="h-more">
@@ -212,35 +255,49 @@ export function Home(
             </div>
           </main>
         )}
-        {sheet === 'plan' ? (
-          <Sheet title="The plan" onClose={close}>
-            <Plan lab={data.lab} now={now} />
-            <Running
-              lab={data.lab}
-              threads={data.threads}
-              harnesses={data.setup?.harnesses ?? []}
-              now={now}
-              api={api}
-              onChange={data.reload}
-              invitation={invitation}
-              onInvitation={setInvitation}
-              step={shown?.step ?? null}
-            />
-          </Sheet>
-        ) : sheet === 'closed' ? (
-          <Sheet title={closedHeading(lab.missed ?? [])} onClose={close}>
-            <WhatClosed lab={data.lab} now={now} />
-          </Sheet>
-        ) : sheet === 'talk' && data.desk ? (
-          <Sheet title="Your talk with the desk" onClose={close}>
-            <Talk
-              desk={data.desk}
-              agents={data.lab.agents}
-              titles={titlesOf(data.threads)}
-              now={now}
-            />
-          </Sheet>
-        ) : null}
+        {/* A link in a sheet to a thread on the lab page opens the thread on this page. */}
+        <div className="h-beside" onClickCapture={stayOnPage(undefined)}>
+          {sheet === 'plan' ? (
+            <Sheet title="The plan" onClose={close}>
+              <Plan lab={data.lab} now={now} api={api} reload={data.reload} />
+            </Sheet>
+          ) : sheet === 'run' ? (
+            <Sheet title="Time and agents" onClose={close}>
+              <Running
+                api={api}
+                data={data}
+                now={now}
+                invitation={invitation}
+                onInvitation={setInvitation}
+                step={shown?.step ?? null}
+              />
+            </Sheet>
+          ) : sheet === 'answer' && answer ? (
+            <Sheet title={answer.label} onClose={close}>
+              <AnswerSheet
+                lines={answer}
+                candidates={data.candidates}
+                lab={data.lab}
+                threads={data.threads}
+                agents={data.lab.agents}
+                now={now}
+              />
+            </Sheet>
+          ) : sheet === 'closed' ? (
+            <Sheet title={closedHeading(lab.missed ?? [])} onClose={close}>
+              <WhatClosed lab={data.lab} now={now} />
+            </Sheet>
+          ) : sheet === 'talk' && data.desk ? (
+            <Sheet title="Your talk with the desk" onClose={close}>
+              <Talk
+                desk={data.desk}
+                agents={data.lab.agents}
+                titles={titlesOf(data.threads)}
+                now={now}
+              />
+            </Sheet>
+          ) : null}
+        </div>
       </div>
       {/* The profile shows the agent's own name and its seat's label. Its links open their posts on this page. */}
       <div className="h-profile" onClickCapture={stayOnPage(undefined)}>
@@ -277,16 +334,17 @@ export function Home(
 /**
  * Everything that waits for the person. An agent that Verifold stopped comes first, with the way to start it again.
  * Of the rest, the item that closes first stands in full, and each other one takes one line, which a press opens in
- * place of the one that was open. With nothing open, it says so and counts the questions that closed without the
- * person's answer.
+ * place of the one that was open. After the asks, the requests, and the actions come a draft of an allowance, an offer
+ * for a deliverable, and a Breakthrough badge that waits for a second, each with the lab page's card and its own
+ * confirm step. With nothing open, it says so and counts the questions that closed without the person's answer.
  *
  * In a lab that ended, a button opens the control that the lab needs before its agents go on: more time, the budget,
- * or the disk limit, in the plan.
+ * or the disk limit, in "Time and agents".
  */
 export function NeedsYou(
   props: Answering & {
     readonly onClosed: () => void;
-    /** Open the plan at the control that a lab that ended needs. */
+    /** Open "Time and agents" at the control that a lab that ended needs. */
     readonly onStep: (step: NextStep) => void;
   },
 ): ReactElement {
@@ -296,11 +354,28 @@ export function NeedsYou(
   // Any answer of the person ends an ask's wait, so an answered ask leaves the list before the lab loads again.
   const done = new Set(props.answered.map((answer) => answer.post));
   const items = needItems(data.needs, lab).filter((need) => !done.has(need.item.post.id));
+  // Each thing that waits, as one entry: its key, who it is from, when it closes, its line, and its card in full.
+  const entries: readonly Entry[] = [
+    ...items.map((need): Entry => ({
+      key: need.item.post.id,
+      who: need.item.post.author,
+      closing: closing(need.ends, need.item.at, now),
+      line: need.line,
+      full: () => <Full key={need.item.post.id} {...props} need={need} />,
+    })),
+    ...heldItems(lab).map((item): Entry => ({
+      key: item.key,
+      who: item.who,
+      closing: heldClosing(item, now),
+      line: item.line,
+      full: () => <HeldCard key={item.key} api={api} data={data} now={now} item={item} />,
+    })),
+  ];
   // An allowance whose actions passed its total stopped its holder, and only the person lets it go on.
   const stopped = stoppedAllowances(lab);
   const faults = stoppedAgents(lab.agents);
-  const open = items.find((need) => need.item.post.id === chosen) ?? items[0] ?? null;
-  const waiting = items.length + stopped.length + faults.length > 0;
+  const open = entries.find((entry) => entry.key === chosen) ?? entries[0] ?? null;
+  const waiting = entries.length + stopped.length + faults.length > 0;
   const sentence = closedSentence(lab, now);
   const steps = nextSteps(lab);
   // What closed is on the list beside the page. While other items wait, they come first.
@@ -338,17 +413,16 @@ export function NeedsYou(
             reload={data.reload}
           />
         ))}
-        {items.map((need) =>
-          need === open ? (
-            <Full key={need.item.post.id} {...props} need={need} />
+        {entries.map((entry) =>
+          entry === open ? (
+            entry.full()
           ) : (
             <Row
-              key={need.item.post.id}
-              need={need}
+              key={entry.key}
+              entry={entry}
               agents={lab.agents}
-              now={now}
               onOpen={() => {
-                choose(need.item.post.id);
+                choose(entry.key);
               }}
             />
           ),
@@ -459,25 +533,215 @@ function When(props: { readonly closing: Closing }): ReactElement {
   );
 }
 
+/** One thing that waits for the person, as "Needs you" lists it. */
+interface Entry {
+  readonly key: string;
+  /** Who asks: the agent, or the person for a draft of their own. */
+  readonly who: string;
+  readonly closing: Closing;
+  readonly line: string;
+  /** The card that shows it in full. */
+  readonly full: () => ReactElement | null;
+}
+
 /**
  * One item in one line: who asks, when it closes, and its first sentence. A press on the row opens it in full, and a
  * press on who asks opens the asker's profile. The sentence is the button that opens the item, and it covers the row
  * under who asks.
  */
 function Row(props: {
-  readonly need: NeedItem;
+  readonly entry: Entry;
   readonly agents: readonly AgentView[];
-  readonly now: Date;
   readonly onOpen: () => void;
 }): ReactElement {
-  const { post, at } = props.need.item;
+  const { entry } = props;
   return (
     <div className="h-row">
-      <Asker agents={props.agents} id={post.author} />
-      <When closing={closing(props.need.ends, at, props.now)} />
+      <Asker agents={props.agents} id={entry.who} />
+      <When closing={entry.closing} />
       <button type="button" className="h-line" onClick={props.onOpen}>
-        {props.need.line}
+        {entry.line}
       </button>
+    </div>
+  );
+}
+
+/**
+ * A draft of an allowance, an offer for a deliverable, or a Breakthrough badge that waits for a second, in full: who
+ * it is from, what it is, and when it came, then the lab page's own card, with its confirm step. `read` is the thread
+ * of a proposal's post, when the caller has it.
+ */
+export function HeldCard(
+  props: PageProps & { readonly item: Held; readonly read?: ThreadRead },
+): ReactElement {
+  const { api, data, now, item } = props;
+  const { lab } = data;
+  const head = (what: string): ReactElement => (
+    <div className="h-head">
+      <Asker agents={lab.agents} id={item.who} />
+      <span className="h-asks">{what}</span>
+      <span className="grow" />
+      <When closing={heldClosing(item, now)} />
+    </div>
+  );
+  switch (item.kind) {
+    case 'draft':
+      return (
+        <article
+          className="h-ask h-held"
+          aria-label={`${authorName(lab.agents, item.who)} drafted an allowance`}
+        >
+          {head('drafted an allowance')}
+          <AllowanceCard
+            api={api}
+            view={item.view}
+            lab={lab}
+            now={now}
+            reload={data.reload}
+            // With a desk, the person tells the desk what to change in its draft, in the box at the foot.
+            {...(deskOf(lab.agents)
+              ? { onChange: () => document.getElementById(BOX)?.focus() }
+              : {})}
+          />
+        </article>
+      );
+    case 'offer':
+      return <OfferNeed {...props} item={item} head={head} />;
+    case 'proposal':
+      return <ProposalNeed {...props} item={item} head={head} />;
+  }
+}
+
+/** An offer for a deliverable in full: the person's sentence of the deliverable, then the lab page's offer. */
+function OfferNeed(
+  props: PageProps & {
+    readonly item: Extract<Held, { kind: 'offer' }>;
+    readonly head: (what: string) => ReactElement;
+  },
+): ReactElement {
+  const { api, data, now, item } = props;
+  const [error, setError] = useState<string | null>(null);
+  const files = filesWord(item.offer.files.length);
+  return (
+    <article
+      className="h-ask h-held"
+      aria-label={`${authorName(data.lab.agents, item.who)} offers ${files} for a deliverable`}
+    >
+      {props.head(`offers ${files} for your deliverable`)}
+      <p className="h-q">{item.deliverable.text}</p>
+      <div className="d-panel h-offer">
+        <OfferBlock
+          api={api}
+          agents={data.lab.agents}
+          lab={data.lab}
+          now={now}
+          reload={data.reload}
+          item={item.deliverable}
+          offer={item.offer}
+          onError={setError}
+        />
+      </div>
+      <Refusal error={error} />
+    </article>
+  );
+}
+
+/**
+ * A Breakthrough badge that waits for a second, in full. The page reads the thread of the post that it is for, for
+ * the post's badges, unless the caller gives that thread as `read`.
+ */
+function ProposalNeed(
+  props: PageProps & {
+    readonly item: Extract<Held, { kind: 'proposal' }>;
+    readonly head: (what: string) => ReactElement;
+    readonly read?: ThreadRead | undefined;
+  },
+): ReactElement {
+  const { proposal } = props.item;
+  const fetched = useThread(props.api, props.read ? null : proposal.thread, props.data.version);
+  return <ProposalCard {...props} read={props.read ?? fetched} />;
+}
+
+/**
+ * The card of a Breakthrough badge that waits for a second: the post that it is for, by its author, with the link to
+ * it in its thread, and the form of the post's votes that seconds the badge or declines it.
+ */
+function ProposalCard(
+  props: PageProps & {
+    readonly item: Extract<Held, { kind: 'proposal' }>;
+    readonly head: (what: string) => ReactElement;
+    readonly read: ThreadRead;
+  },
+): ReactElement {
+  const { api, data, item, read } = props;
+  const press = usePress();
+  const post = read.view?.posts.find((one) => one.post.id === item.proposal.post) ?? null;
+  const line = post ? waitingProposal(post) : null;
+  const actions: MarkActions = {
+    onVote: (id, direction, reason) => api.vote(id, direction, reason).then(data.reload),
+    onBadge: (change) => api.badge(change).then(data.reload),
+  };
+  return (
+    <article
+      className="h-ask h-held"
+      aria-label={`${authorName(data.lab.agents, item.who)} proposes a Breakthrough badge`}
+    >
+      {props.head('proposes a Breakthrough badge')}
+      {post ? (
+        <>
+          <p className="h-q">
+            <NameButton agents={data.lab.agents} id={post.post.author} />:{' '}
+            {firstSentence(post.post.text)}{' '}
+            <a href={href(place(undefined, post.post.thread, post.post.id))}>
+              See it in its thread
+            </a>
+          </p>
+          {line ? (
+            <Proposal
+              item={post}
+              line={line}
+              agents={data.lab.agents}
+              actions={actions}
+              run={(move) => {
+                press.run(() => move);
+              }}
+            />
+          ) : null}
+        </>
+      ) : (
+        <p className="h-dim" role="status">
+          {read.error ?? 'Loading the post.'}
+        </p>
+      )}
+      <Refusal error={press.error} />
+    </article>
+  );
+}
+
+/**
+ * The lab page's press that pauses every action, in the top while an allowance is in force. A second press lets the
+ * actions go on. It has the words and the call of the press in the lab page's status line.
+ */
+export function PauseActions(props: {
+  readonly api: Api;
+  readonly lab: LabView;
+  readonly reload: () => void;
+}): ReactElement {
+  const press = usePress();
+  const paused = props.lab.actions_paused ?? null;
+  return (
+    <div className="h-pause">
+      <button
+        type="button"
+        className={paused === null ? 'btn a-pause' : 'btn'}
+        disabled={press.busy}
+        onClick={() => {
+          press.run(() => props.api.pauseActions(paused === null).then(props.reload));
+        }}
+      >
+        {paused === null ? 'Pause all actions' : 'Let actions go on'}
+      </button>
+      <Refusal error={press.error} />
     </div>
   );
 }
