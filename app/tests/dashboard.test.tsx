@@ -338,7 +338,7 @@ describe('the Dashboard tab', () => {
     assert.equal(href({ page: 'dashboard' }), '#/dashboard');
     const tabs = renderToStaticMarkup(<LabTabs tab="dashboard" />);
     assert.match(tabs, /<a href="#\/dashboard" class="on" aria-current="page">Dashboard<\/a>/);
-    assert.match(tabs, /<a href="#\/">Wall<\/a>/);
+    assert.match(tabs, /<a href="#\/threads">Wall<\/a>/);
     assert.doesNotMatch(tabs, /Map/);
   });
 

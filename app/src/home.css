@@ -1,5 +1,5 @@
 /*
- * The lab's new first screen at #/home, from the design of 2026-11-27: a pinned top with the question and the number
+ * The lab's page, where a person lands, from the design of 2026-11-27: a pinned top with the question and the number
  * line, then the sections, each with its label at the left. The content column is 880 px wide. The h- class names
  * are this page's own. The tokens are the ones of styles.css.
  */
@@ -10,6 +10,18 @@
   flex-direction: column;
   height: 100vh;
   height: 100dvh;
+}
+/* A line above the frame, of a lab that is open to read or of an error, takes its height from the frame's. */
+.h-page {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+.h-page > .h-frame {
+  flex: 1;
+  min-height: 0;
+  height: auto;
 }
 .h-in {
   width: min(880px, 100% - 32px);
@@ -172,9 +184,11 @@
 .h-body > * + * {
   margin-top: 8px;
 }
-.h-more {
-  margin: 0;
-  padding: 24px 0;
+/* The notice for an address that names a thread that the lab does not have. */
+.h-missing {
+  margin: 20px 0 0;
+  font-size: 16px;
+  color: var(--ink2);
 }
 
 /* A face or a name that opens the agent's profile, and who asks. */
@@ -1317,6 +1331,14 @@ a.w-name::after {
   grid-area: talk;
   justify-self: end;
   font-size: 13px;
+}
+/* A lab that is open to read has no box, so its foot holds only the link to the talk, or nothing. */
+.b-read {
+  display: flex;
+  justify-content: flex-end;
+}
+.h-foot:has(.b-read:empty) {
+  display: none;
 }
 
 /* The whole talk with the desk: the person's messages at the right, the desk's at the left. */

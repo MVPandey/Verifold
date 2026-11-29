@@ -38,7 +38,7 @@ export function FilePage(props: {
   return (
     <article className="file-page">
       <header>
-        <a href={href({ page: 'lab' })}>Back to the lab</a>
+        <a href={href({ page: 'home' })}>Back to the lab</a>
         <p className="file-name">{path}</p>
         {shown?.file ? (
           <span className="dim" title={shown.file.commit}>

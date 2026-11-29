@@ -30,6 +30,7 @@ import {
 } from '../src/model/home.ts';
 import type { NextStep } from '../src/model/home.ts';
 import { byRole } from '../src/model/roles.ts';
+import { parseRoute } from '../src/model/route.ts';
 import type { PageProps, ThreadRead } from '../src/ui/hooks.ts';
 import { AllowanceCard } from '../src/ui/Allowances.tsx';
 import { Answer, AnswerSheet } from '../src/ui/Answer.tsx';
@@ -485,11 +486,11 @@ describe('the milestone on the number line', () => {
     assert.equal(numberLine(older, AGENTS, NOW)?.milestone, null);
   });
 
-  it('stands after where the number began, with no bar', () => {
+  it('stands after the first report, with no bar', () => {
     const html = page(data(lab({ headline_number: headline() })));
     assert.ok(
       html.includes(
-        '<span class="h-start">It began at $400.</span><span class="h-start h-mile">First milestone $1,000.</span><span class="h-checked">last checked 12 h ago. <span class="h-rerun quiet">No other agent reran it.</span></span></p>',
+        '<span class="h-start">The first report was $400.</span><span class="h-start h-mile">First milestone $1,000.</span><span class="h-checked">last checked 12 h ago. <span class="h-rerun quiet">No other agent reran it.</span></span></p>',
       ),
     );
     const top = between(html, '<header class="h-top">', '</header>');
@@ -1119,18 +1120,20 @@ describe('“Time and agents”: the controls that run the lab', () => {
     );
   });
 
-  it('links to the map and the dashboard while the lab has them, and always to the norms and the settings', () => {
+  it('links to all the threads, to the map and the dashboard while the lab has them, and to the norms and the settings', () => {
     const links = (given: PageProps['data']): string =>
       between(renderToStaticMarkup(<Running {...running(given)} />), '<p class="h-pages">', '</p>');
     const all = links(data(lab({ headline_number: headline() }), { map }));
     assert.equal(
       all,
-      '<p class="h-pages"><a href="#/map">Map</a><a href="#/dashboard">Dashboard</a><a href="#/norms">Norms</a><a href="#/settings">Settings</a>',
+      '<p class="h-pages"><a href="#/threads">All threads</a><a href="#/map">Map</a><a href="#/dashboard">Dashboard</a><a href="#/norms">Norms</a><a href="#/settings">Settings</a>',
     );
     assert.equal(
       links(data()),
-      '<p class="h-pages"><a href="#/norms">Norms</a><a href="#/settings">Settings</a>',
+      '<p class="h-pages"><a href="#/threads">All threads</a><a href="#/norms">Norms</a><a href="#/settings">Settings</a>',
     );
+    // The link leads to the wall of thread cards with its tabs, the lab's page before this one.
+    assert.deepEqual(parseRoute('#/threads'), { page: 'wall' });
   });
 
   it('opens at the control that a button of an ended lab names', () => {

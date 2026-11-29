@@ -99,7 +99,7 @@ export function LabTabs(props: {
   const shown = (tab: LabTab, offered: boolean | undefined): boolean =>
     offered === true || props.tab === tab;
   const tabs: readonly (readonly [LabTab, string, string])[] = [
-    ['wall', 'Wall', href({ page: 'lab' })],
+    ['wall', 'Wall', href({ page: 'wall' })],
     ...(shown('dashboard', props.dashboard)
       ? ([['dashboard', 'Dashboard', href({ page: 'dashboard' })]] as const)
       : []),

@@ -35,6 +35,7 @@ import { QuestionForm, ReadingCard, ReportCard } from './LabPage.tsx';
 import { Words } from './Markdown.tsx';
 import { Exact } from './parts.tsx';
 import { Picture, Profiles, RolePicture } from './Picture.tsx';
+import { useReadOnly } from './ReadOnly.tsx';
 import { RoundOpener, RoundPanel } from './Rounds.tsx';
 import { DeedLine, DeskFace } from './Talk.tsx';
 import { Members, TimePanel } from './Top.tsx';
@@ -195,7 +196,8 @@ export function Sheet(props: {
  * has it, with its reply box in a lab without a desk. The headline number with its milestones, as the Dashboard tab
  * names them, and who named it. What the person told the lab through the desk since. The deliverables, as the lab
  * page's line that opens their panel. The allowances in force, each with its meter and the way to end it. Then what
- * the lab has used so far. When the lab ends and what it spent are in the sheet "Time and agents".
+ * the lab has used so far. When the lab ends and what it spent are in the sheet "Time and agents". A lab that is open
+ * to read takes no new question, so the question has no "Edit" there.
  */
 export function Plan(props: {
   readonly lab: LabView;
@@ -217,11 +219,12 @@ export function Plan(props: {
   const earlier = lab.versions.slice(0, -1).reverse();
   const allowances = inForce(lab);
   const told = toldSince(props.desk);
+  const readOnly = useReadOnly();
   return (
     <>
       <h3 className="h-kicker">
         Your question
-        {editing ? null : (
+        {editing || readOnly ? null : (
           <button
             type="button"
             className="linkbtn h-edit"
@@ -359,7 +362,7 @@ export function Plan(props: {
         </>
       ) : null}
       <h3 className="h-kicker">So far</h3>
-      <p className="h-fact">{soFarLine(lab, now)}</p>
+      <p className="h-fact">{soFarLine(lab, now, props.threads)}</p>
     </>
   );
 }
@@ -377,7 +380,8 @@ const STEP_CONTROLS: Readonly<Record<NextStep, string>> = {
  * member list with the seats and the ways to add and to invite an agent, where the person also chooses an agent's seat
  * as the desk. Then the coordinator's seat with its conversation, its log of moves, and its powers, the newest report
  * of where the lab is, as the lab page's card with its author, the control that opens a round with the newest round
- * under it, and the links to the lab's other pages. A press on a member opens its profile.
+ * under it, and the links to the lab's other pages: the wall of all the threads, the map, the dashboard, the norms, and
+ * the settings. A press on a member opens its profile.
  *
  * `data` names the agents as the first screen does. `step` is the control that a press elsewhere on the page opened
  * the sheet for: it scrolls into view and takes the focus.
@@ -441,6 +445,7 @@ export function Running(
       </div>
       <h3 className="h-kicker">Other pages</h3>
       <p className="h-pages">
+        <a href={href({ page: 'wall' })}>All threads</a>
         {hasMap(data.map) ? <a href={href({ page: 'map' })}>Map</a> : null}
         {hasDashboard(lab) ? <a href={href({ page: 'dashboard' })}>Dashboard</a> : null}
         <a href={href({ page: 'norms' })}>Norms</a>

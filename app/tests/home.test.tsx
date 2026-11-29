@@ -300,11 +300,11 @@ function only(items: readonly NeedItem[], id: string): NeedItem {
 }
 
 describe('the route of the first screen', () => {
-  it('is #/home, beside the lab page, which stays the default', () => {
+  it('is the lab’s default page at #/, and #/home still shows it', () => {
+    assert.deepEqual(parseRoute('#/'), { page: 'home' });
+    assert.deepEqual(parseRoute(''), { page: 'home' });
     assert.deepEqual(parseRoute('#/home'), { page: 'home' });
-    assert.equal(href({ page: 'home' }), '#/home');
-    assert.deepEqual(parseRoute('#/'), { page: 'lab' });
-    assert.deepEqual(parseRoute(''), { page: 'lab' });
+    assert.equal(href({ page: 'home' }), '#/');
   });
 });
 
@@ -353,26 +353,26 @@ describe('the top of the first screen', () => {
       page(lab({ headline_number: { ...headline(), measure: null } })).includes('h-number'),
       false,
     );
-    // An older server sends no first report, so the line has no start and no change. No milestone is in the
-    // product yet.
+    // An older server sends no first report, so the line has no first report and no change. The person stated no
+    // milestone.
     const html = page(lab({ headline_number: headline() }));
-    for (const word of ['since the start', 'It began at', 'milestone']) {
+    for (const word of ['since the first report', 'The first report was', 'milestone']) {
       assert.equal(html.includes(word), false, word);
     }
   });
 
-  it('says how the number moved since its first report, in three forms, and where it began', () => {
+  it('says how the number moved since its first report, in three forms, and what the first report was', () => {
     const first = measure({ post: 'p-12', value: '400', as_of: at(-960) });
     const down = page(lab({ headline_number: { ...headline(), first, change: '-2.40' } }));
     assert.ok(
       down.includes(
-        '<p class="h-number"><b>$397.60</b><span class="h-what">Account value</span><span class="h-change down">down $2.40 since the start</span><span class="h-start">It began at $400.</span><span class="h-checked">last checked 12 h ago. <span class="h-rerun quiet">No other agent reran it.</span></span></p>',
+        '<p class="h-number"><b>$397.60</b><span class="h-what">Account value</span><span class="h-change down">down $2.40 since the first report</span><span class="h-start">The first report was $400.</span><span class="h-checked">last checked 12 h ago. <span class="h-rerun quiet">No other agent reran it.</span></span></p>',
       ),
     );
     const up = numberLine({ ...headline({ value: '412.4' }), first, change: '12.4' }, AGENTS, NOW);
-    assert.deepEqual(up?.change, { text: 'up $12.40 since the start', way: 'up' });
+    assert.deepEqual(up?.change, { text: 'up $12.40 since the first report', way: 'up' });
     const same = numberLine({ ...headline({ value: '400' }), first, change: '0.00' }, AGENTS, NOW);
-    assert.deepEqual(same?.change, { text: 'no change since the start', way: 'none' });
+    assert.deepEqual(same?.change, { text: 'no change since the first report', way: 'none' });
     // A number without a unit, and a change below 1.
     const plain = numberLine(
       {
@@ -383,28 +383,71 @@ describe('the top of the first screen', () => {
       AGENTS,
       NOW,
     );
-    assert.equal(plain?.change?.text, 'up 0.01 since the start');
-    assert.equal(plain?.start, 'It began at 0.6.');
+    assert.equal(plain?.change?.text, 'up 0.01 since the first report');
+    assert.equal(plain?.start, 'The first report was 0.6.');
   });
 
-  it('shows where the number began and no change when the two reports have different units', () => {
+  it('shows the first report and no change when the two reports have different units', () => {
     const first = measure({ post: 'p-12', value: '400', unit: 'USD' });
     const line = numberLine({ ...headline(), first, change: null }, AGENTS, NOW);
     assert.equal(line?.change, null);
-    assert.equal(line?.start, 'It began at 400 USD.');
+    assert.equal(line?.start, 'The first report was 400 USD.');
     const html = page(lab({ headline_number: { ...headline(), first, change: null } }));
-    assert.equal(html.includes('since the start'), false);
-    assert.ok(html.includes('<span class="h-start">It began at 400 USD.</span>'));
+    assert.equal(html.includes('since the first report'), false);
+    assert.ok(html.includes('<span class="h-start">The first report was 400 USD.</span>'));
   });
 
-  it('says “not checked since the start” while the first report is the only one', () => {
+  it('says “not checked since the first report” while the first report is the only one', () => {
     const only = headline({ value: '400', as_of: at(-6) });
     const html = page(lab({ headline_number: { ...only, first: only.measure, change: '0' } }));
     assert.ok(
       html.includes(
-        '<p class="h-number"><b>$400</b><span class="h-what">Account value</span><span class="h-change none">no change since the start</span><span class="h-start">It began at $400.</span><span class="h-checked">not checked since the start. <span class="h-rerun quiet">No other agent reran it.</span></span></p>',
+        '<p class="h-number"><b>$400</b><span class="h-what">Account value</span><span class="h-change none">no change since the first report</span><span class="h-start">The first report was $400.</span><span class="h-checked">not checked since the first report. <span class="h-rerun quiet">No other agent reran it.</span></span></p>',
       ),
     );
+  });
+
+  it('calls the first report what it is, also when the number began before it, as a real record showed', () => {
+    // The account began at 100, and the first report under the label came later, at 119.91. The line says what the
+    // record holds: the first report, and the change since it. It says nothing of where the number began.
+    const first = measure({ post: 'p-12', value: '119.91', unit: 'USD', as_of: at(-960) });
+    const newest = headline({ value: '119.7666', unit: 'USD' });
+    const line = numberLine({ ...newest, first, change: '-0.1434' }, AGENTS, NOW);
+    assert.equal(line?.value, '119.77 USD');
+    assert.equal(line?.start, 'The first report was 119.91 USD.');
+    const html = page(lab({ headline_number: { ...newest, first, change: '-0.1434' } }));
+    for (const word of ['began', 'since the start', 'the start']) {
+      assert.equal(html.includes(word), false, word);
+    }
+  });
+
+  it('shows the change with no more digits after the point than the two reports that it comes from', () => {
+    const report = (value: string, unit = 'USD'): MeasureView =>
+      measure({ post: 'p-12', value, unit, as_of: at(-960) });
+    const change = (first: string, newest: string, by: string, unit = 'USD'): string | undefined =>
+      numberLine(
+        { ...headline({ value: newest, unit }), first: report(first, unit), change: by },
+        AGENTS,
+        NOW,
+      )?.change?.text;
+    // Both reports show two digits, so the change shows two: 0.1434 reads 0.14, as 119.91 and 119.77 differ by.
+    assert.equal(change('119.91', '119.7666', '-0.1434'), 'down 0.14 USD since the first report');
+    assert.equal(change('119.91', '119.7666', '-0.1434', '$'), 'down $0.14 since the first report');
+    // Two whole reports show no digits after the point, so the change shows none.
+    assert.equal(change('100', '102', '2'), 'up 2 USD since the first report');
+    // A change too small to show at those digits says that it is smaller than the last digit.
+    assert.equal(
+      change('100.004', '100.006', '0.002'),
+      'up less than 0.01 USD since the first report',
+    );
+    assert.equal(change('100', '100.4', '0.4'), 'up 0.40 USD since the first report');
+    assert.equal(
+      change('100.001', '100.002', '0.001'),
+      'up less than 1 USD since the first report',
+    );
+    // Small values show up to four significant digits, and the change keeps the digits of the longer one.
+    assert.equal(change('0.1234', '0.124', '0.0006', ''), 'up 0.0006 since the first report');
+    assert.equal(change('0.6', '0.61', '0.01', ''), 'up 0.01 since the first report');
   });
 
   it('opens the plan beside the page, and “Close” closes it', () => {

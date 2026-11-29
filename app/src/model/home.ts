@@ -15,16 +15,27 @@ import type {
   Post,
   PostView,
   ProposalLine,
+  ThreadSummary,
 } from '../api/types.ts';
 import { counted } from './agents.ts';
-import { allowanceHeading } from './allowances.ts';
+import { allowanceHeading, amount } from './allowances.ts';
 import { names, rerunMark, shownValue } from './dashboard.ts';
 import type { Mark } from './dashboard.ts';
 import { actionsOn } from './desk.ts';
-import { ago, duration, minutesBetween } from './format.ts';
+import {
+  ago,
+  dayClock,
+  duration,
+  grouped,
+  minutesBetween,
+  placesOf,
+  readable,
+  rounded,
+} from './format.ts';
 import { LIMIT_NAMES, halted } from './limits.ts';
 import { orderNeeds } from './needs.ts';
 import { harnessRequest } from './posts.ts';
+import { openToRead } from './readonly.ts';
 import { doneLine } from './turns.ts';
 
 /**
@@ -316,15 +327,41 @@ export function stoppedAgents<T extends AgentView>(agents: readonly T[]): readon
   return agents.filter((view) => view.stopped && view.left === null);
 }
 
-/** Return the lab's age for the top, as "16 h 7 min in", or "ended". */
-export function ageLine(lab: LabView, now: Date): string {
+/**
+ * Return when the lab's record ends: the time of its newest post, which the newest post of a thread dates, or the lab's
+ * opening while it has none. The person's threads are all the lab's threads.
+ */
+export function recordEnd(lab: LabView, threads: readonly ThreadSummary[]): string {
+  return threads.reduce(
+    (end, summary) => (Date.parse(summary.last_at) > Date.parse(end) ? summary.last_at : end),
+    lab.opened_at,
+  );
+}
+
+/**
+ * Return when the lab ends, for the panel of its time in a lab that is open to read, as "In the record, the lab ends at
+ * Nov 7 08:57." The record holds the end, and no server counts down to it, so the line says no time left.
+ */
+export function readEndLine(lab: LabView, now: Date): string | null {
+  if (lab.ends_at === null || lab.out_of_time) return null;
+  return `In the record, the lab ends at ${dayClock(lab.ends_at, now)}.`;
+}
+
+/**
+ * Return the lab's age for the top, as "16 h 7 min in", or "ended". A lab that is open to read runs nowhere from here,
+ * so the top says what its record covers instead, as "record from Nov 6 14:00 to Nov 15 08:12".
+ */
+export function ageLine(lab: LabView, now: Date, threads: readonly ThreadSummary[] = []): string {
+  if (openToRead(lab) !== null) {
+    return `record from ${dayClock(lab.opened_at, now)} to ${dayClock(recordEnd(lab, threads), now)}`;
+  }
   return ended(lab) ? 'ended' : `${duration(minutesBetween(lab.opened_at, now))} in`;
 }
 
 /** Which way the headline number moved since its first report. */
 export type Way = 'up' | 'down' | 'none';
 
-/** How the headline number moved since its first report, as "down $2.40 since the start". */
+/** How the headline number moved since its first report, as "down $2.40 since the first report". */
 export interface Change {
   readonly text: string;
   readonly way: Way;
@@ -332,7 +369,8 @@ export interface Change {
 
 /**
  * The number line of the top: the newest report of the headline number with its label, its change since the first
- * report, where it began, how old the newest report is, and whether another agent reran it.
+ * report, the first report, how old the newest report is, and whether another agent reran it. The first report is the
+ * first one under the label in force, which can come after the number began.
  */
 export interface NumberLine {
   readonly value: string;
@@ -340,7 +378,7 @@ export interface NumberLine {
   readonly label: string;
   /** `null` when the two reports have different units, and from an older server. */
   readonly change: Change | null;
-  /** "It began at $400.", or `null` from an older server. */
+  /** "The first report was $400.", or `null` from an older server. */
   readonly start: string | null;
   /** "First milestone $1000.", or `null` while the person stated none or nothing is counted. */
   readonly milestone: string | null;
@@ -366,16 +404,23 @@ export function numberLine(
   const { measure } = headline;
   const first = headline.first ?? null;
   const minutes = minutesBetween(measure.as_of, now);
+  // The change shows no more digits after the point than the two reports that it comes from, as the line shows them.
+  const places = Math.max(
+    ...[measure, ...(first ? [first] : [])].map((report) => placesOf(readable(report.value))),
+  );
   return {
     value: shownValue(measure),
     label: headline.label,
     rerun: rerunFact(measure, agents),
-    change: typeof headline.change === 'string' ? changeSince(headline.change, measure.unit) : null,
-    start: first ? `It began at ${shownValue(first)}.` : null,
+    change:
+      typeof headline.change === 'string'
+        ? changeSince(headline.change, measure.unit, places)
+        : null,
+    start: first ? `The first report was ${shownValue(first)}.` : null,
     milestone: milestoneLine(headline),
     checked:
       first?.post === measure.post
-        ? 'not checked since the start'
+        ? 'not checked since the first report'
         : minutes < JUST_NOW
           ? 'checked just now'
           : `last checked ${duration(minutes)} ago`,
@@ -426,12 +471,20 @@ export function milestoneLine(headline: HeadlineView): string | null {
   return `${next === 0 ? 'First' : 'Next'} milestone ${shown(value)}.`;
 }
 
-/** Return a change of the headline number, an exact decimal string such as "-2.40", in words with its unit. */
-function changeSince(change: string, unit: string): Change {
+/**
+ * Return a change of the headline number, an exact decimal string such as "-2.40", in words with its unit, rounded to
+ * `places` digits after the point. A change too small to show at those places reads "up less than 0.01 USD".
+ */
+function changeSince(change: string, unit: string, places: number): Change {
   const size = change.replace(/^[-+]/, '');
-  if (!/[1-9]/.test(size)) return { text: 'no change since the start', way: 'none' };
+  if (!/[1-9]/.test(size)) return { text: 'no change since the first report', way: 'none' };
   const way = change.startsWith('-') ? 'down' : 'up';
-  return { text: `${way} ${shownValue({ value: size, unit })} since the start`, way };
+  // A whole change drops its zeros after the point, as a whole report does.
+  const shown = rounded(size, places).replace(/\.0+$/, '');
+  const step = places > 0 ? `0.${'1'.padStart(places, '0')}` : '1';
+  const value = (text: string): string => (unit ? amount(text, unit) : grouped(text));
+  const words = /[1-9]/.test(shown) ? value(shown) : `less than ${value(step)}`;
+  return { text: `${way} ${words} since the first report`, way };
 }
 
 /**
@@ -524,10 +577,17 @@ export function tokenCount(count: number): string {
   return `${(count / size).toFixed(1).replace(/\.0$/, '')} ${word}`;
 }
 
-/** Return the plan's line of what the lab has used so far, as "16 h 7 min, 12 agents, 2.3 billion tokens." */
-export function soFarLine(lab: LabView, now: Date): string {
-  // A lab that ran out of time ran until its end time.
-  const until = lab.out_of_time && lab.ends_at ? new Date(lab.ends_at) : now;
+/**
+ * Return the plan's line of what the lab has used so far, as "16 h 7 min, 12 agents, 2.3 billion tokens." A lab that
+ * ran out of time ran until its end time, and the record of a lab that is open to read ends at its newest post.
+ */
+export function soFarLine(lab: LabView, now: Date, threads: readonly ThreadSummary[] = []): string {
+  const until =
+    lab.out_of_time && lab.ends_at
+      ? new Date(lab.ends_at)
+      : openToRead(lab) !== null
+        ? new Date(recordEnd(lab, threads))
+        : now;
   const run = duration(minutesBetween(lab.opened_at, until));
   const agents = counted(lab.agents).length;
   const spent = lab.budget.spent_tokens;

@@ -163,9 +163,9 @@ export function useDashboard(api: Api, post: string | null): DashboardRead {
 export function useRoute(): Route {
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
   useEffect(() => {
-    // An open thread and the Dashboard tab are part of the lab page, so opening one keeps the page where it is.
+    // An open thread and the Dashboard tab are part of the wall, so opening one keeps the page where it is.
     const place = (page: Route['page']): string =>
-      page === 'thread' || page === 'dashboard' ? 'lab' : page;
+      page === 'thread' || page === 'dashboard' ? 'wall' : page;
     let last = place(parseRoute(window.location.hash).page);
     const follow = (): void => {
       const next = parseRoute(window.location.hash);

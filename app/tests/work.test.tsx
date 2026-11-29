@@ -73,7 +73,6 @@ function latest(threadId: string, author: string): PostLine {
     kind: 'result',
     text: 'Reran it.',
     seq: 90,
-    at: at(-6),
   };
 }
 
@@ -374,12 +373,12 @@ describe('the order of the rows', () => {
     assert.deepEqual(one.quiet, []);
     const two = theWork(withTeams({ 't-3': ['agent-4'] }), NOW);
     assert.deepEqual(words(two.quiet), ['quiet Interest rates', 'quiet Other work']);
-    assert.deepEqual(quietWords(two.quiet), {
+    assert.deepEqual(quietWords(two.quiet, labView()), {
       names: 'Interest rates · Other work',
       nobody: 'nobody on either now',
     });
     const all = theWork(kalshi(), NOW);
-    assert.deepEqual(quietWords(all.quiet), {
+    assert.deepEqual(quietWords(all.quiet, labView()), {
       names: 'Sports scores · Polls and public data · Interest rates · Other work',
       nobody: 'nobody on them now',
     });
@@ -414,7 +413,11 @@ describe('the order of the rows', () => {
       work.rows.map((row) => row.line.key),
       Array.from({ length: 10 }, (_, n) => `b-${String(n * 3 + 1)}`),
     );
-    assert.ok(quietWords(work.quiet).names.startsWith('Price gaps between two markets, pair 2 · '));
+    assert.ok(
+      quietWords(work.quiet, labView()).names.startsWith(
+        'Price gaps between two markets, pair 2 · ',
+      ),
+    );
   });
 });
 

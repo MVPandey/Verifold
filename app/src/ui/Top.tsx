@@ -5,6 +5,7 @@ import type { Api } from '../api/client.ts';
 import { messageOf } from '../api/client.ts';
 import type { AgentView, HarnessOption, Invitation, LabView, ThreadSummary } from '../api/types.ts';
 import { earlierReruns, labTotal } from '../model/agents.ts';
+import { ageLine, readEndLine } from '../model/home.ts';
 import { href } from '../model/route.ts';
 import type { Route } from '../model/route.ts';
 import { nearLimit, pauseTold, seatLines } from '../model/pace.ts';
@@ -67,24 +68,15 @@ export function Top(props: {
   const waits = open ? waitsLine(open.lab.waits.length) : null;
   return (
     <header className="f-top">
-      <a className="f-brand" href={href({ page: 'lab' })}>
+      <a className="f-brand" href={href({ page: 'home' })}>
         verifold
       </a>
       <span>{open ? name : 'New lab'}</span>
       <nav className="f-nav" aria-label="Pages">
         {open ? (
           <>
-            <a
-              href={href({ page: 'lab' })}
-              aria-current={current(
-                route.page === 'lab' ||
-                  route.page === 'thread' ||
-                  route.page === 'dashboard' ||
-                  route.page === 'map',
-              )}
-            >
-              Lab
-            </a>
+            {/* The lab's page has its own top and no top bar, so this link never names the page that shows. */}
+            <a href={href({ page: 'home' })}>Lab</a>
             <a href={href({ page: 'needs' })} aria-current={current(route.page === 'needs')}>
               Needs you
               {open.needs > 0 ? <span className="count">{open.needs}</span> : null}
@@ -104,9 +96,10 @@ export function Top(props: {
           {waits ? (
             <a
               className="o-count"
-              href={href({ page: 'lab' })}
+              href={href({ page: 'home' })}
               onClick={(event) => {
-                // On the lab page the list is on the screen already, so the press goes to it and keeps the place.
+                // On the wall the list is on the screen already, so the press goes to it and keeps the place. Elsewhere
+                // it leads to the lab's page, whose "Needs you" comes first.
                 const list = document.getElementById(WAITS_ID);
                 if (!list) return;
                 event.preventDefault();
@@ -129,7 +122,12 @@ export function Top(props: {
             onInvitation={setInvitation}
           />
           <details key={place} className="f-pop f-time" name="top">
-            <summary>{clockLine(open.lab, open.now)}</summary>
+            {/* A lab that is open to read runs nowhere from here, so its clock says what the record covers. */}
+            <summary>
+              {open.lab.open_to_read
+                ? ageLine(open.lab, open.now, open.threads)
+                : clockLine(open.lab, open.now)}
+            </summary>
             <TimePanel lab={open.lab} now={open.now} api={open.api} onChange={open.onChange} />
           </details>
           <ShownProfile
@@ -455,11 +453,12 @@ export function TimePanel(props: {
   const [error, setError] = useState<string | null>(null);
   const { lab } = props;
   const readOnly = useReadOnly();
-  // A lab that is open to read takes no more time and no stop, so the panel says what stands and no more.
+  // A lab that is open to read takes no more time and no stop, so the panel says what stands and no more. No server
+  // counts down to the lab's end, so the panel names the end that the record holds and no time left.
   if (readOnly) {
     return (
       <div className="f-panel timebox">
-        <p>{endLine(lab, props.now)}</p>
+        <p>{readEndLine(lab, props.now) ?? endLine(lab, props.now)}</p>
         <LimitsPanel lab={lab} api={props.api} onChange={props.onChange} />
         <LabPaceControls lab={lab} api={props.api} onChange={props.onChange} />
       </div>

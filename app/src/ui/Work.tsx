@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 
-import type { AgentView, ThreadSummary } from '../api/types.ts';
+import type { AgentView, LabView, ThreadSummary } from '../api/types.ts';
 import { count } from '../model/line.ts';
 import { href, place } from '../model/route.ts';
 import { hasNew } from '../model/seen.ts';
@@ -58,6 +58,7 @@ export function Work(props: {
               <li>
                 <Fold
                   rows={work.quiet}
+                  lab={facts.lab}
                   onUnfold={() => {
                     setUnfolded(true);
                   }}
@@ -144,9 +145,10 @@ function Row(props: {
 /** The Quiet lines as one row: their names, and that nobody is on them. A press unfolds them. */
 function Fold(props: {
   readonly rows: readonly WorkRow[];
+  readonly lab: LabView;
   readonly onUnfold: () => void;
 }): ReactElement {
-  const words = quietWords(props.rows);
+  const words = quietWords(props.rows, props.lab);
   return (
     <button
       type="button"

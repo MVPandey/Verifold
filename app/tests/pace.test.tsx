@@ -54,7 +54,7 @@ function top(lab: LabView): string {
   return renderToStaticMarkup(
     <Top
       folder="~/code/sort-bench"
-      route={{ page: 'lab' }}
+      route={{ page: 'wall' }}
       open={{
         lab,
         threads: [],

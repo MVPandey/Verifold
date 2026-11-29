@@ -29,7 +29,7 @@ import {
   stoppedAgents,
 } from '../model/home.ts';
 import type { Answered, Closing, Held, NeedItem, NextStep } from '../model/home.ts';
-import { middleOf } from '../model/line.ts';
+import { middleOf, missingThread } from '../model/line.ts';
 import type { Middle } from '../model/line.ts';
 import { pauses } from '../model/needs.ts';
 import { personAnswer } from '../model/posts.ts';
@@ -53,6 +53,7 @@ import { Words } from './Markdown.tsx';
 import { NeedCard } from './NeedsPage.tsx';
 import { Asker, NameButton, Plan, Running, Sheet, WhatClosed } from './Plan.tsx';
 import { ShownProfile, StartAgain } from './Profile.tsx';
+import { useReadOnly } from './ReadOnly.tsx';
 import { Talk } from './Talk.tsx';
 import { Today } from './Today.tsx';
 import { Proposal } from './Votes.tsx';
@@ -84,7 +85,10 @@ function middleAt(place: HomeRoute, data: PageProps['data']): Middle {
   return middleOf(place, linesOf(data.threads, data.map), data.threads);
 }
 
-/** The page at #/home: it reads the thread that its place opens, again at each full load of the lab. */
+/**
+ * The lab's page, where a person lands, at `#/` and at its older address `#/home`. It reads the thread that its place
+ * opens, again at each full load of the lab.
+ */
 export function HomePage(props: PageProps & { readonly place: HomeRoute }): ReactElement {
   const { api, data } = props;
   const middle = middleAt(props.place, data);
@@ -103,7 +107,12 @@ export function HomePage(props: PageProps & { readonly place: HomeRoute }): Reac
  * While a thread is open, the box can comment in it. The plan holds what the lab works to, with the controls that
  * change it, how the lab reads the question, and what the person told the lab through the desk. "Time and agents"
  * holds the controls that run the lab: its time, its stop, its budget and limits, its agents, the coordinator with the
- * newest report, and its rounds. A press on a face or a name opens that agent's profile over the page.
+ * newest report, its rounds, and the links to the other pages, the wall of all the threads among them. A press on a
+ * face or a name opens that agent's profile over the page. An address that names a thread that the lab does not have
+ * shows the first screen, or the line that it names, with a notice that says so.
+ *
+ * In a lab that is open to read, the page offers nothing to send: no box, no answer to an ask, no "Pause all
+ * actions", and no step for a lab that ended. The top says what the record covers.
  *
  * Outside an opened thread, the page names the holder of the desk "Desk" and the holder of the coordinator seat
  * "Coordinator", each with the picture of its role. Inside an opened thread, and on the profile, every agent keeps
@@ -137,8 +146,11 @@ export function Home(
   const number = numberLine(lab.headline_number, data.lab.agents, now);
   const over = endedLine(lab, now);
   const answer = answerLines(data.candidates, data.lab);
-  // An allowance lets an agent act in the world with the person's money, so its stop stays on the first screen.
+  // An allowance lets an agent act in the world with the person's money, so its stop stays on the first screen. A lab
+  // that is open to read takes no press, so the page offers none.
   const pause = inForce(lab).length > 0;
+  const readOnly = useReadOnly();
+  const missing = missingThread(place, data.threads);
   const close = (): void => {
     setSheet(null);
   };
@@ -174,7 +186,7 @@ export function Home(
               </a>
             )}
             <h1 className="h-question">{lab.question}</h1>
-            <span className="h-ran">{ageLine(lab, now)}</span>
+            <span className="h-ran">{ageLine(lab, now, data.threads)}</span>
             <button
               type="button"
               className="linkbtn h-link"
@@ -195,7 +207,7 @@ export function Home(
             >
               Time and agents
             </button>
-            {pause ? <PauseActions api={api} lab={lab} reload={data.reload} /> : null}
+            {pause && !readOnly ? <PauseActions api={api} lab={lab} reload={data.reload} /> : null}
           </div>
           {number ? (
             <p className="h-number">
@@ -222,7 +234,13 @@ export function Home(
       </header>
       <div className="h-mid">
         {middle.kind === 'line' ? (
-          <LineView facts={data} now={now} line={middle.line} open={middle.thread}>
+          <LineView
+            facts={data}
+            now={now}
+            line={middle.line}
+            open={middle.thread}
+            missing={missing}
+          >
             {pane(middle.line, true)}
           </LineView>
         ) : middle.kind === 'thread' ? (
@@ -231,6 +249,11 @@ export function Home(
           // The cards of the lab page that stand here link to a thread on the lab page. It opens on this page instead.
           <main className="h-scroll" onClickCapture={stayOnPage(undefined)}>
             <div className="h-in">
+              {missing ? (
+                <p className="h-missing" role="alert">
+                  {missing}
+                </p>
+              ) : null}
               <NeedsYou
                 api={api}
                 data={data}
@@ -264,9 +287,6 @@ export function Home(
                 listed={sheet === 'side' || sheet === 'out' ? sheet : null}
                 onList={toggle}
               />
-              <p className="h-more">
-                <a href={href({ page: 'lab' })}>Go to the lab page</a>
-              </p>
             </div>
           </main>
         )}
@@ -417,7 +437,9 @@ export function NeedsYou(
   const open = entries.find((entry) => entry.key === chosen) ?? entries[0] ?? null;
   const waiting = entries.length + stopped.length + faults.length > 0;
   const sentence = closedSentence(lab, now);
-  const steps = nextSteps(lab);
+  // A lab that is open to read takes no more time and no new limit, so the page offers no step.
+  const readOnly = useReadOnly();
+  const steps = readOnly ? [] : nextSteps(lab);
   // What closed is on the list beside the page. While other items wait, they come first.
   const seeClosed = !waiting && sentence !== null;
   return (
@@ -806,6 +828,8 @@ export function AskCard(props: {
   const { writing, onWrite } = props;
   const [whole, setWhole] = useState(false);
   const press = usePress();
+  // A lab that is open to read takes no answer, so the card shows the ask and nothing to answer it with.
+  const readOnly = useReadOnly();
   const name = authorName(props.agents, post.author);
   const choices = post.kind === 'ask' ? post.choices : [];
   const cut = hasMore(post) && !whole;
@@ -834,7 +858,7 @@ export function AskCard(props: {
           </button>
         ) : null}
         <span className="grow" />
-        {choices.length > 0 && !writing ? (
+        {choices.length > 0 && !writing && !readOnly ? (
           <button type="button" className="linkbtn h-link" onClick={onWrite}>
             Answer in your own words
           </button>
@@ -843,7 +867,7 @@ export function AskCard(props: {
       </div>
       <p className={`h-q${cut ? ' cut' : ''}`}>{whole ? post.text : firstSentence(post.text)}</p>
       {whole && post.body ? <Words text={post.body} /> : null}
-      {choices.length > 0 ? (
+      {readOnly ? null : choices.length > 0 ? (
         <div className="h-choices">
           {choices.map((choice, index) => (
             <button
