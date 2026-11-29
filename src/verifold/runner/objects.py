@@ -8,8 +8,10 @@ itself. Verifold reads the clean copy for a rerun and the file that the app show
 
 Git reads the objects through a Git directory of Verifold's own, `.verifold/snapshots.git`, with the working
 directory in Verifold's own folder. So Git reads the configuration that Verifold wrote there, and no configuration
-of a repository of the lab. `GIT_OBJECT_DIRECTORY` names the object store that Git reads. The first store is the
-one of Verifold's own directory, which holds every snapshot that Verifold makes. A commit from before Verifold
+of a repository of the lab. For a lab that is open to read, Git reads its configuration from a Git directory with
+the same files outside the lab's folder, so that a read writes nothing there. `GIT_OBJECT_DIRECTORY` names the
+object store that Git reads. The first store is the one of Verifold's own directory in the lab's folder, which
+holds every snapshot that Verifold makes. A commit from before Verifold
 kept the snapshots there is in the project's repository or in the author's. Verifold finds those stores itself,
 without Git: from the `.git` of the project and of the author's folder, through a `gitdir:` file and a
 `commondir` file where they are. It reads the project's store before the author's, and it looks for each store
@@ -27,7 +29,7 @@ import subprocess
 import time
 from collections.abc import Callable, Iterator
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock, Timer
 from typing import Protocol
@@ -35,7 +37,7 @@ from typing import Protocol
 from verifold.protocol.ids import AgentId, CommitId
 from verifold.runner.environment import clean_environment
 from verifold.runner.folders import LAB_FOLDER, agents_folder
-from verifold.runner.git import GIT_ENVIRONMENT, GIT_OPTIONS, GitError, own_repository, small_text
+from verifold.runner.git import GIT_ENVIRONMENT, GIT_OPTIONS, OWN_REPOSITORY, GitError, own_repository, small_text
 
 READ_SECONDS = 30.0
 """How long the Git processes that read one file for the app may run before Verifold ends them."""
@@ -132,6 +134,12 @@ class PinnedCommit:
     seconds: float
     """How long the Git processes of one read may run, all of them together, before Verifold ends them."""
     running: Running
+    git_dir: Path | None = field(default=None, kw_only=True)
+    """
+    The Git directory that Git reads its configuration from. `None` is Verifold's own in the lab's folder, which
+    each read checks and writes again where it is not as Verifold wrote it. A lab that is open to read gives a
+    directory outside the lab's folder, which holds the same files, so that a read writes nothing in the lab's folder.
+    """
 
 
 class Objects:
@@ -300,9 +308,9 @@ def read_pinned[T](pinned: PinnedCommit, take: Callable[[Objects, str], T]) -> T
     unread: list[str] = []
     failed: list[tuple[bool, GitError]] = []
     for at, folder in enumerate(folders):
-        own = own_repository(lab)
+        own = pinned.git_dir or own_repository(lab)
         if folder is None:
-            store = own / 'objects'
+            store = lab / OWN_REPOSITORY / 'objects'
         else:
             # The store of a folder is looked for only here, after every store before it failed.
             try:
@@ -316,7 +324,7 @@ def read_pinned[T](pinned: PinnedCommit, take: Callable[[Objects, str], T]) -> T
         # The last folder's store gets all the time that is left, and one before it a share of that time.
         left = ends - time.monotonic()
         seconds = left if at == len(folders) - 1 else left * FIRST_STORE_SHARE
-        objects = Objects(own, store, lab, seconds)
+        objects = Objects(own, store, own.parent, seconds)
         pinned.running.add(objects)
         has_commit = False
         try:

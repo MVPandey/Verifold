@@ -1,6 +1,8 @@
 """
 Serves the person's app: the built pages, or a page that says how to build them, and the frame of the dashboard.
 
+`WebServer` serves them on 127.0.0.1.
+
 Every response carries a strict Content-Security-Policy. The app loads only its own scripts, styles, fonts, and
 images, so text that agents write can never make the browser fetch a remote image or call another server.
 
@@ -14,11 +16,16 @@ in the page or in a frame that the page makes. The app's policy lets a frame loa
 frame cannot go to another server either.
 """
 
+import asyncio
 import base64
 import hashlib
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
 from importlib.resources import files
 from pathlib import Path
+from typing import override
 
+import uvicorn
 from starlette.responses import HTMLResponse
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -107,6 +114,9 @@ HEADERS = (
     (b'referrer-policy', b'no-referrer'),
 )
 
+SERVER_GRACE = 10.0
+"""Seconds that the web server gets to close its connections after the agents stop, before Verifold cancels it."""
+
 NOT_BUILT = (
     '<!doctype html><meta charset="utf-8"><title>Verifold</title>'
     '<p>The Verifold app is not built yet. Run <code>make app</code> in the Verifold folder, then reload this page.</p>'
@@ -156,3 +166,30 @@ class _SecureHeaders:
             await send(message)
 
         await self._app(scope, receive, with_headers)
+
+
+class WebServer(uvicorn.Server):
+    """A uvicorn server that leaves the stop signals to Verifold, which stops the agents before the server."""
+
+    @override
+    @contextmanager
+    def capture_signals(self) -> Generator[None]:
+        # uvicorn's own handler closes the server on Ctrl+C and then waits for the agents' board connections. Those
+        # stay open until the agents stop, and the agents would stop only after the server.
+        yield
+
+
+async def bound_port(server: uvicorn.Server) -> int:
+    """Return the port that `server` listens on, once it listens."""
+    while not server.started:
+        await asyncio.sleep(0.01)
+    return server.servers[0].sockets[0].getsockname()[1]
+
+
+async def closed(serving: asyncio.Task[None]) -> None:
+    """Wait up to `SERVER_GRACE` seconds for a server's task to end, and then cancel it."""
+    # uvicorn waits for its open connections, such as the event stream of an app tab that stays open.
+    await asyncio.wait({serving}, timeout=SERVER_GRACE)
+    serving.cancel()
+    with suppress(asyncio.CancelledError):
+        await serving

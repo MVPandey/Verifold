@@ -9,12 +9,9 @@ from pathlib import Path
 from types import TracebackType
 from typing import IO, Self
 
-from pydantic import TypeAdapter, ValidationError
-
 from verifold.protocol.events import Event
-from verifold.store.errors import CorruptRecord, RecordChanged, RecordLocked, StoreError
-
-_events: TypeAdapter[Event] = TypeAdapter(Event)
+from verifold.store.errors import RecordChanged, RecordLocked, StoreError
+from verifold.store.record_reader import EVENTS, event_of
 
 TAIL = 4096
 """
@@ -125,7 +122,7 @@ class RecordFile:
 
         """
         lines = self._written(self._opened()).splitlines()
-        return tuple(self._event(number, line) for number, line in enumerate(lines, start=1))
+        return tuple(event_of(self._path, number, line) for number, line in enumerate(lines, start=1))
 
     def append(self, *events: Event) -> None:
         """
@@ -142,7 +139,7 @@ class RecordFile:
 
         """
         file = self._opened()
-        data = b''.join(_events.dump_json(event) + b'\n' for event in events)
+        data = b''.join(EVENTS.dump_json(event) + b'\n' for event in events)
         # Another program can write between the check and the write. The write then takes its bytes back, and one
         # more check moves that program's bytes like any that it added.
         for _ in range(2):
@@ -239,15 +236,6 @@ class RecordFile:
     def _written(self, file: FileIO) -> bytes:
         file.seek(0)
         return file.read()[: self._end]
-
-    def _event(self, number: int, line: bytes) -> Event:
-        try:
-            return _events.validate_json(line)
-        except ValidationError as error:
-            raise CorruptRecord(
-                f'Line {number} of the record {self._path} is not a valid event. Another program can have written '
-                'it, or a newer version of Verifold.'
-            ) from error
 
     def _opened(self) -> FileIO:
         if self._file is None:

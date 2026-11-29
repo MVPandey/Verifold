@@ -980,7 +980,7 @@ async def test_the_app_shows_a_pinned_file_as_its_commit_holds_it_and_says_why_i
 
         shown, binary, link = await read('notes.md'), await read('data.bin'), await read('latest')
         with monkeypatch.context() as smaller:
-            smaller.setattr('verifold.app.MAX_FILE_BYTES', 5)
+            smaller.setattr('verifold.server.pinned.MAX_FILE_BYTES', 5)
             large = await read('notes.md')
         # Verifold's own Git directory loses the file's object. Then it loses every object, and the folder
         # loses its repository.
@@ -1035,7 +1035,7 @@ async def test_an_agent_reports_a_measure_and_offers_the_dashboard_and_the_app_r
             outside = await board.call_tool('dashboard', {'file': 'cdn.html', 'note': 'With a chart.'})
             binary = await board.call_tool('dashboard', {'file': 'bytes.html', 'note': 'Bytes.'})
             with monkeypatch.context() as smaller:
-                smaller.setattr('verifold.app.MAX_PAGE_BYTES', 10)
+                smaller.setattr('verifold.server.pinned.MAX_PAGE_BYTES', 10)
                 large = await board.call_tool('dashboard', {'file': 'board.html', 'note': 'Too large.'})
             # The agent goes on with the file. The app shows the version that the post pins.
             (folder / 'board.html').write_text('<b>A later draft.</b>')
@@ -1130,8 +1130,8 @@ async def test_the_app_reads_a_few_files_at_the_same_time_and_the_others_wait(
         reading.pop()
         return b'text'
 
-    monkeypatch.setattr('verifold.app.FILE_READS_AT_ONCE', 2)
-    monkeypatch.setattr('verifold.app.file_bytes', held)
+    monkeypatch.setattr('verifold.server.pinned.FILE_READS_AT_ONCE', 2)
+    monkeypatch.setattr('verifold.server.pinned.file_bytes', held)
     async with serving(project) as client:
         invited = (await client.post('/invitations', json={'name': 'Writer'})).json()
         url, token, folder = invited_parts(invited['text'])

@@ -40,11 +40,12 @@ from verifold.protocol.usage import DiskUse, LimitWindow, SeatLimits, Usage
 from verifold.server import since as since_module
 from verifold.server import status as status_module
 from verifold.server.activity import Activity
-from verifold.server.app_api import _changes, _lab_view, app_api
+from verifold.server.app_api import app_api
 from verifold.server.errors import LabExists, NoLab, SetupRejected
 from verifold.server.join import join_server
 from verifold.server.lab import ACTION_NO, ACTION_WORDS, ACTION_YES, Build, Lab
 from verifold.server.member import Member
+from verifold.server.read_api import change_stream, lab_view
 from verifold.society import board as board_module
 from verifold.society.board import Board
 from verifold.society.errors import NotFound
@@ -662,7 +663,7 @@ async def test_the_person_asks_for_a_rerun_of_a_post_with_evidence(client: httpx
 
 
 async def test_the_event_stream_says_when_the_lab_or_an_agent_changes(lab: Lab, activity: Activity) -> None:
-    changes = _changes(Host(lab), activity)
+    changes = change_stream(Host(lab), activity)
     first = asyncio.ensure_future(anext(changes))
     await asyncio.sleep(0.01)
     await activity.set('bo', 'working')
@@ -688,7 +689,7 @@ async def test_the_lab_view_says_which_post_of_the_person_reached_an_agent_and_t
     steer = (await client.post('/posts', json=said)).json()
     recorded = len(record_file.read())
     before = {view['agent']['id']: view['heard'] for view in (await client.get('/lab')).json()['agents']}
-    changes = _changes(Host(lab), activity)
+    changes = change_stream(Host(lab), activity)
     change = asyncio.ensure_future(anext(changes))
     # The stream reads the activity's version when it starts, and the call comes after that.
     await until(lambda: inspect.getasyncgenstate(changes) == inspect.AGEN_RUNNING)
@@ -709,7 +710,7 @@ async def test_the_lab_view_says_which_post_of_the_person_reached_an_agent_and_t
 
 
 async def test_before_a_lab_starts_the_event_stream_follows_the_activity(activity: Activity) -> None:
-    changes = _changes(Host(None), activity)
+    changes = change_stream(Host(None), activity)
     first = asyncio.ensure_future(anext(changes))
     await asyncio.sleep(0.01)
     await activity.set('agent-1', 'starting')
@@ -1342,7 +1343,7 @@ def test_the_lab_view_of_a_long_record_does_work_that_grows_with_the_record_and_
         built.clear()
         asked.clear()
         started = time.perf_counter()
-        view = _lab_view(board, activity, board.opened.at)
+        view = lab_view(board, activity, board.opened.at)
         taken = time.perf_counter() - started
         results = sum(isinstance(entry.post, Result) for entry in board.posts)
         assert sum(len(agent.outcomes.refuted) for agent in view.agents) > events // 40
@@ -1360,7 +1361,7 @@ def test_the_lab_view_says_when_the_person_last_wrote_and_the_desks_post_for_the
 ) -> None:
     record = RecordBuilder().join('ada').desk('dee').thread('t-1', opened_by='ada')
     board = record.board()
-    assert _lab_view(board, activity, board.opened.at).person_wrote_at is None
+    assert lab_view(board, activity, board.opened.at).person_wrote_at is None
 
     record.post(Message(id='p-1', thread='t-9', author=PERSON, text='Stop the tail line.'))
     record.post(Message(id='p-2', thread='t-1', author='dee', text='Stop the tail line.', for_person=True, on='p-1'))
@@ -1368,7 +1369,7 @@ def test_the_lab_view_says_when_the_person_last_wrote_and_the_desks_post_for_the
     board = record.board()
 
     # The desk's post carries the person's word, but the desk wrote it, and so did the agent after it.
-    assert _lab_view(board, activity, board.posts[-1].at).person_wrote_at == board.posts[0].at
+    assert lab_view(board, activity, board.posts[-1].at).person_wrote_at == board.posts[0].at
 
 
 async def test_the_app_reads_what_changed_in_the_last_day_who_posted_last_where_and_why_a_branch_ended(
