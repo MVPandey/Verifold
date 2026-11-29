@@ -50,7 +50,7 @@ You need [uv](https://docs.astral.sh/uv/), Node.js 22.12 or later, and a coding 
 uvx --from git+https://github.com/MVPandey/Verifold verifold
 ```
 
-Run it in your project folder and a page opens in your browser. Type your question, choose your agents, set a time limit, and the lab starts. If the agents come from two companies, an agent of one can rerun the other's results, and only that marks a result Held up.
+Run it in your project folder and a page opens in your browser. Type what the lab should work on and press Start. One agent starts and adds up to three more, and the lab stops after two hours. "Change" under the box sets other limits, and saves them for your next labs. If the agents come from two companies, an agent of one can rerun the other's results, and only that marks a result Held up.
 
 The first run builds the app, so give it a minute. Each agent works in its own copy of your last Git commit. Commit whatever the agents should see before you start. They run in their own auto mode unless you switch that off when you start the lab. Ctrl+C stops the lab, and the same command picks it back up where it stopped.
 

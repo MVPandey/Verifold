@@ -7,6 +7,7 @@ import type {
   Post,
   QuestionShown,
   SetupDefaults,
+  StartChoices,
   PostView,
   ThreadSummary,
 } from '../src/api/types.ts';
@@ -52,14 +53,35 @@ export const FINDINGS =
   'method as it was fixed, the data source and how to fetch it again, the numbers, and why the line was kept or ' +
   'dropped.';
 
-/** Verifold's defaults for new labs: one agent of each harness, auto mode, and no time limit. */
+/** A settings file without saved choices for new labs: Verifold's default seat and grant, and two hours. */
 export const DEFAULTS: SetupDefaults = {
   agents: null,
+  spare_seats: null,
   auto_mode: true,
-  minutes: null,
+  minutes: 120,
   budget_tokens: null,
   budget_dollars: null,
   findings_record: true,
+};
+
+/**
+ * What a new lab starts with on a computer that has Claude Code only, without saved choices: one agent of Claude
+ * Code in the coordinator's seat, a desk of it, three spare seats of it, auto mode, and two hours.
+ */
+export const CHOICES: StartChoices = {
+  agents: [
+    { harness: 'claude-code', count: 1, model: null, effort: null, mode: null, coordinator: true },
+    { harness: 'claude-code', count: 1, model: null, effort: null, mode: null, desk: true },
+  ],
+  spare_seats: {
+    seats: 3,
+    choices: [{ harness: 'claude-code', model: null, effort: null, mode: null }],
+  },
+  auto_mode: true,
+  minutes: 120,
+  budget_tokens: null,
+  budget_dollars: null,
+  notes: [],
 };
 
 export const HARNESSES: readonly HarnessOption[] = [

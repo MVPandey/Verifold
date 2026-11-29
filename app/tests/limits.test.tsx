@@ -4,13 +4,7 @@ import { describe, it } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import type { Api } from '../src/api/client.ts';
-import type {
-  AgentActivity,
-  BudgetLine,
-  LabView,
-  SavedChoice,
-  SetupDefaults,
-} from '../src/api/types.ts';
+import type { AgentActivity, BudgetLine, LabView } from '../src/api/types.ts';
 import { clock } from '../src/model/format.ts';
 import { addHint } from '../src/model/deliverables.ts';
 import { stateLine } from '../src/model/agents.ts';
@@ -30,8 +24,7 @@ import { quietBand } from '../src/model/status.ts';
 import { startRequest } from '../src/model/setup.ts';
 import { clockLine } from '../src/model/time.ts';
 import { BudgetFields, LimitsPanel, budgetOf } from '../src/ui/Limits.tsx';
-import { SetupPage } from '../src/ui/SetupPage.tsx';
-import { DEFAULTS, HARNESSES, agentView, ask, labView, postView, FINDINGS } from './fixtures.ts';
+import { agentView, ask, labView, postView } from './fixtures.ts';
 
 const NOW = new Date('2026-11-06T14:26:00Z');
 
@@ -117,7 +110,7 @@ describe('the limits of a lab', () => {
   });
 
   it('go into the start of a lab only when the person set them', () => {
-    const request = startRequest('Q?', [], true, null, '', { tokens: 10_000, dollars: null });
+    const request = startRequest('Q?', [], true, null, { tokens: 10_000, dollars: null });
     assert.deepEqual([request.budget_tokens, 'budget_dollars' in request], [10_000, false]);
     assert.equal('budget_tokens' in startRequest('Q?', [], true, null), false);
   });
@@ -170,64 +163,5 @@ describe('the panel of the lab’s limits', () => {
       <BudgetFields value={{ tokens: 'lots', dollars: '' }} onChange={() => undefined} />,
     );
     assert.ok(html.includes('Type a whole number of tokens'));
-  });
-});
-
-describe('the setup of a lab', () => {
-  it('starts with the saved budget, which the person can change', () => {
-    const html = renderToStaticMarkup(
-      <SetupPage
-        api={{} as Api}
-        setup={{
-          folder: '~/code',
-          harnesses: HARNESSES,
-          question: null,
-          defaults: { ...DEFAULTS, budget_tokens: 2_000_000, budget_dollars: 12.5 },
-          defaults_from: null,
-          findings_deliverable: FINDINGS,
-        }}
-        onStarted={() => undefined}
-        onRefresh={() => undefined}
-      />,
-    );
-    assert.ok(html.includes('How much may the agents spend?'));
-    assert.ok(html.includes('value="2000000"'));
-    assert.ok(html.includes('value="12.5"'));
-  });
-
-  it('says in one line when every seat is of one model family, and what an independent check is', () => {
-    const setup = (agents: SetupDefaults['agents']): string =>
-      renderToStaticMarkup(
-        <SetupPage
-          api={{} as Api}
-          setup={{
-            folder: '~/code',
-            harnesses: HARNESSES.map((option) => ({ ...option, available: true })),
-            question: null,
-            defaults: { ...DEFAULTS, agents },
-            defaults_from: null,
-            findings_deliverable: FINDINGS,
-          }}
-          onStarted={() => undefined}
-          onRefresh={() => undefined}
-        />,
-      );
-    const seat = (changes: Partial<SavedChoice>): SavedChoice => ({
-      harness: 'claude-code',
-      count: 1,
-      model: null,
-      effort: null,
-      mode: null,
-      ...changes,
-    });
-    const line =
-      'Every seat is of one model family, anthropic. An independent check is a check by an agent of another family, and without one no result can stand as held up.';
-    assert.ok(setup([seat({ count: 2 })]).includes(line));
-    // A lab of on-call seats has the line too, beside the line that says that no agent starts by itself.
-    const called = setup([seat({ on_call: true })]);
-    assert.ok(called.includes(line) && called.includes('Every seat is on call'));
-    // Two families, or a seat whose family the person stated as another, say nothing.
-    assert.ok(!setup(null).includes('one model family'));
-    assert.ok(!setup([seat({ family: 'google' }), seat({})]).includes('one model family'));
   });
 });

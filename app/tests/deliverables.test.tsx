@@ -32,12 +32,12 @@ import {
 } from '../src/model/deliverables.ts';
 import type { ThreadFact } from '../src/model/deliverables.ts';
 import { clock, dayClock } from '../src/model/format.ts';
-import { sentences, startRequest } from '../src/model/setup.ts';
+import { startRequest } from '../src/model/setup.ts';
 import { act, tone } from '../src/model/turns.ts';
 import { DeliverDoor, Deliverables } from '../src/ui/Deliverables.tsx';
 import { LabPage } from '../src/ui/LabPage.tsx';
 import { SetupPage } from '../src/ui/SetupPage.tsx';
-import { DEFAULTS, HARNESSES, agentView, labView, result, summary, FINDINGS } from './fixtures.ts';
+import { CHOICES, HARNESSES, agentView, labView, result, summary, FINDINGS } from './fixtures.ts';
 
 const NOW = new Date('2026-11-06T14:30:00Z');
 const MAREN = agentView('agent-1', {
@@ -180,17 +180,6 @@ describe('the deliverables in words', () => {
     assert.equal(isNewSentence('  '), false);
     assert.equal(isNewSentence(' A script. ', 'A script.'), false);
     assert.equal(isNewSentence('A longer script.', 'A script.'), true);
-  });
-
-  it('reads the setup’s field as one sentence on each line that has text', () => {
-    assert.deepEqual(sentences(' A one-page answer. \n\n  \nA script.\n'), [
-      'A one-page answer.',
-      'A script.',
-    ]);
-    assert.deepEqual(sentences(''), []);
-    assert.deepEqual(startRequest('Q?', [], true, null, 'A script.\n').deliverables, ['A script.']);
-    assert.equal('deliverables' in startRequest('Q?', [], true, null), false);
-    assert.equal('deliverables' in startRequest('Q?', [], true, null, ' \n'), false);
   });
 
   it('says what an offer does in its thread', () => {
@@ -828,14 +817,13 @@ describe('the deliverables on the lab page', () => {
 });
 
 describe('the deliverables on the setup screen', () => {
-  it('has a field for one sentence on each line', () => {
+  it('has no field: a lab from the setup starts with no deliverable', () => {
     const setup = {
       folder: '~/code/sort-bench',
       harnesses: HARNESSES,
       question: null,
-      defaults: DEFAULTS,
+      choices: CHOICES,
       defaults_from: null,
-      findings_deliverable: FINDINGS,
     };
     const html = renderToStaticMarkup(
       <SetupPage
@@ -845,35 +833,9 @@ describe('the deliverables on the setup screen', () => {
         onRefresh={() => undefined}
       />,
     );
-    assert.ok(
-      html.includes('<h2 id="setup-deliverables">What do you want to hold at the end?</h2>'),
-    );
-    // A new lab starts with the record of findings on the list, as one line that the person can remove.
-    assert.ok(
-      html.includes(
-        `<textarea class="d-setup" aria-labelledby="setup-deliverables" rows="3">${FINDINGS}</textarea>`,
-      ),
-    );
-    assert.ok(html.indexOf('setup-deliverables') < html.indexOf('<h2>Agents</h2>'));
-    const without = renderToStaticMarkup(
-      <SetupPage
-        api={{} as Api}
-        setup={{ ...setup, defaults: { ...DEFAULTS, findings_record: false } }}
-        onStarted={() => undefined}
-        onRefresh={() => undefined}
-      />,
-    );
-    assert.ok(
-      without.includes(
-        '<textarea class="d-setup" aria-labelledby="setup-deliverables" rows="3"></textarea>',
-      ),
-    );
-    // The lab starts with what the field holds: the record with the person's lines, or without it once removed.
-    const kept = startRequest('Q?', [], true, null, `${FINDINGS}\nA script.`);
-    const removed = startRequest('Q?', [], true, null, 'A script.');
-    assert.deepEqual(kept.deliverables, [FINDINGS, 'A script.']);
-    assert.deepEqual(removed.deliverables, ['A script.']);
-    assert.equal(sentences(`${FINDINGS}\nA script.`).includes(FINDINGS), true);
+    assert.equal(html.includes('What do you want to hold at the end?'), false);
+    assert.equal(html.includes(FINDINGS), false);
+    assert.equal('deliverables' in startRequest('Q?', [], true, null), false);
   });
 
   it('shows the line that opens the panel as one control', () => {

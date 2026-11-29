@@ -1379,8 +1379,9 @@ kind takes effect at once, and `decision` in the result says so. The power for a
 lab's own mode, and it removes none. The person can also grant spare seats: a number of agents, and the kinds of
 seat, each a harness with its model, its effort, and its mode. While a seat of the grant is left, a request to add
 an agent of one of those kinds takes effect at once, also while the power for agents is off. `spare_seats` in
-`brief` has the seats that are left and their kinds. Each agent that the coordinator adds by itself after the grant
-takes one of its seats. A request for any other seat waits for the person. The power for pace covers a move only when it
+`brief` has the seats that are left and their kinds. A seat is of a kind when its harness, model, effort, and mode
+are the kind's, and a `null` of the kind is a value that the seat leaves out. Each agent that the coordinator adds
+by itself after the grant takes one of its seats. A request for any other seat waits for the person. The power for pace covers a move only when it
 lowers what the person granted: a pause, a resume of a pause that the coordinator made, a limit no higher than the
 person's limit for the seat or the lab and the lab's budget in tokens, or the take-back of the coordinator's own
 limit. A request for any other move of pace waits for the person. The record says that the coordinator made the

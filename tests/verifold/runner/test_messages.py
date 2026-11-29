@@ -734,7 +734,16 @@ def test_the_coordinator_section_says_what_the_person_wants_from_the_seat_why_an
         'It sets alarms on the conditions that matter here',
         'When it wakes, it reads the steering facts in its brief, makes its move, and sleeps again.',
         'it opens a round for the directions that the lab has not tried, and the agents choose.',
-        "Within the person's grant of spare seats, it adds a seat when the lab lacks a view",
+        "Later, within the person's grant of spare seats, it adds a seat when the lab lacks a view",
+        # A lab that starts with the coordinator alone: what the person wants, why, and what the seat does.
+        (
+            'The person then wants a working lab without another step, so the coordinator adds the agents that the '
+            'question needs.'
+        ),
+        'so while no other agent does the work, nobody works on the question',
+        'it adds agents, one request each, inside the grant of spare seats in its brief, each with its line of why.',
+        'When the lab again has no other agent that does the work, because they left or were stopped, it adds agents',
+        'it asks the person at once, in a request that waits for the person',
         'It can pause a seat, and only the person removes one.',
         'it pauses seats whose work waits or lowers a limit of tokens per hour.',
         'Each move has one line of why, which the person and every agent read in the log of moves.',

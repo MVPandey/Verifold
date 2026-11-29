@@ -35,6 +35,7 @@ from verifold.protocol.app import (
     SettingsChange,
     SettingsView,
     SetupView,
+    StartChoices,
     StartRequest,
 )
 from verifold.protocol.events import TurnSummary
@@ -99,16 +100,17 @@ from verifold.store.errors import (
     StoreError,
 )
 from verifold.store.guests_file import GUESTS_FILE, Guests, drop_guest, keep_guest, read_guests
+from verifold.store.new_lab import lab_settings, new_lab
 from verifold.store.norms_file import DEFAULTS, read_norms, revision, write_missing_norms, write_norms
 from verifold.store.record_file import RecordFile
 from verifold.store.record_reader import RECORD_FILE
 from verifold.store.server_file import SERVER_FILE, running_server, server_file
 from verifold.store.settings_file import (
-    SettingsValues,
     change_setting,
-    findings_record,
+    has_setting,
+    is_home,
     load_settings,
-    read_settings_file,
+    read_levels,
     recorded_settings,
     settings_of,
     settings_path,
@@ -443,7 +445,7 @@ class Host:
         paths = {level: settings_path(level, self._project) for level in SettingsLevel}
         revisions = {SettingsLevel.PROJECT: change.revisions.project, SettingsLevel.ALL: change.revisions.all_projects}
         values = change_setting(paths, change.level, change.key, _written(change.value), revisions)
-        decides = change.level is SettingsLevel.PROJECT or not _holds(values[SettingsLevel.PROJECT], change.key)
+        decides = change.level is SettingsLevel.PROJECT or not has_setting(values[SettingsLevel.PROJECT], change.key)
         # The choices for new labs don't change a running lab. Only the settings that a lab follows do.
         if self._lab is not None and decides and change.key != 'setup':
             section, name = change.key.split('.')
@@ -468,11 +470,11 @@ class Host:
             await _measured(self._disk)
 
     def setup(self) -> SetupView:
-        """Return the harnesses that this computer has, and the folder's lab, if any."""
+        """Return the harnesses that this computer has, what a new lab starts with, and the folder's lab, if any."""
         # The lab's pages don't use the choices for new labs, so a running lab reads no settings file here.
-        defaults, source = self._defaults() if self._lab is None else (SetupDefaults(), None)
+        choices, source = self._choices() if self._lab is None else (None, None)
         return SetupView(
-            defaults=defaults,
+            choices=choices,
             defaults_from=source,
             folder=shown(self._project),
             harnesses=tuple(
@@ -489,17 +491,18 @@ class Host:
             question=self._lab.board.question if self._lab else None,
         )
 
-    def _defaults(self) -> tuple[SetupDefaults, str | None]:
-        # The saved choices for new labs, and the file that they come from. A broken settings file doesn't hide the
-        # setup: the start then refuses, with the file's error.
-        paths = {level: settings_path(level, self._project) for level in SettingsLevel}
+    def _choices(self) -> tuple[StartChoices, str | None]:
+        # What a new lab starts with, by the rule that `new_lab` follows, and the file that the saved choices come
+        # from. A broken settings file doesn't hide the setup: the setup shows Verifold's defaults, and the start then
+        # refuses, with the file's error.
+        ready = tuple(entry.name for entry in self._catalog.values() if available(entry))
         try:
-            values = {level: read_settings_file(path, level)[0] for level, path in paths.items()}
-            defaults = settings_of(values).setup.model_copy(update={'findings_record': findings_record(values)})
+            values = read_levels(self._project)
         except SettingsInvalid:
-            return SetupDefaults(), None
+            return new_lab({}, ready, home=True).choices, None
         holder = next((level for level in (SettingsLevel.PROJECT, SettingsLevel.ALL) if 'setup' in values[level]), None)
-        return defaults, None if holder is None else shown(paths[holder])
+        choices = new_lab(values, ready, home=is_home(self._project)).choices
+        return choices, None if holder is None else shown(settings_path(holder, self._project))
 
     async def start(self, request: StartRequest) -> None:
         """
@@ -517,8 +520,9 @@ class Host:
         if unknown:
             raise SetupRejected(f'Unknown harness {", ".join(unknown)}. Choose from: {", ".join(self._catalog)}.')
         time_left = timedelta(minutes=request.minutes) if request.minutes else None
-        # A broken settings file must refuse the start before the record holds anything.
-        settings = load_settings(self._project).lab_settings()
+        # A broken settings file must refuse the start before the record holds anything. A project's file makes the
+        # lab only stricter, as `lab_settings` says, because no form showed it to the person before the start.
+        settings, _ = lab_settings(read_levels(self._project), home=is_home(self._project))
         if request.reviewer_seats is not None:
             seats = None if request.reviewer_seats == 'size' else request.reviewer_seats
             settings = settings.model_copy(update={'reviewers': settings.reviewers.model_copy(update={'seats': seats})})
@@ -1353,15 +1357,6 @@ def _written(value: int | str | SetupDefaults | None) -> JsonValue:
         'budget_tokens': value.budget_tokens,
         'budget_dollars': value.budget_dollars,
         'findings_record': value.findings_record,
+        'spare_seats': value.spare_seats.model_dump(mode='json') if value.spare_seats else None,
     }
     return written
-
-
-def _holds(values: SettingsValues, key: str) -> bool:
-    # Whether a settings file holds the setting with dots in `key`.
-    found: JsonValue = values
-    for part in key.split('.'):
-        if not isinstance(found, dict) or part not in found:
-            return False
-        found = found[part]
-    return True

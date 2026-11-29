@@ -48,9 +48,10 @@ from verifold.protocol.events import (
     Voted,
     WatchSet,
 )
-from verifold.protocol.moves import Move, PaceMove, SeatGrant
+from verifold.protocol.moves import Move, PaceMove
 from verifold.protocol.posts import Ask, FileEvidence, FileOffer, Message, MoveRequest, PermissionShown, Post
 from verifold.protocol.settings import ReviewerSettings, Settings
+from verifold.protocol.spare import SeatGrant
 from verifold.protocol.threads import DESK_TITLE, Thread
 from verifold.protocol.usage import SeatLimits, Usage
 from verifold.society.board import Board

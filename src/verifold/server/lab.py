@@ -76,7 +76,6 @@ from verifold.protocol.moves import (
     QuestionMove,
     RemoveMove,
     ResumeMove,
-    SeatGrant,
     SettingMove,
     TimeMove,
 )
@@ -98,6 +97,7 @@ from verifold.protocol.posts import (
     QuestionShown,
 )
 from verifold.protocol.settings import Settings
+from verifold.protocol.spare import SeatGrant
 from verifold.protocol.threads import CONVERSATION_TITLE, DESK_TITLE, QUESTION_TITLE, Carries, Thread
 from verifold.protocol.usage import DiskUse, SeatLimits
 from verifold.protocol.votes import Badge, BadgeAction, Direction

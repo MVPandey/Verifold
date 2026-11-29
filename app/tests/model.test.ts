@@ -9,6 +9,7 @@ import type {
   RoundEnd,
   RoundView,
   SetupDefaults,
+  StartChoices,
   ThreadSummary,
   Wait,
 } from '../src/api/types.ts';
@@ -110,9 +111,14 @@ import {
   valueAt,
 } from '../src/model/settings.ts';
 import {
+  NO_BUDGET,
   agentCount,
-  awayDesk,
   changeSeat,
+  chosenGrant,
+  kindsLine,
+  spelled,
+  startLine,
+  tooLong,
   defaultsLine,
   effortsOf,
   addSeat,
@@ -130,7 +136,6 @@ import {
   modeEntries,
   modelSummary,
   setupChoices,
-  startLabel,
   startRequest,
   step,
   withModel,
@@ -161,6 +166,7 @@ import {
   waitsForPerson,
 } from '../src/model/turns.ts';
 import {
+  CHOICES,
   DEFAULTS,
   HARNESSES,
   OFFER,
@@ -1468,19 +1474,19 @@ describe('seen', () => {
 });
 
 describe('setup', () => {
-  it('starts with one agent of each harness that this computer has, and the desk', () => {
-    const picks = firstSeats(HARNESSES, DEFAULTS);
+  it('starts with the seats that the server says a new lab starts with, and the desk last', () => {
+    const picks = firstSeats(HARNESSES, CHOICES);
     assert.deepEqual(
-      picks.map((pick) => [pick.harness, pick.count, pick.desk]),
+      picks.map((pick) => [pick.harness, pick.count, pick.coordinator, pick.desk]),
       [
-        ['claude-code', 1, false],
-        ['codex', 0, false],
-        ['claude-code', 1, true],
+        ['claude-code', 1, true, false],
+        ['codex', 0, false, false],
+        ['claude-code', 1, false, true],
       ],
     );
     // The desk is one of the lab's agents, so the others have room for one fewer.
-    assert.equal(agentCount(step(step(picks, 0, 30), 1, -1)), 20);
-    assert.equal(step(picks, 0, 30)[0]?.count, 19);
+    assert.equal(agentCount(step(picks, 1, 30)), 20);
+    assert.equal(step(picks, 1, 30)[1]?.count, 18);
     // The limit is for the whole lab: a second seat gets only the room that the first leaves.
     const both = [newSeat('claude-code', 15), newSeat('codex', 0)];
     assert.deepEqual(
@@ -1501,24 +1507,19 @@ describe('setup', () => {
       step(step(over, 1, -5), 1, -1).map((pick) => pick.count),
       [18, 0],
     );
-    const many = Array.from({ length: 25 }, (_, number) => ({
-      ...HARNESSES[0],
-      name: `h${String(number)}`,
-    })) as typeof HARNESSES;
-    // One place stays for the desk.
-    assert.equal(agentCount(firstSeats(many, DEFAULTS)), 20);
-    assert.equal(workCount(firstSeats(many, DEFAULTS)), 19);
-    // Without a harness on this computer, no seat starts and the setup has no desk.
-    const none = HARNESSES.map((option) => ({ ...option, available: false }));
-    assert.equal(
-      firstSeats(none, DEFAULTS).some((pick) => pick.desk),
-      false,
+    // Without a harness on this computer, the server sends no seat, and the setup has none and no desk.
+    const none = firstSeats(HARNESSES, { ...CHOICES, agents: [] });
+    assert.deepEqual(
+      none.map((pick) => [pick.count, pick.desk]),
+      [
+        [0, false],
+        [0, false],
+      ],
     );
   });
 
-  it('fills in the desk from the saved desk, or else with the first harness and its own defaults', () => {
+  it('keeps the saved seats of each harness and the saved desk, with a typed model for one that is not listed', () => {
     const both = HARNESSES.map((option) => ({ ...option, available: true, offer: OFFER }));
-    const saved = (agents: SetupDefaults['agents']): SetupDefaults => ({ ...DEFAULTS, agents });
     const work = { harness: 'codex', count: 2, model: null, effort: 'low', mode: null };
     const desk = {
       harness: 'codex',
@@ -1529,11 +1530,8 @@ describe('setup', () => {
       role: 'front',
       desk: true,
     };
-    const kept = firstSeats(both, saved([work, desk]));
-    // With saved choices and no saved desk, the desk is of the first saved seat that this computer has.
-    const first = firstSeats(both, saved([{ ...work, harness: 'gone' }, work]));
-    // A saved desk of a harness that this computer no longer has gives way in the same way.
-    const away = firstSeats(HARNESSES, saved([{ ...work, harness: 'claude-code' }, desk]));
+    const listed = { harness: 'claude-code', count: 1, model: 'fable', effort: null, mode: null };
+    const kept = firstSeats(both, { ...CHOICES, agents: [work, listed, desk] });
 
     assert.deepEqual(kept.at(-1), {
       ...newSeat('codex'),
@@ -1543,21 +1541,15 @@ describe('setup', () => {
       role: 'front',
       desk: true,
     });
-    // The saved desk is no seat of the work: the harness's row keeps the seat of the work only.
+    // The harnesses keep their order, and the desk is no seat of the work.
     assert.deepEqual(
-      kept.map((pick) => [pick.harness, pick.count, pick.desk]),
+      kept.map((pick) => [pick.harness, pick.count, pick.model, pick.typed, pick.desk]),
       [
-        ['claude-code', 0, false],
-        ['codex', 2, false],
-        ['codex', 1, true],
+        ['claude-code', 1, 'fable', true, false],
+        ['codex', 2, '', false, false],
+        ['codex', 1, 'opus', false, true],
       ],
     );
-    assert.deepEqual(first.at(-1), { ...newSeat('codex'), desk: true });
-    assert.deepEqual(away.at(-1), { ...newSeat('claude-code'), desk: true });
-    assert.equal(awayDesk(HARNESSES, saved([desk])), 'Codex');
-    assert.equal(awayDesk(both, saved([desk])), null);
-    assert.equal(awayDesk(HARNESSES, DEFAULTS), null);
-    assert.equal(awayDesk(HARNESSES, saved([{ ...desk, harness: 'gone' }])), 'gone');
     assert.deepEqual(startRequest('Q?', kept, true, null).agents.at(-1), {
       harness: 'codex',
       count: 1,
@@ -1567,6 +1559,107 @@ describe('setup', () => {
       role: 'front',
       desk: true,
     });
+  });
+
+  it('gives a grant only to a lab with a coordinator, more than no seat, and a kind', () => {
+    const kinds = CHOICES.spare_seats.choices;
+    const led = firstSeats(HARNESSES, CHOICES);
+    const plain = led.map((seat) => ({ ...seat, coordinator: false }));
+
+    assert.deepEqual(chosenGrant(led, 2, kinds), { seats: 2, choices: kinds });
+    assert.equal(chosenGrant(led, 0, kinds), null);
+    assert.equal(chosenGrant(plain, 3, kinds), null);
+    assert.equal(chosenGrant(led, 3, []), null);
+    assert.deepEqual(
+      startRequest('Q?', led, true, 120, NO_BUDGET, chosenGrant(led, 2, kinds)).spare_seats,
+      {
+        seats: 2,
+        choices: kinds,
+      },
+    );
+    assert.equal('spare_seats' in startRequest('Q?', led, true, 120), false);
+    // A save without a grant says that the person grants no seat.
+    assert.deepEqual(setupChoices(plain, true, 120).spare_seats, { seats: 0, choices: [] });
+    assert.equal(kindsLine(kinds, HARNESSES), 'Claude Code');
+    assert.equal(
+      kindsLine(
+        [
+          ...kinds,
+          { harness: 'codex', model: 'mini', effort: 'low', mode: null },
+          { harness: 'gone', model: null, effort: null, mode: 'plan' },
+        ],
+        HARNESSES,
+      ),
+      'Claude Code, Codex (mini, low effort), or gone (plan mode)',
+    );
+  });
+
+  it('says in one line under the box what starts, where, what the coordinator can add, and when it stops', () => {
+    const both = HARNESSES.map((option) => ({ ...option, available: true, offer: OFFER }));
+    const picks = firstSeats(both, CHOICES);
+    const plan = {
+      seats: picks,
+      harnesses: both,
+      folder: '~/proj',
+      grant: chosenGrant(picks, 3, CHOICES.spare_seats.choices),
+      autoMode: true,
+      minutes: 120 as number | null,
+      budget: NO_BUDGET,
+    };
+    const two = [
+      { ...newSeat('claude-code', 2), model: 'opus', coordinator: false },
+      { ...newSeat('codex'), coordinator: true },
+    ];
+
+    assert.equal(
+      startLine(plan),
+      'Claude Code starts in ~/proj and can add up to 3 more agents. The lab stops after 2 hours.',
+    );
+    assert.equal(
+      startLine({ ...plan, grant: { seats: 1, choices: [] }, minutes: 90 }),
+      'Claude Code starts in ~/proj and can add up to 1 more agent. The lab stops after 1 hour 30 minutes.',
+    );
+    assert.equal(
+      startLine({
+        ...plan,
+        seats: two,
+        minutes: null,
+        budget: { tokens: 5_000_000, dollars: 20 },
+        autoMode: false,
+      }),
+      '2 Claude Code (Opus) agents and Codex start in ~/proj. The coordinator can add up to 3 more agents. ' +
+        'The lab stops at 5M tokens or at $20.00. The agents keep your usual mode and wait for your answer.',
+    );
+    assert.equal(
+      startLine({ ...plan, grant: null, minutes: null }),
+      'Claude Code starts in ~/proj. The lab has no time limit.',
+    );
+    assert.equal(
+      startLine({ ...plan, minutes: 1, budget: { tokens: null, dollars: 3 } }),
+      'Claude Code starts in ~/proj and can add up to 3 more agents. The lab stops after 1 minute or at $3.00.',
+    );
+    assert.equal(
+      startLine({ ...plan, seats: picks.filter((seat) => seat.desk) }),
+      'No agent starts. Change the choices to add one.',
+    );
+    assert.equal(
+      startLine({
+        ...plan,
+        harnesses: HARNESSES.map((option) => ({ ...option, available: false })),
+      }),
+      'This computer has no Claude Code or Codex. Install one, then load this page again.',
+    );
+    assert.deepEqual([30, 60, 125].map(spelled), ['30 minutes', '1 hour', '2 hours 5 minutes']);
+  });
+
+  it('says when a question is too long for a lab, counted as the server counts it', () => {
+    assert.equal(tooLong(` ${'a'.repeat(4000)} `), null);
+    // An emoji is one character for the server, and two units for JavaScript.
+    assert.equal(tooLong('😀'.repeat(4000)), null);
+    assert.equal(
+      tooLong('a'.repeat(4321)),
+      'A lab’s question can have at most 4,000 characters. This one has 4,321.',
+    );
   });
 
   it('keeps one desk after the other seats, and a seat that becomes the desk takes the place of the old one', () => {
@@ -1611,8 +1704,6 @@ describe('setup', () => {
         ['claude-code', true],
       ],
     );
-    assert.equal(startLabel(seats), 'Start lab with 3 agents and the desk');
-    assert.equal(startLabel([newSeat('codex', 1)]), 'Start lab with 1 agent');
     assert.equal(workCount(seats), 3);
   });
 
@@ -1902,33 +1993,40 @@ describe('settings', () => {
 });
 
 describe('choices for new labs', () => {
-  const saved = {
+  const saved: SetupDefaults = {
     agents: [
       { harness: 'claude-code', count: 2, model: 'opus', effort: null, mode: 'plan' },
       { harness: 'codex', count: 3, model: null, effort: 'low', mode: null },
     ],
+    spare_seats: null,
     auto_mode: false,
     minutes: 45,
     budget_tokens: null,
     budget_dollars: null,
     findings_record: true,
   };
+  const start = (agents: StartChoices['agents']): StartChoices => ({ ...CHOICES, agents });
 
   it('start the setup, with nothing for a harness that this computer lacks', () => {
-    assert.deepEqual(firstSeats(HARNESSES, saved), [
+    const desk = {
+      harness: 'claude-code',
+      count: 1,
+      model: null,
+      effort: null,
+      mode: null,
+      desk: true,
+    };
+    assert.deepEqual(firstSeats(HARNESSES, start([...(saved.agents ?? []), desk])), [
       { ...newSeat('claude-code', 2), model: 'opus', mode: 'plan' },
-      newSeat('codex', 0),
+      { ...newSeat('codex', 3), effort: 'low' },
       { ...newSeat('claude-code'), desk: true },
     ]);
-    assert.deepEqual(
-      firstSeats(HARNESSES, DEFAULTS).map((pick) => pick.count),
-      [1, 0, 1],
-    );
   });
 
-  it('start the setup with each saved seat of a harness, and with a seat of none for a harness that they leave out', () => {
+  it('read as words on the settings page, with the grant of the coordinator', () => {
     const both = HARNESSES.map((option) => ({ ...option, available: true, offer: OFFER }));
-    const seats = {
+    const seats: SetupDefaults = {
+      ...DEFAULTS,
       agents: [
         {
           harness: 'claude-code',
@@ -1950,89 +2048,57 @@ describe('choices for new labs', () => {
           coordinator: true,
         },
       ],
-      auto_mode: true,
       minutes: null,
-      budget_tokens: null,
-      budget_dollars: null,
-      findings_record: true,
     };
-    assert.deepEqual(firstSeats(both, seats), [
-      { ...newSeat('claude-code'), model: 'opus', role: 'driver' },
-      {
-        ...newSeat('claude-code'),
-        model: 'fable',
-        // The harness does not list this model now, so the person sees it as a typed one.
-        typed: true,
-        role: 'direction creator',
-        family: 'anthropic',
-        onCall: true,
-        coordinator: true,
-      },
-      newSeat('codex', 0),
-      { ...newSeat('claude-code'), desk: true },
-    ]);
+    const grant = {
+      seats: 2,
+      choices: [{ harness: 'codex', model: null, effort: null, mode: null }],
+    };
     // Without a saved desk, the setup fills one in, and the words say so.
     assert.equal(
       defaultsLine(seats, both),
       'Claude Code: 1 agent (opus, role: driver); Claude Code: 1 agent (fable, anthropic family, role: direction creator, coordinator, on call); a desk. Auto mode. No time limit.',
     );
     assert.equal(
-      defaultsLine(
-        {
-          ...seats,
-          agents: [
-            ...seats.agents,
-            {
-              harness: 'claude-code',
-              count: 1,
-              model: 'opus',
-              effort: null,
-              mode: null,
-              desk: true,
-            },
-          ],
-        },
-        both,
-      ),
-      'Claude Code: 1 agent (opus, role: driver); Claude Code: 1 agent (fable, anthropic family, role: direction creator, coordinator, on call); Claude Code: 1 agent (opus, desk). Auto mode. No time limit.',
-    );
-  });
-
-  it('come from the setup as the person left it, and read as words', () => {
-    const picks = firstSeats(HARNESSES, saved);
-    // The desk is saved with the other seats.
-    assert.deepEqual(setupChoices(picks, false, 45), {
-      agents: [
-        { harness: 'claude-code', count: 2, model: 'opus', mode: 'plan' },
-        { harness: 'claude-code', count: 1, desk: true },
-      ],
-      auto_mode: false,
-      minutes: 45,
-      budget_tokens: null,
-      budget_dollars: null,
-      findings_record: true,
-    });
-    // The setup's deliverables without the record of findings leave it out of the next labs.
-    assert.equal(setupChoices(picks, false, 45, undefined, false).findings_record, false);
-    assert.deepEqual(
-      setupChoices(picks, false, 45, { tokens: 5_000_000, dollars: 20 }).budget_dollars,
-      20,
+      defaultsLine({ ...seats, spare_seats: grant }, both),
+      'Claude Code: 1 agent (opus, role: driver); Claude Code: 1 agent (fable, anthropic family, role: direction creator, coordinator, on call); a desk; the coordinator may add 2 agents by itself. Auto mode. No time limit.',
     );
     assert.equal(
       defaultsLine({ ...DEFAULTS, budget_tokens: 5_000_000, budget_dollars: 20 }, HARNESSES),
-      'One agent of each harness that this computer has, and a desk. Auto mode. No time limit. Budget: 5M tokens and $20.00.',
+      'One agent of the first harness that this computer has, as the coordinator, and a desk; the coordinator may add 3 agents by itself. Auto mode. Time limit: 2 h. Budget: 5M tokens and $20.00.',
     );
     assert.equal(
       defaultsLine(saved, HARNESSES),
       'Claude Code: 2 agents (opus, plan mode); Codex: 3 agents (low effort); a desk. No auto mode. Time limit: 45 min.',
     );
     assert.equal(
-      defaultsLine(DEFAULTS, HARNESSES),
-      'One agent of each harness that this computer has, and a desk. Auto mode. No time limit.',
+      defaultsLine(
+        { ...DEFAULTS, spare_seats: { seats: 0, choices: [] }, findings_record: false },
+        HARNESSES,
+      ),
+      'One agent of the first harness that this computer has, as the coordinator, and a desk. Auto mode. Time limit: 2 h. No record of findings.',
     );
-    assert.equal(
-      defaultsLine({ ...DEFAULTS, findings_record: false }, HARNESSES),
-      'One agent of each harness that this computer has, and a desk. Auto mode. No time limit. No record of findings.',
+  });
+
+  it('come from the setup as the person left it', () => {
+    const picks = firstSeats(HARNESSES, start(saved.agents ?? []));
+    assert.deepEqual(setupChoices(picks, false, 45), {
+      agents: [
+        { harness: 'claude-code', count: 2, model: 'opus', mode: 'plan' },
+        { harness: 'codex', count: 3, effort: 'low' },
+      ],
+      spare_seats: { seats: 0, choices: [] },
+      auto_mode: false,
+      minutes: 45,
+      budget_tokens: null,
+      budget_dollars: null,
+      findings_record: true,
+    });
+    // The setup keeps the saved choice of the record of findings, which it does not show.
+    assert.equal(setupChoices(picks, false, 45, undefined, false).findings_record, false);
+    assert.deepEqual(
+      setupChoices(picks, false, 45, { tokens: 5_000_000, dollars: 20 }).budget_dollars,
+      20,
     );
   });
 

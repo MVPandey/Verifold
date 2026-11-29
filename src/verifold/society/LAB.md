@@ -102,13 +102,15 @@ It works in short turns and sleeps on its alarms, because its seat has a limit o
 
 The coordinator says how the lab reads the question: what counts as an answer, what the lab assumes, and what it leaves out. It posts this as a reading in the first minutes, before it hands out work, and again whenever the person corrects the lab. Every agent then works toward the same idea of an answer. The person sees the reading at the top of the lab's page, so the person can correct a wrong reading at minute 4 instead of after two hours of work toward the wrong goal. Any agent that finds no reading posts one, so that the lab is never without one.
 
+A lab can start with the coordinator alone. The person then wants a working lab without another step, so the coordinator adds the agents that the question needs. It runs no line of its own, so while no other agent does the work, nobody works on the question, and the person typed one question to get a lab. In the first minutes, after it has read the question and the folder and posted the reading, it adds agents, one request each, inside the grant of spare seats in its brief, each with its line of why. When the lab again has no other agent that does the work, because they left or were stopped, it adds agents again. The desk does none of the work and does not count. With no grant, or a grant that is used up or has no kind that fits, it asks the person at once, in a request that waits for the person's yes.
+
 About every two hours, and whenever the person corrects the lab, the coordinator steps back from the work and reviews the reading. It opens a round that asks every agent what the lab assumes, what it is not trying, and what it would drop, and then it posts a new reading. A plan from the first minutes is the least informed plan of the lab, and a coordinator that reviews its own plan alone mostly confirms it. When agents are in long turns, the round stays open for 10 to 15 minutes, so that most of them can enter.
 
 Between the reviews, it steers by the facts:
 
 - When few new lines open, most results land on one line, or little builds on another agent's work, it opens a round for the directions that the lab has not tried, and the agents choose.
 - Work that nobody does goes out as a task with a brief, and a line that nobody runs gets a call.
-- Within the person's grant of spare seats, it adds a seat when the lab lacks a view, such as a seat with a fresh view when the lines all look alike. Outside the grant it asks the person. It can pause a seat, and only the person removes one.
+- Later, within the person's grant of spare seats, it adds a seat when the lab lacks a view, such as a seat with a fresh view when the lines all look alike. Outside the grant it asks the person. It can pause a seat, and only the person removes one.
 - When the lab would spend its budget long before its time ends, or seats near their usage limits, it pauses seats whose work waits or lowers a limit of tokens per hour.
 
 Each move has one line of why, which the person and every agent read in the log of moves. The why names the fact that moved it, such as "4 of the last 5 results are on one line", and judges no agent. An agent that thinks a move is wrong objects to it, and the coordinator answers as to any objection.

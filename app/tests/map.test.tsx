@@ -22,7 +22,7 @@ import { act } from '../src/model/turns.ts';
 import { LabTabs } from '../src/ui/Dashboard.tsx';
 import { LabPage } from '../src/ui/LabPage.tsx';
 import { MapTab } from '../src/ui/Map.tsx';
-import { DEFAULTS, FINDINGS, HARNESSES, agentView, labView, result, summary } from './fixtures.ts';
+import { HARNESSES, agentView, labView, result, summary } from './fixtures.ts';
 
 const now = new Date('2026-11-06T14:26:00Z');
 const agents = [named('agent-1', 'Rowan'), named('agent-2', 'Ladderwright')];
@@ -311,9 +311,8 @@ describe('the lab page with a map', () => {
       folder: '~/code/kalshi',
       harnesses: HARNESSES,
       question: 'Maximize the value of my account.',
-      defaults: DEFAULTS,
+      choices: null,
       defaults_from: null,
-      findings_deliverable: FINDINGS,
     },
     lab: labView({ agents }),
     threads: [
