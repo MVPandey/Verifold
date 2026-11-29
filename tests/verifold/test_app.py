@@ -69,6 +69,7 @@ from verifold.runner.jobs import Sweep, sweep
 from verifold.runner.messages import DOORBELL, FRESH, GIVEN, RESTARTED, STARTED_AGAIN
 from verifold.runner.messages import ON_CALL as ON_CALL_FACT
 from verifold.runner.session import _Client
+from verifold.runner.start_copy import START_REF
 from verifold.server.errors import LabExists, SetupRejected
 from verifold.server.lab import Lab
 from verifold.server.member import Member
@@ -267,6 +268,88 @@ async def test_a_resumed_lab_keeps_its_agents_and_the_persons_edits_to_its_norms
     assert norms.read_text() == '# Our own rules\n'
     resumed = modes()[2:]
     assert sorted(call['agent'] for call in resumed) == ['agent-1', 'agent-2']
+
+
+async def git_project_with_work(project: Path) -> None:
+    """Give the project a commit, a change that no commit holds, a file that Git does not track, and an ignored one."""
+    (project / '.gitignore').write_text('*.log\n')
+    (project / 'data.csv').write_text('x,y\n1,2\n')
+    await git('init', '--quiet', '--initial-branch=main', cwd=project)
+    await git('add', '.', cwd=project)
+    await git('-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '--quiet', '-m', 'Start', cwd=project)
+    (project / 'data.csv').write_text('x,y\n1,2\n3,4\n')
+    (project / 'notes.md').write_text('Not tracked.')
+    (project / 'run.log').write_text('Ignored.')
+
+
+async def test_every_agent_starts_from_the_files_at_the_labs_start_also_one_added_later_and_after_a_restart(
+    project: Path, log: Path
+) -> None:
+    await git_project_with_work(project)
+    head = await git('rev-parse', 'HEAD', cwd=project)
+    agents = project / '.verifold' / 'agents'
+    async with serving(project, TWO_AGENTS) as client:
+        await until(lambda: len(posts(project)) == 2)
+        copy = await git('rev-parse', START_REF, cwd=project)
+        # The person goes on working while the lab runs, and then adds an agent.
+        (project / 'data.csv').write_text('Later.')
+        (project / 'later.txt').write_text('Later.')
+        added = await client.post('/agents', json={'harness': 'fake', 'count': 1})
+        await until(lambda: len(posts(project)) == 3)
+    (agents / 'agent-1' / 'work.txt').write_text('Work of agent 1.')
+
+    def modes() -> int:
+        return sum(call['event'] == 'mode' for call in calls(log))
+
+    async with serving(project):
+        await until(lambda: modes() == 6)
+
+    assert added.status_code == 200
+    for agent in ('agent-1', 'agent-2', 'agent-3'):
+        folder = agents / agent
+        assert ((folder / 'data.csv').read_text(), (folder / 'notes.md').read_text()) == (
+            'x,y\n1,2\n3,4\n',
+            'Not tracked.',
+        )
+        assert not (folder / 'run.log').exists()
+        assert not (folder / 'later.txt').exists()
+        first = prompts_of(log, agent)[0]
+        assert f'Your folder started as a copy of {project.resolve()} at ' in first
+        assert f'and the commit {copy} holds the copy.' in first
+    # The restart kept each folder as it was, and made no new copy.
+    assert (agents / 'agent-1' / 'work.txt').read_text() == 'Work of agent 1.'
+    assert await git('rev-parse', START_REF, cwd=project) == copy
+    # The person's files, HEAD, and branch are as the person left them, and Git shows nothing of the lab.
+    assert await git('status', '--porcelain', cwd=project, strip=False) == ' M data.csv\n?? later.txt\n?? notes.md\n'
+    assert (await git('rev-parse', 'HEAD', cwd=project), await git('branch', '--show-current', cwd=project)) == (
+        head,
+        'main',
+    )
+
+
+async def test_a_start_with_more_files_than_a_copy_holds_is_refused_and_the_record_holds_nothing(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ('a.txt', 'b.txt', 'c.txt'):
+        (project / name).write_text('x')
+    monkeypatch.setattr('verifold.runner.start_copy.MAX_COPY_FILES', 2)
+    async with serving(project) as client:
+        refused = await client.post('/labs', json=TWO_AGENTS.model_dump(mode='json'))
+        nothing = record(project)
+        # A `.gitignore` that names files keeps them out of the copy, and the start goes on.
+        (project / '.gitignore').write_text('*.txt\n')
+        started = await client.post('/labs', json=TWO_AGENTS.model_dump(mode='json'))
+        await until(lambda: len(posts(project)) == 2)
+
+    assert (refused.status_code, started.status_code) == (400, 200)
+    assert refused.json()['detail'] == (
+        f"Verifold can't copy the project's files for the agents: {project.resolve()} holds 3 files and folders "
+        "with 3 bytes in all, without the files that Git ignores. The copy that each agent's folder starts from "
+        f'holds at most 2 files and folders and 2 GB. A file that a `.gitignore` file in {project.resolve()} names '
+        'is not in the copy.'
+    )
+    assert nothing == []
+    assert (project / '.verifold' / 'agents' / 'agent-1' / '.gitignore').read_text() == '*.txt\n'
 
 
 async def test_a_lab_that_resumes_keeps_the_auto_mode_that_its_agents_ran_with(project: Path, log: Path) -> None:
@@ -2154,9 +2237,9 @@ async def test_an_on_call_agent_that_a_post_names_while_the_lab_is_out_of_time_s
     seated: list[tuple[str, bool]] = []
     seat = Host._seat
 
-    async def watched(host: Host, lab: Lab, agent: Agent, start: str) -> tuple[Member, AgentSetup]:
+    async def watched(host: Host, lab: Lab, agent: Agent, *, under_way: bool) -> tuple[Member, AgentSetup]:
         seated.append((agent.id, lab.board.out_of_time))
-        return await seat(host, lab, agent, start)
+        return await seat(host, lab, agent, under_way=under_way)
 
     monkeypatch.setattr(Host, '_seat', watched)
     async with serving(project, ON_CALL, {'fake': FAKE_HARNESS}) as client:
@@ -2182,10 +2265,10 @@ async def test_an_on_call_agent_whose_name_changed_while_it_waited_starts_with_i
     seated: list[str] = []
     seat = Host._seat
 
-    async def watched(host: Host, lab: Lab, agent: Agent, start: str) -> tuple[Member, AgentSetup]:
+    async def watched(host: Host, lab: Lab, agent: Agent, *, under_way: bool) -> tuple[Member, AgentSetup]:
         labs.append(lab)
         seated.append(agent.name)
-        return await seat(host, lab, agent, start)
+        return await seat(host, lab, agent, under_way=under_way)
 
     monkeypatch.setattr(Host, '_seat', watched)
     async with serving(project, ON_CALL, {'fake': FAKE_HARNESS}) as client:
@@ -2208,11 +2291,11 @@ async def test_an_on_call_agent_that_cannot_start_does_not_stop_the_lab_and_the_
     failed: list[str] = []
     seat = Host._seat
 
-    async def broken_once(host: Host, lab: Lab, agent: Agent, start: str) -> tuple[Member, AgentSetup]:
+    async def broken_once(host: Host, lab: Lab, agent: Agent, *, under_way: bool) -> tuple[Member, AgentSetup]:
         if agent.id == 'agent-2' and not failed:
             failed.append(agent.id)
             raise GitError('fatal: the worktree is gone')
-        return await seat(host, lab, agent, start)
+        return await seat(host, lab, agent, under_way=under_way)
 
     monkeypatch.setattr(Host, '_seat', broken_once)
     async with serving(project, ON_CALL, {'fake': FAKE_HARNESS}) as client:

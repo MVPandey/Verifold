@@ -42,6 +42,7 @@ from verifold.protocol.join import ManifestLine
 from verifold.runner.folders import LAB_FOLDER
 from verifold.runner.git import GitError
 from verifold.runner.objects import Objects, PinnedCommit, Running, entries, object_hash, read_pinned, whole
+from verifold.runner.start_copy import MAX_COPY_BYTES, MAX_COPY_FILES
 from verifold.server.errors import NoCleanCopy
 from verifold.server.lab import Lab
 from verifold.server.member import MadeCopy
@@ -50,10 +51,6 @@ from verifold.society.reruns import copy_kept_until
 RERUNS = 'reruns'
 """The folder in the lab's folder that holds the clean copies. It is Verifold's own, and no agent's folder holds it."""
 
-MAX_COPY_FILES = 50_000
-"""The most entries of a snapshot, files and folders, that Verifold exports for a rerun."""
-MAX_COPY_BYTES = 2 * 1024**3
-"""The most bytes of a snapshot's files."""
 MAX_DEPTH = 64
 """The most folders inside each other."""
 MAX_NAME_BYTES = 255

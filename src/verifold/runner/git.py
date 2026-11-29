@@ -48,6 +48,16 @@ GIT_ENVIRONMENT: Mapping[str, str] = MappingProxyType(
 )
 """Git fetches no object that a repository lacks, replaces none, and reads no configuration of the person or the system."""
 
+AUTHOR: Mapping[str, str] = MappingProxyType(
+    {
+        'GIT_AUTHOR_NAME': 'Verifold',
+        'GIT_AUTHOR_EMAIL': 'verifold@localhost',
+        'GIT_COMMITTER_NAME': 'Verifold',
+        'GIT_COMMITTER_EMAIL': 'verifold@localhost',
+    }
+)
+"""The author and the committer of each commit that Verifold makes: a snapshot, and the copy of the project."""
+
 OWN_REPOSITORY = 'snapshots.git'
 """
 The Git directory of Verifold's own, in the lab's folder. It holds the snapshots of the agents' folders. Git also

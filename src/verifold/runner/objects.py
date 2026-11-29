@@ -361,9 +361,9 @@ def _folders(pinned: PinnedCommit) -> tuple[Path, ...]:
     Return the folders whose repositories can have the pinned commit: the project's, and then the author's.
 
     They can have a commit from before Verifold kept the snapshots in its own Git directory, and no later one.
-    In a project with Git commits, every agent's folder is a worktree of the project, so both lead to the
-    project's store. In any other project, the author's folder is a repository of its own. Verifold looks at
-    nothing in the author's folder here.
+    In a project with Git commits, every agent's folder of such a lab was a worktree of the project, so both lead
+    to the project's store. In any other project, the author's folder of such a lab was a repository of its own.
+    Verifold looks at nothing in the author's folder here.
     """
     project = pinned.project
     # The project can be a folder inside a repository. Then the nearest `.git` above it counts, as it does for Git.

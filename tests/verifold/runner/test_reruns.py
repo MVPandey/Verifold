@@ -15,7 +15,19 @@ from pathlib import Path
 import pytest
 from builders import START, until
 from conftest import agent
-from plants import BEFORE, FORMS, SENTENCE, fires, mine, no_fetch_switch, old_pin, old_snapshot, plain_git, plant
+from plants import (
+    BEFORE,
+    FORMS,
+    SENTENCE,
+    fires,
+    mine,
+    no_fetch_switch,
+    old_folder,
+    old_pin,
+    old_snapshot,
+    plain_git,
+    plant,
+)
 
 from verifold.protocol.agents import ModelSpec
 from verifold.protocol.events import Posted
@@ -51,7 +63,7 @@ async def a_claim(project: Path, post_id: str = 'p-4', *, own: bool = False) -> 
     the project's repository or in the author's own. With `own`, Verifold pins the file as it does now.
     """
     project.mkdir(exist_ok=True)
-    author = await agent_folder(project, 'ada')
+    author = await old_folder(project, 'ada')
     (author / 'result.txt').write_text('11.8')
     (author / 'notes.txt').write_text('How I got there.')
     pinned = await (pin(project, 'ada', ('result.txt',)) if own else old_pin(author, 'ada', ('result.txt',)))
@@ -156,7 +168,7 @@ async def test_a_post_that_verifold_pinned_in_its_own_directory_exports_after_th
 async def test_the_copy_holds_the_bytes_that_git_stores_and_a_link_as_a_plain_file(tmp_path: Path) -> None:
     project = tmp_path / 'project'
     project.mkdir()
-    author = await agent_folder(project, 'ada')
+    author = await old_folder(project, 'ada')
     # The author's tree asks Git to convert line ends, to expand an ID, and to run a filter. It holds a link, a
     # program, and a folder.
     (author / '.gitattributes').write_text('* text eol=crlf ident filter=evil\n')
@@ -181,7 +193,7 @@ async def test_the_copy_holds_the_bytes_that_git_stores_and_a_link_as_a_plain_fi
 async def test_taking_a_rerun_writes_nothing_and_runs_nothing_in_any_agents_folder(tmp_path: Path) -> None:
     project = tmp_path / 'project'
     project.mkdir()
-    author = await agent_folder(project, 'ada')
+    author = await old_folder(project, 'ada')
     # The author's files ask Git for a filter, which the author's repository names below.
     (author / '.gitattributes').write_text('* filter=evil\n')
     claim = await a_claim(project)
@@ -224,9 +236,11 @@ async def test_taking_a_rerun_writes_nothing_and_runs_nothing_in_any_agents_fold
     (theirs / 'reruns').symlink_to(outside)
     os.mkfifo(theirs / 'pipe')
     os.link(outside / 'file', theirs / 'hard')
-    (taker / '.git' / 'hooks').mkdir(exist_ok=True)
-    (taker / '.git' / 'hooks' / 'reference-transaction').write_text(f'#!/bin/sh\ntouch {ran}-taker\n')
-    (taker / '.git' / 'hooks' / 'reference-transaction').chmod(0o755)
+    # The taker's folder is a worktree, and its hooks are in the repository that its `.git` names.
+    taker_hooks = Path(await git('rev-parse', '--path-format=absolute', '--git-common-dir', cwd=taker)) / 'hooks'
+    taker_hooks.mkdir(exist_ok=True)
+    (taker_hooks / 'reference-transaction').write_text(f'#!/bin/sh\ntouch {ran}-taker\n')
+    (taker_hooks / 'reference-transaction').chmod(0o755)
     agents = project / '.verifold' / 'agents'
     before, beyond = everything(agents), everything(outside)
 
@@ -352,7 +366,7 @@ async def test_a_tree_with_a_name_that_is_not_safe_to_write_is_refused(
 ) -> None:
     project = tmp_path / 'project'
     project.mkdir()
-    author = await agent_folder(project, 'ada')
+    author = await old_folder(project, 'ada')
     blob = await git('hash-object', '-w', '--stdin', cwd=author)
     inner = _tree_object(author, [('100644', 'config', blob)])
     claim = await hand_made(author, [('40000', name, inner), ('100644', 'result.txt', blob)])
@@ -369,7 +383,7 @@ async def test_a_tree_with_a_name_that_is_not_safe_to_write_is_refused(
 async def test_trees_that_git_never_makes_are_refused_before_anything_is_written(tmp_path: Path) -> None:
     project = tmp_path / 'project'
     project.mkdir()
-    author = await agent_folder(project, 'ada')
+    author = await old_folder(project, 'ada')
     blob = await git('hash-object', '-w', '--stdin', cwd=author)
     made = project / '.verifold' / 'reruns' / 'p-4'
 
@@ -578,7 +592,7 @@ async def test_a_swap_of_the_posts_folder_while_the_copy_is_made_moves_no_write(
 async def test_a_file_mode_of_old_git_is_a_plain_file_and_a_submodules_name_is_checked_too(tmp_path: Path) -> None:
     project = tmp_path / 'project'
     project.mkdir()
-    author = await agent_folder(project, 'ada')
+    author = await old_folder(project, 'ada')
     blob = await git('hash-object', '-w', '--stdin', cwd=author)
     claim = await hand_made(author, [('100664', 'result.txt', blob), ('160000', 'module', 'ab' * 20)])
 
@@ -598,7 +612,7 @@ async def test_listings_that_are_named_many_times_stop_at_a_budget_of_bytes(
 ) -> None:
     project = tmp_path / 'project'
     project.mkdir()
-    author = await agent_folder(project, 'ada')
+    author = await old_folder(project, 'ada')
     blob = await git('hash-object', '-w', '--stdin', cwd=author)
     # One listing of some size, which its parent names forty times.
     large = _tree_object(author, [('100644', f'file-{number:04}', blob) for number in range(40)])

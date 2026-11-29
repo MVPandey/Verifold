@@ -19,7 +19,8 @@ import pytest
 from verifold.protocol.posts import FileEvidence
 from verifold.runner import objects
 from verifold.runner.environment import clean_environment
-from verifold.runner.git import GIT_ENVIRONMENT, GitError
+from verifold.runner.folders import agent_folder
+from verifold.runner.git import GIT_ENVIRONMENT, GitError, commit_of
 
 BEFORE = {
     'plain': '',
@@ -62,6 +63,21 @@ async def plain_git(*args: str, cwd: Path, env: Mapping[str, str] | None = None)
     if process.returncode:
         raise GitError(f'git {" ".join(args)} failed: {errors.decode(errors="replace").strip()}')
     return output.decode().strip()
+
+
+async def old_folder(project: Path, agent_id: str) -> Path:
+    """
+    Give an agent the folder that a lab from before version 0.12 gave it, where its old pins and snapshots are.
+
+    In a project with Git commits, that folder is a worktree of the project's repository, as it is now. In any other
+    project, it was a new repository of its own.
+    """
+    folder = project / '.verifold' / 'agents' / agent_id
+    if folder.exists() or await commit_of(project, 'HEAD'):
+        return await agent_folder(project, agent_id)
+    folder.mkdir(parents=True)
+    await plain_git('init', '--quiet', cwd=folder)
+    return folder
 
 
 async def old_snapshot(folder: Path, agent_id: str) -> str:

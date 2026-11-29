@@ -1,3 +1,4 @@
+import dataclasses
 from datetime import timedelta, timezone
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from verifold.runner.messages import (
     more_time_message,
     start_message,
 )
+from verifold.runner.start_copy import StartCopy
 from verifold.society.board import Board
 
 EVIDENCE = FileEvidence(path='bench.py', commit='c' * 40)
@@ -553,6 +555,44 @@ def test_the_start_message_names_the_file_that_says_how_the_lab_writes_its_answe
     message = start_message(board, board.agents[0].agent, Path('LAB.md'), Path('/lab/.verifold/WRITING.md'))
 
     assert message.splitlines()[-1] == '/lab/.verifold/WRITING.md says how the lab writes its answer for the person.'
+
+
+def test_the_start_message_says_what_the_agents_folder_started_from_and_what_the_copy_leaves_out() -> None:
+    board = lab().board()
+    project = Path('/work/project')
+    in_git = StartCopy(source=project, repository=project, lab=project / '.verifold', commit='a' * 40, made_at=START)
+    own = dataclasses.replace(in_git, repository=project / '.verifold' / 'project.git')
+
+    git_project, folder = (
+        start_message(board, board.agents[0].agent, Path('LAB.md'), copy=copy).splitlines()[-4:]
+        for copy in (in_git, own)
+    )
+    alone = start_message(board, board.agents[0].agent, Path('LAB.md'))
+
+    left_out = (
+        "The copy holds no file that Git ignores, nothing of the lab's folder /work/project/.verifold, and no "
+        'repository inside /work/project.'
+    )
+    assert git_project == [
+        'Your folder started as a copy of /work/project at 2026-11-06 12:00 UTC.',
+        (
+            'The copy holds the files that Git tracks there, with the changes that no commit holds, and the files '
+            'that Git does not track.'
+        ),
+        left_out,
+        f'Your folder is a worktree of the repository of /work/project, and the commit {"a" * 40} holds the copy.',
+    ]
+    assert folder == [
+        'The copy holds every file there.',
+        left_out,
+        (
+            '/work/project is not in a Git repository, so Verifold made the repository '
+            '/work/project/.verifold/project.git for the copy.'
+        ),
+        f'Your folder is a worktree of /work/project/.verifold/project.git, and the commit {"a" * 40} holds the copy.',
+    ]
+    # A folder that started from no such copy, as in a lab from before such copies, gets no word of one.
+    assert 'copy' not in alone
 
 
 def test_an_agent_that_joins_a_lab_under_way_reads_that_and_agents_that_start_together_read_the_same() -> None:

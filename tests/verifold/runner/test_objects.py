@@ -14,6 +14,7 @@ from plants import (
     fires,
     mine,
     no_fetch_switch,
+    old_folder,
     old_pin,
     old_snapshot,
     plain_git,
@@ -23,7 +24,6 @@ from plants import (
 )
 
 from verifold.runner import objects
-from verifold.runner.folders import agent_folder
 from verifold.runner.git import GIT_ENVIRONMENT, MAX_SMALL_FILE, GitError, git, own_repository
 from verifold.runner.objects import Missing, NoRepository, Objects, PinnedCommit, Running, TooLarge, file_bytes
 from verifold.runner.snapshots import pin, snapshot
@@ -52,7 +52,7 @@ async def a_pin(project: Path) -> PinnedCommit:
     The pinned commit, which this returns, is in the project's repository or in the author's own.
     """
     project.mkdir(exist_ok=True)
-    author = await agent_folder(project, 'ada')
+    author = await old_folder(project, 'ada')
     (author / 'result.txt').write_text('11.8')
     (author / 'out' / 'deep').mkdir(parents=True)
     (author / 'out' / 'deep' / 'a.json').write_text('{}')
@@ -110,7 +110,7 @@ async def test_a_file_that_verifold_pinned_in_its_own_directory_is_read_after_th
 ) -> None:
     project = await committed(tmp_path / 'project') if with_commits else tmp_path / 'project'
     project.mkdir(exist_ok=True)
-    author = await agent_folder(project, 'ada')
+    author = await old_folder(project, 'ada')
     (author / 'result.txt').write_text('11.8')
     pinned = await pin(project, 'ada', ('result.txt',))
     (author / 'result.txt').write_text('changed later')
@@ -166,7 +166,7 @@ async def test_a_listing_that_git_never_makes_or_that_is_too_large_is_refused(
 ) -> None:
     project = tmp_path / 'project'
     project.mkdir()
-    author = await agent_folder(project, 'ada')
+    author = await old_folder(project, 'ada')
     blob = bytes.fromhex(await git('hash-object', '-w', '--stdin', cwd=author))
     one = b'100644 result.txt\0' + blob
 

@@ -7,6 +7,7 @@ person reads and edits. These tests collect the texts that reach an agent and fa
 order.
 """
 
+import dataclasses
 import re
 from collections.abc import Callable
 from datetime import timedelta
@@ -45,6 +46,7 @@ from verifold.runner.messages import (
     more_time_message,
     start_message,
 )
+from verifold.runner.start_copy import StartCopy
 from verifold.server.join import DESK_READS, DESK_TOOLS, INSTRUCTIONS, join_server
 from verifold.server.lab import (
     ACCEPTED,
@@ -137,6 +139,9 @@ CLAIM = Result(
     evidence=(FileEvidence(path='bench.py', commit='c' * 40),),
 )
 FOLDER = Path('/lab/.verifold/agents/agent-1')
+COPY = StartCopy(
+    source=Path('/lab'), repository=Path('/lab'), lab=Path('/lab/.verifold'), commit='a' * 40, made_at=START
+)
 NORMS = Path('/lab/.verifold/LAB.md')
 
 
@@ -216,6 +221,13 @@ def messages() -> dict[str, str]:
                 ('yes to an action', ACTION_YES),
                 ('no to an action', ACTION_NO),
                 ('words to an action', ACTION_WORDS),
+            )
+        },
+        **{
+            f'start with a copy {where}': start_message(board, ada, NORMS, copy=copy)
+            for where, copy in (
+                ('of a git project', COPY),
+                ('of a folder without git', dataclasses.replace(COPY, repository=Path('/lab/.verifold/project.git'))),
             )
         },
         'start with a seat': start_message(

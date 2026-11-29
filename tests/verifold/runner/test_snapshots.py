@@ -28,7 +28,7 @@ async def committed(path: Path) -> Path:
 
 
 async def a_project(path: Path, *, with_commits: bool) -> Path:
-    """Make a project in one of the two layouts, and give ada her folder: a worktree, or a repository of its own."""
+    """Make a project with Git commits or a folder without Git, and give ada her folder: a worktree in both."""
     project = await committed(path) if with_commits else path
     project.mkdir(exist_ok=True)
     await agent_folder(project, 'ada')
@@ -179,9 +179,9 @@ async def test_a_snapshot_runs_nothing_that_the_repository_of_the_agents_folder_
     elsewhere = tmp_path / 'elsewhere'
     elsewhere.mkdir()
     (elsewhere / 'secret.txt').write_text('No file of the agent.')
-    # The repository that Git finds from the agent's folder is the project's, or the folder's own. It names a
-    # command where Git runs one at a commit: two hooks, a file watcher, and a filter.
-    repository = project / '.git' if with_commits else folder / '.git'
+    # The repository that Git finds from the agent's folder is the project's, or Verifold's own for a folder
+    # without Git. It names a command where Git runs one at a commit: two hooks, a file watcher, and a filter.
+    repository = project / '.git' if with_commits else project / '.verifold' / 'project.git'
     for hook in ('reference-transaction', 'post-index-change'):
         program(repository / 'hooks' / hook, tmp_path / f'ran-{hook}')
     watcher = program(tmp_path / 'watcher', tmp_path / 'ran-fsmonitor')
@@ -196,11 +196,11 @@ async def test_a_snapshot_runs_nothing_that_the_repository_of_the_agents_folder_
     assert markers(tmp_path) == ['ran-clean', 'ran-fsmonitor', 'ran-post-index-change', 'ran-reference-transaction']
     # The repository also names another folder as the one whose files Git commits. A worktree takes that
     # setting from a file of its own.
-    if with_commits:
-        config.write_text(config.read_text() + '[extensions]\n\tworktreeConfig = true\n')
-        config = repository / 'worktrees' / 'ada' / 'config.worktree'
-        config.touch()
-    config.write_text(config.read_text() + f'[core]\n\tworktree = {elsewhere}\n')
+    config.write_text(config.read_text() + '[extensions]\n\tworktreeConfig = true\n')
+    config = repository / 'worktrees' / 'ada' / 'config.worktree'
+    config.touch()
+    # A worktree of the bare repository of a folder without Git says that it is no bare repository.
+    config.write_text(config.read_text() + f'[core]\n\tbare = false\n\tworktree = {elsewhere}\n')
     moved = await old_snapshot(folder, 'ada')
     assert await plain_git('ls-tree', '-r', '--name-only', moved, cwd=folder) == 'secret.txt'
     markers(tmp_path)
@@ -225,7 +225,7 @@ async def test_a_git_directory_that_the_agent_made_in_its_folder_is_files_and_no
     (folder / 'result.txt').write_text('11.8')
     if shape == 'a bare repository':
         # The folder has no `.git`, and it is itself shaped like a Git directory.
-        shutil.rmtree(folder / '.git')
+        (folder / '.git').unlink()
         made = folder
     else:
         (folder / '.git').rename(folder / 'first.git')
