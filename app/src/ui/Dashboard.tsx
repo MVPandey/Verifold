@@ -213,7 +213,7 @@ export function AgentPage(props: { readonly html: string }): ReactElement {
  * The person's control for the headline number: the label that stands, who named it, a field to name another, and,
  * while a label stands, the person's milestones for it.
  */
-function HeadlineChoice(props: {
+export function HeadlineChoice(props: {
   readonly api: Api;
   readonly lab: LabView;
   readonly now: Date;

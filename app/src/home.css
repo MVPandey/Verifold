@@ -105,6 +105,24 @@
   font-size: 16px;
   color: var(--ink2);
 }
+/* The press that pauses every action, at the right of the top's first row while an allowance is in force. */
+.h-pause {
+  align-self: center;
+}
+.h-pause .btn {
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.h-pause .btn.a-pause {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+.h-pause .error {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
 /* A lab that ended: one line under the number line. */
 .h-ended {
   margin: 6px 0 0;
@@ -501,9 +519,128 @@
   padding-left: 0;
   padding-right: 0;
 }
-/* The profile opens over the whole page and takes no room in the column. */
-.h-profile {
+/* The profile opens over the whole page and takes no room in the column. So do the sheets. */
+.h-profile,
+.h-beside {
   display: contents;
+}
+
+/* The lab's answer: the candidate's first line as its author's words, then the close line and the press. */
+.h-said-it {
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.h-said-it .h-asker {
+  vertical-align: -4px;
+  margin-right: 6px;
+}
+.h-said-it .h-proposed {
+  margin-right: 6px;
+  color: var(--ink2);
+}
+.h-answer-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  color: var(--ink2);
+}
+.h-answer-more a {
+  color: var(--ink2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* A draft, an offer, or a proposal in full: the lab page's card stands inside the item, without its own frame. */
+.h-held .a-card,
+.h-held .d-offer {
+  margin-top: 10px;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.h-held .h-q a {
+  margin-left: 4px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.h-held .v-proposal {
+  margin-top: 10px;
+}
+
+/* The parts of the lab page in the sheets: they stand in the sheet's column and not docked at the side. */
+.h-sheet .h-edit {
+  margin-left: 12px;
+  min-height: 0;
+  font: 500 13px/1.5 var(--body);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.h-sheet .f-revise {
+  margin: 0;
+}
+.h-part > * + * {
+  margin-top: 10px;
+}
+.h-sheet .d-choice {
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.h-sheet .d-choice h3 {
+  margin: 20px 0 6px;
+  font: 600 12px/1.5 var(--body);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.h-sheet .k-panel {
+  position: static;
+  width: auto;
+  margin-top: 10px;
+  border: 1px solid var(--line);
+}
+.h-sheet .d-door {
+  width: 100%;
+}
+.h-steer {
+  display: block;
+}
+/* The coordinator's seat names it once: its role is its name on this page. */
+.h-steer .k-door-head .i-seat {
+  display: none;
+}
+.h-steer .k-door {
+  margin-bottom: 0;
+}
+.h-steer .k-door .k-open {
+  align-self: flex-start;
+}
+/* The panel's own head repeats the seat above it, and the button above it closes the panel. */
+.h-steer .k-door .k-panel > header {
+  display: none;
+}
+.h-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0;
+}
+.h-pages a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* The full view of the candidates: the lab page's block, without its frame. */
+.h-candidates.f-answer {
+  margin-top: 16px;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.h-candidates .f-done {
+  margin-bottom: 16px;
 }
 
 /* Today: one counted line for a line of work that changed, its links underlined, and under them from when. */
@@ -1151,13 +1288,25 @@ a.w-name::after {
     justify-self: start;
   }
   .h-question {
+    flex-basis: 100%;
     font-size: 17px;
   }
+  /* The question takes the first line, and the age, the two sheets, and the pause go under it. */
   .h-bar {
+    flex-wrap: wrap;
     gap: 8px 12px;
   }
   .h-number span {
     flex-basis: 100%;
+  }
+  /* Where the number began and its next milestone share a line. */
+  .h-number .h-start:has(+ .h-mile),
+  .h-number .h-mile {
+    flex-basis: auto;
+  }
+  /* A folded item keeps who asks and when it closes on one line, so its age waits for the item in full. */
+  .h-row .h-since {
+    display: none;
   }
   /* The change stays beside the number. */
   .h-number .h-change {

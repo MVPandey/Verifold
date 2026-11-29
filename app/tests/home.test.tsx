@@ -334,6 +334,7 @@ describe('the top of the first screen', () => {
       value: '$397.60',
       change: null,
       start: null,
+      milestone: null,
       checked: 'checked just now',
     });
     assert.equal(numberLine(headline({ as_of: at(-30) }), NOW)?.checked, 'last checked 30 min ago');
@@ -479,10 +480,12 @@ describe('the plan', () => {
       agents: [...many.slice(0, 2), ROWAN, ...many.slice(3)],
       budget: { ...lab().budget, spent_tokens: 2_300_000_000 },
     });
-    const html = renderToStaticMarkup(<Plan lab={planned} now={NOW} />);
+    const html = renderToStaticMarkup(
+      <Plan lab={planned} now={NOW} api={{} as Api} reload={() => undefined} />,
+    );
     assert.ok(
       html.includes(
-        `<h3 class="h-kicker">Your question</h3><p class="h-whole">${lab().question}</p>`,
+        `<h3 class="h-kicker">Your question<button type="button" class="linkbtn h-edit" aria-label="Edit the question">Edit</button></h3><p class="h-whole">${lab().question}</p>`,
       ),
     );
     assert.ok(html.includes('<h3 class="h-kicker">Earlier versions</h3>'));
@@ -491,26 +494,31 @@ describe('the plan', () => {
     assert.equal(html.split(lab().question).length - 1, 1);
     // Why the question changed to what it is now stands under it.
     assert.ok(html.includes(`${lab().question}</p><p class="h-dim">Why: Name the rules.</p>`));
-    assert.ok(
-      html.includes(
-        '<p>A record of every order with its fill price.</p><p class="h-dim">No file yet</p>',
-      ),
-    );
-    assert.ok(html.includes('<p>Allowance for Rowan: Place orders on the exchange</p>'));
-    assert.equal(html.split('Allowance for').length - 1, 1);
+    // The deliverables are the lab page's line, which opens their panel.
+    assert.ok(html.includes('<h3 class="h-kicker">Your deliverables</h3>'));
+    assert.ok(html.includes('<span><b>1</b> with no file yet</span>'));
+    // The allowance in force is the lab page's card with its meter. The one that ended is not in the plan.
+    assert.ok(html.includes('<b>Allowance for Rowan: Place orders on the exchange</b>'));
+    assert.ok(html.includes('role="meter"'));
+    assert.equal(html.split('aria-label="Allowance: ').length - 1, 1);
     assert.ok(html.includes('$4.25 of $100 used'));
+    assert.ok(html.includes('>End allowance</button>'));
     assert.ok(html.includes('<p class="h-fact">16 h 7 min, 12 agents, 2.3 billion tokens.</p>'));
-    // When the lab ends and what it spent are in the controls under the plan, once.
+    // When the lab ends and what it spent are in "Time and agents".
     assert.equal(html.includes('No time limit.'), false);
-    // The lab has no milestones yet.
-    assert.equal(html.toLowerCase().includes('milestone'), false);
+    // The control for the headline number is the Dashboard tab's.
+    assert.ok(html.includes('<section class="d-choice" aria-label="The headline number">'));
   });
 
   it('leaves out the parts that the lab does not have', () => {
-    const html = renderToStaticMarkup(<Plan lab={lab()} now={NOW} />);
-    for (const part of ['Earlier versions', 'Your deliverables', 'Allowances in force']) {
+    const html = renderToStaticMarkup(
+      <Plan lab={lab()} now={NOW} api={{} as Api} reload={() => undefined} />,
+    );
+    for (const part of ['Earlier versions', 'Allowances in force']) {
       assert.equal(html.includes(part), false, part);
     }
+    // The person adds a deliverable from the plan, also when the lab has none.
+    assert.ok(html.includes('<span class="d-sum">You stated none</span><u>Add</u>'));
     assert.ok(html.includes('So far'));
   });
 
@@ -786,8 +794,8 @@ describe('Needs you', () => {
         render: () => NeedsYou(props),
         then: (tree) => {
           const line = tree.find((element) => {
-            const need = element.props['need'] as NeedItem | undefined;
-            return need?.item.post.id === 'p-6' && 'onOpen' in element.props;
+            const entry = element.props['entry'] as { readonly key: string } | undefined;
+            return entry?.key === 'p-6' && 'onOpen' in element.props;
           });
           assert.ok(line);
           (line.props['onOpen'] as () => void)();
