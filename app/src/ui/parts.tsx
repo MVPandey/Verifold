@@ -7,6 +7,7 @@ import type { Chip } from '../model/posts.ts';
 import { href } from '../model/route.ts';
 import { tone } from '../model/turns.ts';
 import { messageOf } from '../api/client.ts';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /** The mark for a turn's kind. The act line beside it says the same in words. */
 export function Mark(props: { readonly post: Post }): ReactElement {
@@ -258,12 +259,15 @@ export function Composer(props: {
   readonly button: string;
   readonly hint: string;
   readonly onSend: (text: string) => Promise<void>;
-}): ReactElement {
+}): ReactElement | null {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
   const steer = props.variant === 'steer';
+  // Nothing can be sent to a lab that is open to read, so the page shows no box.
+  const readOnly = useReadOnly();
+  if (readOnly) return null;
 
   const send = (event: FormEvent): void => {
     event.preventDefault();

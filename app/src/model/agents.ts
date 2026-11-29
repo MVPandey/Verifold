@@ -87,6 +87,7 @@ export function called(agents: readonly AgentView[], authorId: string): string {
  */
 export function memberLine(view: AgentView, resting: boolean, now: Date): StateLine {
   if (view.left) return leftLine(view.left);
+  if (view.activity.state === 'unknown') return unseenLine(view, now);
   if (view.activity.state !== 'idle' || resting) return stateLine(view.activity, now);
   if (view.alarm?.quiet) {
     const quiet = duration(Math.round(view.alarm.minutes));
@@ -103,6 +104,21 @@ export function memberLine(view: AgentView, resting: boolean, now: Date): StateL
     dot: 'idle',
   };
 }
+
+/**
+ * Return what the record says of a member of a lab that is open to read: when its last turn ended. The page knows
+ * nothing that the member does now, and nothing there wakes it.
+ */
+function unseenLine(view: AgentView, now: Date): StateLine {
+  if (!view.turn_ended_at)
+    return { text: `${UNSEEN} No turn of it ended in the record.`, dot: 'idle' };
+  const minutes = minutesBetween(view.turn_ended_at, now);
+  const ended = minutes > 0 ? `${duration(minutes)} ago` : 'just now';
+  return { text: `${UNSEEN} Its last turn in the record ended ${ended}.`, dot: 'idle' };
+}
+
+/** What every line of a member of a lab that is open to read starts with. */
+const UNSEEN = 'No live activity shows here.';
 
 /** Return what an agent is doing, in one line, with how long it has done it. */
 export function stateLine(activity: AgentActivity, now: Date): StateLine {
@@ -148,6 +164,8 @@ export function stateLine(activity: AgentActivity, now: Date): StateLine {
       return { text: 'Invitation is void. Invite again.', dot: 'stop' };
     case 'listening':
       return { text: `Waits for a post${since}`, dot: 'idle' };
+    case 'unknown':
+      return { text: UNSEEN, dot: 'idle' };
     case 'here':
       // Without a time, the agent joined before this server started, and nobody saw its last call.
       if (!activity.at) return { text: 'Joined', dot: 'idle' };

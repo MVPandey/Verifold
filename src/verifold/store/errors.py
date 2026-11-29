@@ -9,6 +9,10 @@ class RecordLocked(StoreError):
     """Another process holds the record open for writing."""
 
 
+class NoRecord(StoreError):
+    """A path holds no record to read: nothing, a link, something other than a regular file, or no whole event."""
+
+
 class CorruptRecord(StoreError):
     """A complete line of the record is not a valid event, or the record's events do not add up to a lab."""
 

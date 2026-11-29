@@ -9,6 +9,9 @@ from pydantic import ValidationError
 
 from verifold.protocol.record import Record
 
+SERVER_FILE = 'server.json'
+"""The file in the lab folder that names the process serving the lab."""
+
 START_TOLERANCE = 1.0
 """Seconds by which two readings of one process's start time can differ, such as after a clock change on Linux."""
 

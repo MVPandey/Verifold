@@ -1,6 +1,6 @@
 import type { AgentView, LabView, Need, RerunLine, Wait } from '../api/types.ts';
 import { counted, leftLine, memberLine, members, ownName } from './agents.ts';
-import { dayClock, duration, minutesBetween } from './format.ts';
+import { ago, dayClock, duration, minutesBetween } from './format.ts';
 import { LIMIT_NAMES, halted } from './limits.ts';
 import { minutesLeft } from './time.ts';
 
@@ -50,6 +50,13 @@ export interface TurnLine {
  */
 export function turnLine(agents: readonly AgentView[]): TurnLine {
   const all = counted(agents);
+  // In a lab that is open to read, the page knows nothing that the agents do now.
+  if (all.some((view) => view.activity.state === 'unknown')) {
+    return {
+      text: `${all.length} ${all.length === 1 ? 'agent' : 'agents'}, no live activity`,
+      live: false,
+    };
+  }
   const busy = all.filter((view) => view.in_turn).length;
   const text =
     busy > 0
@@ -228,6 +235,18 @@ export function quietBand(lab: LabView, now: Date): Quiet | null {
       : 'No agent is in a turn.';
   const alarms = here.map((view) => view.alarm).filter((alarm) => alarm !== null);
   const counts = { waits: lab.waits.length, alarms: alarms.length };
+  if (lab.open_to_read) {
+    const last = ended
+      ? `The last turn in the record ended ${ago(ended, now)}.`
+      : 'The record holds no turn.';
+    return {
+      title: 'The lab is open to read',
+      text: `${last} The record keeps no live activity, and nothing here starts a turn.`,
+      ...counts,
+      next: 'No alarm rings from here',
+      left: lab.ends_at === null ? 'No limit' : duration(minutesLeft(lab, now)),
+    };
+  }
   if (lab.out_of_time) {
     return {
       title: 'The lab is out of time',

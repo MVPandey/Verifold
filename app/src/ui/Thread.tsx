@@ -41,6 +41,7 @@ import { ChipView, Composer, HarnessAsk, Mark, New } from './parts.tsx';
 import { Name, Who } from './Picture.tsx';
 import { Badges, Votes, useRing } from './Votes.tsx';
 import type { MarkActions } from './Votes.tsx';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /** What every turn of a thread needs from the lab. */
 interface Around {
@@ -242,7 +243,10 @@ export function Turns(
  * The way from a thread to the chat with the lab, in a lab with a desk. The chat is the one place where the person
  * writes, and a message from a thread's page names that thread.
  */
-function ChatLead(): ReactElement {
+function ChatLead(): ReactElement | null {
+  // Nothing can be sent to a lab that is open to read, so the thread shows no way to the chat.
+  const readOnly = useReadOnly();
+  if (readOnly) return null;
   return (
     <p className="c-lead in-thread">
       You write to the lab in the chat. A message from this page names this thread, and the desk
@@ -431,9 +435,11 @@ function Parts(props: {
 function RerunButton(props: {
   readonly postId: string;
   readonly onRerun: (postId: string) => Promise<void>;
-}): ReactElement {
+}): ReactElement | null {
   const [state, setState] = useState<'ready' | 'asking' | 'asked'>('ready');
   const [error, setError] = useState<string | null>(null);
+  const readOnly = useReadOnly();
+  if (readOnly) return null;
   if (state === 'asked') {
     return (
       <p className="note">

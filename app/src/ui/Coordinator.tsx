@@ -47,6 +47,7 @@ import { Words } from './Markdown.tsx';
 import { MovesList, SpareSeatsForm } from './Moves.tsx';
 import { Exact, HarnessAsk } from './parts.tsx';
 import { Name, Who } from './Picture.tsx';
+import { useReadOnly } from './ReadOnly.tsx';
 
 const NO_VIEW: ConversationView = {
   coordinator: null,
@@ -82,11 +83,14 @@ export function CoordinatorSeat(
   const setTab = props.onTab;
   const holder = coordinatorOf(data.lab.agents);
   const open = holder !== null && tab !== null;
+  const readOnly = useReadOnly();
   if (holder === null) {
     return (
       <p className="k-empty">
-        <b>No agent holds the coordinator seat.</b> Give the seat to an agent in the member list, or
-        write to the whole lab here.
+        <b>No agent holds the coordinator seat.</b>
+        {readOnly
+          ? null
+          : ' Give the seat to an agent in the member list, or write to the whole lab here.'}
       </p>
     );
   }
@@ -419,7 +423,10 @@ function Decide(props: Shared & { readonly item: PostView }): ReactElement | nul
   const [words, setWords] = useState('');
   const amountId = useId();
   const wordsId = useId();
+  const readOnly = useReadOnly();
   if (post.kind !== 'request') return null;
+  // A lab that is open to read takes no answer, so the request shows only that it waits.
+  if (readOnly) return <p className="k-did">It waits for your answer.</p>;
   const { move } = post;
   const name = authorName(props.lab.agents, post.author);
   const sent = requestAnswer(pick, other, words);
@@ -499,8 +506,9 @@ function Undo(props: Shared & { readonly deed: Deed }): ReactElement | null {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const readOnly = useReadOnly();
   const label = undoLabel(deed);
-  if (label === null) return null;
+  if (label === null || readOnly) return null;
   const agent = deed.undo === 'remove_agent' ? deed.agent : null;
   const undo = (): void => {
     setBusy(true);
@@ -559,9 +567,11 @@ function Undo(props: Shared & { readonly deed: Deed }): ReactElement | null {
 function Answer(props: {
   readonly choices: readonly string[];
   readonly onAnswer: (choice: string | null, words: string) => Promise<void>;
-}): ReactElement {
+}): ReactElement | null {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const readOnly = useReadOnly();
+  if (readOnly) return null;
   const send = async (choice: string | null, words: string): Promise<void> => {
     setBusy(true);
     setError(null);
@@ -611,10 +621,13 @@ export function Write(props: {
   /** The ID of the text area, so that another part of the page can lead to it. */
   readonly id?: string;
   readonly onSend: (text: string) => Promise<void>;
-}): ReactElement {
+}): ReactElement | null {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Nothing can be sent to a lab that is open to read, so the page shows no box.
+  const readOnly = useReadOnly();
+  if (readOnly) return null;
   const send = (event: FormEvent): void => {
     event.preventDefault();
     if (!text.trim() || sending) return;
@@ -662,6 +675,8 @@ function Powers(props: Shared & { readonly name: string }): ReactElement {
   const { name } = props;
   const [busy, setBusy] = useState<Power | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A lab that is open to read shows each switch as it is, and none of them moves.
+  const readOnly = useReadOnly();
   const change = (power: Power, on: boolean): void => {
     setBusy(power);
     setError(null);
@@ -703,7 +718,7 @@ function Powers(props: Shared & { readonly name: string }): ReactElement {
                 aria-checked={power.on}
                 aria-label={words.name}
                 className="k-switch"
-                disabled={busy === power.power}
+                disabled={readOnly || busy === power.power}
                 onClick={() => {
                   change(power.power, !power.on);
                 }}

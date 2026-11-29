@@ -7,6 +7,7 @@ import { authorName } from '../model/agents.ts';
 import { href } from '../model/route.ts';
 import { ROUND_MINUTES, enteredLine, roundRequest, roundRows, roundTime } from '../model/rounds.ts';
 import { Detail } from './Markdown.tsx';
+import { useReadOnly } from './ReadOnly.tsx';
 
 const CHOICES = Array.from(
   { length: ROUND_MINUTES.most - ROUND_MINUTES.least + 1 },
@@ -28,7 +29,10 @@ export function RoundOpener(props: {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
+  const readOnly = useReadOnly();
 
+  // A lab that is open to read opens no round.
+  if (readOnly) return <></>;
   if (props.round?.open) {
     return <p className="f-round-note">A round is open. {roundTime(props.round, props.now)}.</p>;
   }

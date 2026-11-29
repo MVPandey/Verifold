@@ -15,6 +15,7 @@ import {
   wholeField,
 } from '../model/limits.ts';
 import type { Budget } from '../model/setup.ts';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /** The text of the two fields of a budget, as the person typed it. */
 export interface BudgetText {
@@ -91,6 +92,7 @@ export function LimitsPanel(props: {
     chosen !== null && chosen.tokens === lab.budget.tokens && chosen.dollars === lab.budget.dollars;
   const gigabytes = /^\d+$/.test(disk.trim()) ? Number(disk.trim()) : undefined;
   const diskOk = gigabytes !== undefined && gigabytes <= MAX_DISK_GB;
+  const readOnly = useReadOnly();
 
   const done = (sent: Promise<LabView>): void => {
     setError(null);
@@ -106,6 +108,15 @@ export function LimitsPanel(props: {
     );
   };
 
+  // A lab that is open to read takes no new budget and no new limit, so the panel says what stands and no more.
+  if (readOnly) {
+    return (
+      <div className="limits">
+        <p>{spentLine(lab)}</p>
+        <p>{diskLine(lab)}</p>
+      </div>
+    );
+  }
   return (
     <div className="limits">
       <p>{spentLine(lab)}</p>

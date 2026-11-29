@@ -8,10 +8,10 @@ from mcp import Client
 
 from verifold.protocol.join import ClaimResult, PostRequest
 from verifold.protocol.settings import Settings, TaskSettings
-from verifold.server.app_api import _cards
 from verifold.server.join import join_server
 from verifold.server.lab import Lab
 from verifold.server.member import Member
+from verifold.server.read_api import cards
 from verifold.server.timekeeper import keep_claims
 from verifold.society.errors import RejectedEvent
 from verifold.store.record_file import RecordFile
@@ -162,7 +162,7 @@ async def test_the_card_of_a_thread_says_who_holds_each_task_and_which_one_nobod
     await tasked.post(PostRequest.model_validate(TASK | {'thread': 't-1', 'text': 'Check the loader.'}), 'ada')
     clock.pass_minutes(2)
 
-    (card,) = _cards(tasked)
+    (card,) = cards(tasked)
 
     # A withdrawn task is not on the card. The others say who is on them, and until when.
     assert [(task.task, task.state, task.text, task.agent, task.until) for task in card.tasks] == [

@@ -75,13 +75,18 @@ from verifold.protocol.settings import (
 from verifold.protocol.usage import DiskUse, SeatLimits, Usage
 from verifold.protocol.votes import Badge, BadgeAction, Direction, ProposalLine, Why
 
-type AgentState = Literal['starting', 'working', 'waiting', 'idle', 'stopped', 'invited', 'here', 'listening', 'void']
+type AgentState = Literal[
+    'starting', 'working', 'waiting', 'idle', 'stopped', 'invited', 'here', 'listening', 'void', 'unknown'
+]
 """
 `waiting` means that the harness waits for the person, for example for a permission answer.
 
-The last four are for an invited agent, which Verifold sees only through its board calls: `invited` until its
-first call, `listening` while its `wait` call is open, `here` after any other call, and `void` when Verifold holds
-no digest of its token, so only a new invitation lets it join.
+`invited`, `here`, `listening`, and `void` are for an invited agent, which Verifold sees only through its board
+calls: `invited` until its first call, `listening` while its `wait` call is open, `here` after any other call, and
+`void` when Verifold holds no digest of its token, so only a new invitation lets it join.
+
+`unknown` is for every agent of a lab that is open to read. That server runs no agent and hears no harness, and the
+record keeps no live activity, so the server does not know what an agent does now.
 """
 
 
@@ -647,6 +652,25 @@ class MilestonesRequest(Record):
     milestones: Milestones | None = None
 
 
+class OpenToRead(Record):
+    """
+    The facts of a lab that `verifold read` serves: what its view shows, and from when.
+
+    That server read the record once, when it started, and it writes nothing. It starts no agent and takes no change.
+    So its view says nothing about what the agents do now.
+    """
+
+    at: AwareDatetime
+    """When the server read the record. The view shows the record as it was then."""
+    served_elsewhere: bool = False
+    """Whether another Verifold served the lab at that time. Its record can then have grown since `at`."""
+    cut: int = Field(default=0, ge=0)
+    """
+    How many bytes came after the record's last whole event, such as a write that a crash cut short. The view leaves
+    them out, and the server does not remove them.
+    """
+
+
 class LabView(Record):
     """The lab at a glance."""
 
@@ -734,6 +758,8 @@ class LabView(Record):
     """The version of the dashboard that stands, or `None` while the lab has none."""
     measure_labels: tuple[str, ...] = ()
     """The labels that the lab's measures have, each once, in the order that they came, for the person's choice."""
+    open_to_read: OpenToRead | None = None
+    """How the lab is open to read, when `verifold read` serves it. `None` when the server runs the lab."""
 
 
 class InviteRequest(SeatFacts):

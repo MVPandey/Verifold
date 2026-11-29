@@ -6,8 +6,9 @@ import os
 import signal
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import suppress
+from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import partial
 from importlib.metadata import version
@@ -19,19 +20,21 @@ import psutil
 import pytest
 from builders import HTTP_WAIT, IGNORES_SIGTERM, SLEEP, alive, lab, until
 from fakes import FAKE_HARNESS
+from labs import NOTES, PINNED, folder_state, lab_on_disk
 
 from verifold import DISTRIBUTION
 from verifold.app import ServeHooks, ServeOptions, serve
 from verifold.cli import OPEN_SIGNAL, _announce, _open_again, _until_stopped, main
 from verifold.harnesses.catalog import HarnessEntry
 from verifold.protocol.agents import AgentChoice
-from verifold.protocol.app import AllowanceRequest, StartRequest
+from verifold.protocol.app import AllowanceRequest, OpenToRead, StartRequest
 from verifold.protocol.deliverables import FINDINGS_RECORD
 from verifold.protocol.moves import SeatChoice, SeatGrant
 from verifold.runner.environment import harness_environment
 from verifold.runner.folders import open_folder
 from verifold.runner.jobs import Job, Sweep
 from verifold.server.errors import LabExists, SetupRejected
+from verifold.server.reader import OPEN_TO_READ
 from verifold.store.record_file import RecordFile
 from verifold.store.server_file import ServerProcess, mark_opens
 
@@ -1321,3 +1324,180 @@ def test_run_refuses_a_grant_without_its_number_its_kinds_or_a_known_harness(
     with pytest.raises(SystemExit, match=refusal):
         main(['run', 'Does it hold?', '--agent', 'codex:mini', *flags])
     assert serves == []
+
+
+@dataclass
+class Reads:
+    """What the stand-in server of a lab that is open to read saw, and how it says that the lab is open."""
+
+    folders: list[Path] = field(default_factory=list)
+    opened: OpenToRead = field(default_factory=lambda: OpenToRead.model_validate({'at': '2026-11-28T12:00:00Z'}))
+
+
+@pytest.fixture
+def reads(monkeypatch: pytest.MonkeyPatch) -> Reads:
+    """Replace the server of a lab that is open to read with a stand-in, and make any start of a lab fail the test."""
+    seen = Reads()
+
+    async def serve_to_read(project: Path, ready: Callable[[str, OpenToRead], None], **_: object) -> None:
+        seen.folders.append(project)
+        ready('http://127.0.0.1:1234/#token=abc', seen.opened)
+
+    async def serve(*_: object, **__: object) -> None:
+        raise AssertionError('verifold read started a lab.')
+
+    monkeypatch.setattr('verifold.cli.serve_to_read', serve_to_read)
+    monkeypatch.setattr('verifold.cli.serve', serve)
+    monkeypatch.setattr('verifold.cli._start', serve)
+    return seen
+
+
+@pytest.mark.usefixtures('project')
+def test_read_serves_the_folders_lab_to_read_prints_the_link_and_opens_it(
+    reads: Reads, opened: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(['read'])
+
+    out = capsys.readouterr().out
+    assert reads.folders == [Path.cwd()]
+    assert f'Reading the lab in {Path.cwd()}. Nothing can be sent from here, and no agent starts from here.' in out
+    assert 'Open the lab to read: http://127.0.0.1:1234/#token=abc' in out
+    assert 'Stopped. `verifold read` wrote nothing in this folder.' in out
+    assert 'Another Verifold' not in out
+    assert opened == ['http://127.0.0.1:1234/#token=abc']
+
+
+@pytest.mark.usefixtures('project')
+@pytest.mark.parametrize('argv', [['--no-browser', 'read'], ['read', '--no-browser']])
+def test_read_without_a_browser_only_prints_the_link(reads: Reads, argv: list[str], opened: list[str]) -> None:
+    main(argv)
+
+    assert reads.folders == [Path.cwd()]
+    assert opened == []
+
+
+@pytest.mark.usefixtures('project')
+def test_read_says_when_another_verifold_serves_the_lab_and_when_the_record_ends_inside_an_event(
+    reads: Reads, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reads.opened = reads.opened.model_copy(update={'served_elsewhere': True, 'cut': 1234})
+
+    main(['read'])
+
+    out = capsys.readouterr().out
+    assert reads.folders == [Path.cwd()]
+    assert 'Another Verifold serves this lab now' in out
+    assert '`verifold open` opens the running lab.' in out
+    assert 'The record ends inside an event: 1,234 bytes come after its last whole line.' in out
+
+
+@pytest.mark.parametrize(
+    ('record', 'refusal'), [(None, 'This folder has no lab to read'), ('{"type": "lab_opened"}\n', 'not a valid event')]
+)
+def test_read_refuses_a_folder_without_a_lab_or_with_a_record_that_does_not_add_up_and_makes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: str | None, refusal: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    if record is not None:
+        (tmp_path / '.verifold').mkdir()
+        (tmp_path / '.verifold' / 'record.jsonl').write_text(record)
+    before = folder_state(tmp_path)
+
+    with pytest.raises(SystemExit, match=refusal):
+        main(['read'])
+
+    assert folder_state(tmp_path) == before
+
+
+TRIPWIRES = """
+import os, sys
+from verifold import app, cli
+from verifold.runner import agent_loop, jobs, session
+from verifold.server import join, lab, member, timekeeper
+from verifold.store import record_file
+
+def trip(name):
+    def tripped(*args, **kwargs):
+        os.write(2, f'TRIPPED {name}\\n'.encode())
+        os._exit(3)
+    return tripped
+
+for owner, name in [
+    (record_file.RecordFile, '__enter__'),
+    (record_file.RecordFile, 'append'),
+    (lab.Lab, '__init__'),
+    (app.Host, '__init__'),
+    (member.Member, '__init__'),
+    (agent_loop.AgentLoop, '__init__'),
+    (session.AgentSession, '__init__'),
+]:
+    setattr(owner, name, trip(f'{owner.__name__}.{name}'))
+for module, name in [
+    (cli, 'serve'), (cli, '_start'), (app, 'serve'), (join, 'join_server'), (jobs, 'sweep'), (jobs, 'keep_jobs'),
+    (session, '_connected'), (session, 'offer_of'),
+    (timekeeper, 'keep_time'), (timekeeper, 'keep_rounds'), (timekeeper, 'keep_claims'),
+]:
+    setattr(module, name, trip(f'{module.__name__}.{name}'))
+cli.main(['read', '--no-browser'])
+"""
+"""Runs `verifold read` with a trip on each way to write the record or to start an agent, its harness, or a timer."""
+
+
+async def test_read_in_a_process_of_its_own_starts_nothing_writes_nothing_and_stops_on_ctrl_c(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / 'project'
+    project.mkdir()
+    facts = await lab_on_disk(project)
+    before = folder_state(project)
+    monkeypatch.chdir(project)
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, '-c', TRIPWIRES, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    try:
+        assert process.stdout is not None
+        link = ''
+        async with asyncio.timeout(30):
+            while not link:
+                line = (await process.stdout.readline()).decode()
+                assert line, (await process.communicate())[1].decode()
+                link = line.removeprefix('Open the lab to read: ').strip() if line.startswith('Open the lab') else ''
+        base, _, token = link.partition('/#token=')
+        async with httpx2.AsyncClient(
+            base_url=f'{base}/api', headers={'Authorization': f'Bearer {token}'}, timeout=HTTP_WAIT
+        ) as client:
+            view = (await client.get('/lab')).json()
+            shown = (await client.get(f'/posts/{facts.result}/file', params={'path': PINNED})).json()
+            sent = await client.post('/posts', json={'kind': 'message', 'text': 'Go on.', 'thread': facts.thread})
+            decided = await client.post(f'/actions/{facts.action}/decision', json={'yes': True})
+        await until(lambda: psutil.Process(process.pid).children(recursive=True) == [])
+        process.send_signal(signal.SIGINT)
+        out, err = await asyncio.wait_for(process.communicate(), 30)
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+
+    assert process.returncode == 0, err.decode()
+    assert 'TRIPPED' not in err.decode()
+    assert 'Stopped. `verifold read` wrote nothing in this folder.' in out.decode()
+    assert view['open_to_read'] is not None
+    assert {agent['activity']['state'] for agent in view['agents']} == {'unknown'}
+    assert shown['text'] == NOTES
+    assert (sent.status_code, decided.status_code) == (403, 403)
+    assert sent.json()['detail'] == OPEN_TO_READ
+    assert folder_state(project) == before
+
+
+@pytest.mark.usefixtures('project')
+def test_read_stops_quietly_on_a_ctrl_c_that_comes_before_the_server_listens(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def serve_to_read(*_: object, **__: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr('verifold.cli.serve_to_read', serve_to_read)
+
+    main(['read'])
+
+    assert 'Stopped. `verifold read` wrote nothing in this folder.' in capsys.readouterr().out

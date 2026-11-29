@@ -16,6 +16,7 @@ import { Write } from './Coordinator.tsx';
 import type { PageProps } from './hooks.ts';
 import { Words } from './Markdown.tsx';
 import { Name, Who } from './Picture.tsx';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /** The thread that a message in the desk chat is about: the one that the person has open on the page. */
 export interface Subject {
@@ -164,7 +165,9 @@ function ChatBox(props: {
 }): ReactElement | null {
   const { subject, holder } = props;
   const chat = props.view.thread?.thread.id ?? null;
-  if (chat === null) return null;
+  // Nothing can be sent to a lab that is open to read, so the chat shows no box.
+  const readOnly = useReadOnly();
+  if (chat === null || readOnly) return null;
   return (
     <>
       {subject ? (

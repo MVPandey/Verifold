@@ -55,3 +55,7 @@ class AlarmRejected(ServerError):
 
 class MapRejected(ServerError):
     """A call of `map` gives an idea without a branch, or a branch without an idea."""
+
+
+class TempInLab(ServerError):
+    """The temporary folder, where `verifold read` keeps a Git directory, is inside the lab's folder."""

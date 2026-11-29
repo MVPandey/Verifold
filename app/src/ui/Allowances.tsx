@@ -31,16 +31,25 @@ import { deskOf } from '../model/desk.ts';
 import type { ActionPost } from '../model/allowances.ts';
 import { clock } from '../model/format.ts';
 import { href } from '../model/route.ts';
+import { useReadOnly } from './ReadOnly.tsx';
 
-/** Runs one press of the person, shows that it runs, and shows why the server refused it. */
+/**
+ * Runs one press of the person, shows that it runs, and shows why the server refused it.
+ *
+ * In a lab that is open to read, no press can do anything: `busy` holds for good and `run` runs nothing, so every
+ * control that waits while a press runs is off.
+ */
 export function usePress(): {
+  /** Whether a press runs now, or the lab is open to read. A control is off while it holds. */
   readonly busy: boolean;
   readonly error: string | null;
   readonly run: (press: () => Promise<unknown>) => void;
 } {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const readOnly = useReadOnly();
   const run = (press: () => Promise<unknown>): void => {
+    if (readOnly) return;
     setBusy(true);
     setError(null);
     press().then(
@@ -53,7 +62,7 @@ export function usePress(): {
       },
     );
   };
-  return { busy, error, run };
+  return { busy: busy || readOnly, error, run };
 }
 
 /** Why the server refused the person's press, while it did. */
@@ -92,6 +101,8 @@ export function AllowanceCard(props: {
 }): ReactElement {
   const { api, view, lab, now } = props;
   const press = usePress();
+  // A lab that is open to read takes no press, so the card shows its facts and none of its buttons.
+  const readOnly = useReadOnly();
   const name = holderName(lab.agents, view.terms.holder);
   const heading = allowanceHeading(view.terms, lab.agents);
   const done = (call: () => Promise<unknown>): void => {
@@ -108,17 +119,19 @@ export function AllowanceCard(props: {
           ))}
         </ul>
         <div className="a-row">
-          <button
-            type="button"
-            className="btn primary"
-            disabled={press.busy}
-            onClick={() => {
-              done(() => api.startAllowance(view.allowance));
-            }}
-          >
-            Confirm allowance
-          </button>
-          {props.onChange ? (
+          {readOnly ? null : (
+            <button
+              type="button"
+              className="btn primary"
+              disabled={press.busy}
+              onClick={() => {
+                done(() => api.startAllowance(view.allowance));
+              }}
+            >
+              Confirm allowance
+            </button>
+          )}
+          {props.onChange && !readOnly ? (
             <button type="button" className="btn" onClick={props.onChange}>
               Change
             </button>
@@ -132,7 +145,7 @@ export function AllowanceCard(props: {
   const live = view.state === 'in_force' || view.stopped;
   const paused = lab.actions_paused ?? null;
   // The status line has the press that pauses every action while an allowance is in force. Otherwise it is here.
-  const pause = live && inForce(lab).length === 0;
+  const pause = live && inForce(lab).length === 0 && !readOnly;
   return (
     <details
       className={`a-card a-live${view.stopped ? ' a-stopped' : ''}`}
@@ -194,16 +207,18 @@ export function AllowanceCard(props: {
                 {paused === null ? 'Pause all actions' : 'Let actions go on'}
               </button>
             ) : null}
-            <button
-              type="button"
-              className="btn"
-              disabled={press.busy}
-              onClick={() => {
-                done(() => api.endAllowance(view.allowance));
-              }}
-            >
-              End allowance
-            </button>
+            {readOnly ? null : (
+              <button
+                type="button"
+                className="btn"
+                disabled={press.busy}
+                onClick={() => {
+                  done(() => api.endAllowance(view.allowance));
+                }}
+              >
+                End allowance
+              </button>
+            )}
           </div>
           <p className="a-undo">
             {paused === null ? '' : `You paused every action at ${clock(paused)}. `}An action
@@ -265,7 +280,28 @@ export function ActionRequest(props: {
   const [pick, setPick] = useState<boolean | null>(null);
   const [said, setSaid] = useState('');
   const saidId = useId();
+  const readOnly = useReadOnly();
   const words = requestWords(item, allowanceOf(lab, item.post), lab.agents, now);
+  const facts = (
+    <ul className="a-facts">
+      <li>{words.wants}</li>
+      <li>{words.loses}</li>
+      <li className="a-ends">{words.ends}</li>
+    </ul>
+  );
+  const thread = (
+    <a href={href({ page: 'thread', id: item.post.thread, post: item.post.id })}>See the thread</a>
+  );
+  // A lab that is open to read takes no answer, so the card shows what waits and no way to answer it.
+  if (readOnly) {
+    return (
+      <section className="a-card a-need" aria-label={words.heading}>
+        <h3>{words.heading}</h3>
+        {facts}
+        <div className="a-row">{thread}</div>
+      </section>
+    );
+  }
   const ready = pick !== null || said.trim() !== '';
   const send = (): void => {
     if (ready) press.run(() => props.api.decideAction(item.post.id, pick, said).then(props.reload));
@@ -286,11 +322,7 @@ export function ActionRequest(props: {
   return (
     <section className="a-card a-need" aria-label={words.heading}>
       <h3>{words.heading}</h3>
-      <ul className="a-facts">
-        <li>{words.wants}</li>
-        <li>{words.loses}</li>
-        <li className="a-ends">{words.ends}</li>
-      </ul>
+      {facts}
       <div className="a-row">
         {choice(true, 'Allow this action')}
         {choice(false, 'No')}
@@ -316,9 +348,7 @@ export function ActionRequest(props: {
         >
           {press.busy ? 'Sending' : 'Send answer'}
         </button>
-        <a href={href({ page: 'thread', id: item.post.thread, post: item.post.id })}>
-          See the thread
-        </a>
+        {thread}
       </div>
       <Refusal error={press.error} />
     </section>

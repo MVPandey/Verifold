@@ -14,6 +14,7 @@ import { clock } from '../model/format.ts';
 import { MOVES_IN_SIGHT, grantLine, kindLine, moveWords, sameKind } from '../model/moves.ts';
 import { href } from '../model/route.ts';
 import { Exact } from './parts.tsx';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /**
  * The log of the coordinator's moves, newest first: when each took effect, what it did in the app's words, the
@@ -169,6 +170,7 @@ export function SpareSeatsForm(props: {
   const offer = offered.find((option) => option.name === harness)?.offer ?? null;
   const efforts =
     offer?.models.find((item) => item.value === model)?.efforts ?? offer?.efforts ?? [];
+  const readOnly = useReadOnly();
   const count = Number(seats);
   const valid = Number.isInteger(count) && count >= 1 && count <= 20 && kinds.length > 0;
   const send = (seatsNow: number, choices: readonly SeatChoice[]): void => {
@@ -224,6 +226,15 @@ export function SpareSeatsForm(props: {
       </select>
     </p>
   );
+  // A lab that is open to read takes no grant, so the form shows only the grant that stands.
+  if (readOnly) {
+    return (
+      <div className="g-grant">
+        <h3>Spare seats</h3>
+        <p className="g-line">{grantLine(grant, name)}</p>
+      </div>
+    );
+  }
   return (
     <form className="g-grant" onSubmit={submit} aria-labelledby={`${ids.seats}-title`}>
       <h3 id={`${ids.seats}-title`}>Spare seats</h3>

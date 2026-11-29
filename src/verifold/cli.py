@@ -20,7 +20,7 @@ from verifold import DISTRIBUTION
 from verifold.app import SERVER_FILE, ServeHooks, ServeOptions, serve, stop_lab
 from verifold.harnesses.catalog import CATALOG, HarnessEntry, available, catalog_with
 from verifold.protocol.agents import MAX_AGENTS, AgentChoice, one_family
-from verifold.protocol.app import AllowanceRequest, StartRequest
+from verifold.protocol.app import AllowanceRequest, OpenToRead, StartRequest
 from verifold.protocol.deliverables import FINDINGS_RECORD
 from verifold.protocol.moves import SeatChoice, SeatGrant
 from verifold.protocol.settings import SettingsLevel, SetupDefaults
@@ -28,7 +28,8 @@ from verifold.runner.errors import NoAgentFolder, NoFileManager, RunnerError
 from verifold.runner.folders import LAB_FOLDER, agents_folder, open_folder, real_folder
 from verifold.runner.jobs import Job, Sweep
 from verifold.server.errors import ServerError, SetupRejected
-from verifold.store.errors import SettingsInvalid, StoreError
+from verifold.server.reader import serve_to_read
+from verifold.store.errors import NoRecord, SettingsInvalid, StoreError
 from verifold.store.server_file import mark_opens, named_server, running_server
 from verifold.store.settings_file import (
     SettingsValues,
@@ -52,14 +53,19 @@ def main(argv: Sequence[str] | None = None) -> None:
     Parse the arguments and run the command.
 
     `verifold` serves the folder: the setup screen, or the lab that the folder holds. `verifold run` starts a lab on a
-    question from the command line. `verifold stop` stops the folder's lab from another terminal. `verifold folder`
-    shows where the lab's agents work.
+    question from the command line. `verifold read` serves the folder's lab to read, and starts nothing. `verifold
+    stop` stops the folder's lab from another terminal. `verifold folder` shows where the lab's agents work.
 
     Args:
         argv: The arguments after the program name. `None` reads them from `sys.argv`.
 
     """
     args = _parser().parse_args(argv)
+    if args.command == 'read':
+        # The read comes first, and it reaches nothing below: no start, no settings for a start, and no server that
+        # runs a lab.
+        _read(open_browser=not args.no_browser)
+        return
     if args.command == 'stop':
         _stop()
         return
@@ -430,6 +436,39 @@ def _stop_once(task: asyncio.Task[None]) -> None:
         _say('Stopping the agents and the processes that they started.')
 
 
+def _read(*, open_browser: bool) -> None:
+    """Serve this folder's lab to read until a stop signal comes. It starts no agent and writes nothing here."""
+    try:
+        asyncio.run(_until_stopped(serve_to_read(Path.cwd(), ready=partial(_open_to_read, open_browser=open_browser))))
+    except KeyboardInterrupt:
+        pass  # Ctrl+C came before the event loop took over the signal.
+    except NoRecord as error:
+        sys.exit(f'verifold: This folder has no lab to read. {error}')
+    except _REPORTED as error:
+        sys.exit(f'verifold: {error}')
+    _say('Stopped. `verifold read` wrote nothing in this folder.')
+
+
+def _open_to_read(link: str, opened: OpenToRead, *, open_browser: bool) -> None:
+    _say(
+        f'Reading the lab in {Path.cwd()}. Nothing can be sent from here, and no agent starts from here. Press Ctrl+C '
+        'to stop.'
+    )
+    if opened.served_elsewhere:
+        _say(
+            'Another Verifold serves this lab now, so its record can grow. This view shows the record as it was when '
+            'it opened. `verifold open` opens the running lab.'
+        )
+    if opened.cut:
+        _say(
+            f'The record ends inside an event: {opened.cut:,} bytes come after its last whole line. This view leaves '
+            'them out, and the file stays as it is.'
+        )
+    _say(f'Open the lab to read: {link}')
+    if open_browser:
+        webbrowser.open(link)
+
+
 def _stop() -> None:
     try:
         stopped = stop_lab(Path.cwd())
@@ -610,6 +649,11 @@ def _parser() -> argparse.ArgumentParser:
         help='Let the one acting seat act in the world without a question to you, up to a bound: per is the most for one action, total the most in all, unit the unit of the amounts, minutes how long it stands, and check the cost above which an action needs a check by another agent first. for= comes last and says what it is for, in your words. The allowance is recorded, not enforced: the agent holds its own key, and the board counts what the agent declares and stops it at the limit. Example: per=10,total=100,unit=USD,minutes=600,for=Place orders on the exchange',
     )
     commands.add_parser('open', help="Open this folder's running lab in the browser again, from another terminal.")
+    read = commands.add_parser(
+        'read',
+        help="Open this folder's lab to read, whether it runs or not. It starts no agent and changes nothing here.",
+    )
+    read.add_argument('--no-browser', action='store_true', default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     folder = commands.add_parser(
         'folder', help="Print the folder where this folder's agents work, and open it in the file manager."
     )

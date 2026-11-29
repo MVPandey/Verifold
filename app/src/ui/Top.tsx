@@ -18,6 +18,7 @@ import { LimitsPanel } from './Limits.tsx';
 import { LabPaceControls } from './Pace.tsx';
 import { CoordinatorSeat, FactFields, ReviewerSeats, SeatFields } from './SeatForm.tsx';
 import type { Facts } from './SeatForm.tsx';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /** What the top bar shows for a started lab. */
 export interface TopLab {
@@ -291,6 +292,7 @@ function AddAgent(props: {
   const option = ready.find((harness) => harness.name === seat.harness);
   const probing = ready.some((harness) => harness.probing);
   const { api, onChange } = props;
+  const readOnly = useReadOnly();
 
   // While Verifold asks a harness what it offers, the list is read again until the answer is there.
   useEffect(() => {
@@ -299,7 +301,8 @@ function AddAgent(props: {
     return () => clearTimeout(timer);
   }, [probing, props.harnesses, onChange]);
 
-  if (!option) return null;
+  // A lab that is open to read adds no agent.
+  if (!option || readOnly) return null;
   // A lab that Verifold serves again has not asked the harnesses yet. It asks when the person opens the form.
   const ask = (open: boolean): void => {
     if (open && ready.some((harness) => harness.offer === null && !harness.probing)) {
@@ -371,11 +374,14 @@ function InviteAgent(props: {
   readonly api: Api;
   readonly onInvited: (invitation: Invitation) => void;
   readonly onChange: () => void;
-}): ReactElement {
+}): ReactElement | null {
   const [name, setName] = useState('');
   const [facts, setFacts] = useState<Facts>(NO_FACTS);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A lab that is open to read invites no agent.
+  const readOnly = useReadOnly();
+  if (readOnly) return null;
   const invite = (): void => {
     setBusy(true);
     setError(null);
@@ -448,6 +454,17 @@ export function TimePanel(props: {
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { lab } = props;
+  const readOnly = useReadOnly();
+  // A lab that is open to read takes no more time and no stop, so the panel says what stands and no more.
+  if (readOnly) {
+    return (
+      <div className="f-panel timebox">
+        <p>{endLine(lab, props.now)}</p>
+        <LimitsPanel lab={lab} api={props.api} onChange={props.onChange} />
+        <LabPaceControls lab={lab} api={props.api} onChange={props.onChange} />
+      </div>
+    );
+  }
 
   const setTime = (minutes: number): void => {
     setError(null);

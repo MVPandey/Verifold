@@ -30,6 +30,7 @@ import {
   waitingProposal,
   yourVote,
 } from '../model/votes.ts';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /** The person's moves on a post's votes and badges. Each one ends when the server took it. */
 export interface MarkActions {
@@ -78,7 +79,10 @@ export function Votes(props: {
   readonly agents: readonly AgentView[];
   readonly actions?: MarkActions | undefined;
 }): ReactElement | null {
-  const { item, agents, actions } = props;
+  const { item, agents } = props;
+  // A lab that is open to read takes no vote and no badge, so the counts and the list show and nothing can be pressed.
+  const readOnly = useReadOnly();
+  const actions = readOnly ? undefined : props.actions;
   const { post } = item;
   const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState<Asking | null>(null);
@@ -339,7 +343,10 @@ export function Proposal(props: {
   readonly actions?: MarkActions | undefined;
   readonly run: (move: Promise<void>) => void;
 }): ReactElement {
-  const { item, line, actions } = props;
+  const { item, line } = props;
+  // A lab that is open to read takes no badge, so the proposal shows and nothing can be pressed.
+  const readOnly = useReadOnly();
+  const actions = readOnly ? undefined : props.actions;
   const [reason, setReason] = useState('');
   const proposer = line.given[0];
   const second = (event: FormEvent): void => {

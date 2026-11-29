@@ -13,6 +13,7 @@ import {
   labCapLine,
   nextTime,
 } from '../model/pace.ts';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /** Run one call of the person's pace, then read the lab again. A refusal shows its reason. */
 function useSend(onChange: () => void): {
@@ -56,7 +57,9 @@ export function SeatPaceControls(props: {
   const [limit, setLimit] = useState('');
   const { error, busy, send } = useSend(props.onChange);
   const id = useId();
-  if (view.desk || view.agent.harness === GUEST) return null;
+  // A lab that is open to read takes no move of pace.
+  const readOnly = useReadOnly();
+  if (view.desk || view.agent.harness === GUEST || readOnly) return null;
   const at = until.trim() ? nextTime(until, props.now) : null;
   const tokensPerHour = wholeField(limit, MAX_TOKENS_PER_HOUR);
   const own = view.cap && !view.cap.share ? view.cap : null;
@@ -160,6 +163,15 @@ export function LabPaceControls(props: {
   const plain = share.replace(/[\s,_]/g, '');
   const shareValue = /^\d+$/.test(plain) ? Number(plain) : undefined;
   const shareOk = shareValue !== undefined && shareValue <= MAX_TOKENS_PER_HOUR;
+  const readOnly = useReadOnly();
+  // A lab that is open to read takes no new limit, so the panel says what stands and no more.
+  if (readOnly) {
+    return (
+      <div className="limits">
+        <p>{labCapLine(lab.lab_cap)}</p>
+      </div>
+    );
+  }
   return (
     <div className="limits">
       <p>{labCapLine(lab.lab_cap)}</p>

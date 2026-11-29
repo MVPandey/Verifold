@@ -561,6 +561,19 @@ details[open] > summary .opened {
   font-size: 14px;
 }
 
+/* The line of a lab that is open to read, at the top of every page. */
+.read-only {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  padding: 10px 32px;
+  background: var(--raise);
+  border-bottom: 1px solid var(--line2);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 14px;
+}
+
 /* The manifold: faint, slow, behind the seat only. */
 .f-manifold {
   position: absolute;

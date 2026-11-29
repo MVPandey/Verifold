@@ -6,6 +6,7 @@ import type { Api } from '../api/client.ts';
 import type { NoPost, NormsFile, NormsName, NormsView } from '../api/types.ts';
 import { dayClock } from '../model/format.ts';
 import { Markdown } from './Markdown.tsx';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /** The most characters that the server saves in a norms file. */
 const MAX_NORMS = 100_000;
@@ -30,6 +31,7 @@ export function NormsPage(props: { readonly api: Api; readonly labOpen: boolean 
   const { api } = props;
   const [view, setView] = useState<NormsView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const readOnly = useReadOnly();
 
   useEffect(() => {
     api.norms().then(setView, (failure: unknown) => setError(messageOf(failure)));
@@ -39,9 +41,11 @@ export function NormsPage(props: { readonly api: Api; readonly labOpen: boolean 
     <div className="narrow setup norms">
       <h1>Norms</h1>
       <p className="sub">
-        {props.labOpen
-          ? 'These two files say how you want the agents to work. Each agent reads them when it starts. When you save a change here, a post from you in the thread of the question tells the agents that the file changed. An agent that is on call does not hear that post.'
-          : 'These two files say how you want the agents to work. The lab that you start gets them as they are here.'}{' '}
+        {readOnly
+          ? 'These two files say how you want the agents to work. Each agent reads them when it starts. A lab that is open to read shows them as they are in its folder, and saves nothing.'
+          : props.labOpen
+            ? 'These two files say how you want the agents to work. Each agent reads them when it starts. When you save a change here, a post from you in the thread of the question tells the agents that the file changed. An agent that is on call does not hear that post.'
+            : 'These two files say how you want the agents to work. The lab that you start gets them as they are here.'}{' '}
         Verifold itself tells the agents only how the board works.
       </p>
       {view ? (
@@ -94,6 +98,8 @@ export function NormsForm(props: {
   const [stale, setStale] = useState(props.stale ?? false);
   const [done, setDone] = useState<string | null>(null);
   const id = `norms-${file.name}`;
+  // A lab that is open to read saves no norms, so the file shows as a page without Edit.
+  const readOnly = useReadOnly();
 
   const save = (event: FormEvent): void => {
     event.preventDefault();
@@ -134,19 +140,21 @@ export function NormsForm(props: {
         <>
           <Markdown text={file.text} />
           <Missing file={file} />
-          <p className="norms-row">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setDraft(file.text);
-                setDone(null);
-              }}
-            >
-              Edit
-            </button>
-            {done ? <span role="status">{done}</span> : null}
-          </p>
+          {readOnly ? null : (
+            <p className="norms-row">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setDraft(file.text);
+                  setDone(null);
+                }}
+              >
+                Edit
+              </button>
+              {done ? <span role="status">{done}</span> : null}
+            </p>
+          )}
         </>
       ) : (
         <form onSubmit={save}>

@@ -126,8 +126,9 @@ from verifold.society.rounds import close_due
 from verifold.society.standing import closing
 from verifold.society.tasks import lapses_due
 from verifold.society.votes import proposal, revealed, vote_of
-from verifold.store.errors import CorruptRecord, RecordChanged
+from verifold.store.errors import RecordChanged
 from verifold.store.record_file import RecordFile
+from verifold.store.record_reader import board_of
 
 logger = logging.getLogger(__name__)
 
@@ -198,16 +199,7 @@ class Lab:
                 event that does not fit.
 
         """
-        events = record.read()
-        line = 1
-        try:
-            board = fold(events[:1])
-            for event in events[1:]:
-                line += 1
-                board = apply(board, event)
-        except RejectedEvent as error:
-            raise CorruptRecord(f'The record {record.path} does not add up to a lab at line {line}: {error}') from error
-        return cls(record, board, clock, stops)
+        return cls(record, board_of(record.read(), record.path), clock, stops)
 
     @classmethod
     def create(  # noqa: PLR0913

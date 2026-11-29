@@ -4,13 +4,12 @@ import asyncio
 import re
 import secrets
 import socket
-from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager, suppress
+from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import override
 from urllib.parse import urlsplit
 
 import psutil
@@ -29,13 +28,11 @@ from verifold.protocol.app import (
     InviteRequest,
     NoPost,
     NormsChange,
-    NormsFile,
     NormsName,
     NormsView,
     Offer,
     SeatChange,
     SettingsChange,
-    SettingsFileView,
     SettingsView,
     SetupView,
     StartRequest,
@@ -43,7 +40,6 @@ from verifold.protocol.app import (
 from verifold.protocol.events import TurnSummary
 from verifold.protocol.ids import PERSON, AgentId, PostId
 from verifold.protocol.join import FileText, PostRequest
-from verifold.protocol.measures import MAX_PAGE_BYTES
 from verifold.protocol.moves import AddSeat
 from verifold.protocol.posts import FileEvidence
 from verifold.protocol.record import Record
@@ -65,19 +61,21 @@ from verifold.runner.folders import LAB_FOLDER, agent_folder, open_folder, real_
 from verifold.runner.git import GitError
 from verifold.runner.jobs import JOB_GRACE, Sweep, keep_jobs, sweep
 from verifold.runner.messages import invitation, start_message
-from verifold.runner.objects import READ_SECONDS, Missing, PinnedCommit, Running, TooLarge, file_bytes
 from verifold.runner.permissions import Refusals
 from verifold.runner.reruns import CleanCopies, keep_copies
 from verifold.runner.session import Place, SessionOptions, offer_of
 from verifold.runner.snapshots import pin
 from verifold.server.activity import Activity
-from verifold.server.app_api import app_api, new_person_token
-from verifold.server.errors import EvidenceRejected, LabExists, NoLab, SetupRejected
+from verifold.server.app_api import app_api
+from verifold.server.errors import LabExists, NoLab, SetupRejected
 from verifold.server.join import Members, join_server, token_digest
 from verifold.server.lab import Build, Lab, Stops
 from verifold.server.member import Member
+from verifold.server.pinned import PinnedFiles
+from verifold.server.project_files import norms_file, settings_view, shown
+from verifold.server.read_api import new_person_token
 from verifold.server.timekeeper import keep_claims, keep_rounds, keep_time
-from verifold.server.web import WEB_FOLDER, web_app
+from verifold.server.web import WEB_FOLDER, WebServer, bound_port, closed, web_app
 from verifold.society.attention import update
 from verifold.society.board import Board
 from verifold.society.errors import NotFound, SocietyError
@@ -88,22 +86,15 @@ from verifold.society.turns import before
 from verifold.store.errors import (
     GuestsInvalid,
     NormsChanged,
-    NormsUnreadable,
     RecordChanged,
     SettingsInvalid,
     StoreError,
 )
 from verifold.store.guests_file import GUESTS_FILE, Guests, drop_guest, keep_guest, read_guests
-from verifold.store.norms_file import (
-    DEFAULTS,
-    missing_lines,
-    read_norms,
-    revision,
-    write_missing_norms,
-    write_norms,
-)
+from verifold.store.norms_file import DEFAULTS, read_norms, revision, write_missing_norms, write_norms
 from verifold.store.record_file import RecordFile
-from verifold.store.server_file import running_server, server_file
+from verifold.store.record_reader import RECORD_FILE
+from verifold.store.server_file import SERVER_FILE, running_server, server_file
 from verifold.store.settings_file import (
     SettingsValues,
     change_setting,
@@ -115,12 +106,6 @@ from verifold.store.settings_file import (
     settings_path,
 )
 
-SERVER_FILE = 'server.json'
-"""The file in the lab folder that names the process serving the lab."""
-
-SERVER_GRACE = 10.0
-"""Seconds that the web server gets to close its connections after the agents stop, before Verifold cancels it."""
-
 PROBE_TIMEOUT = 60.0
 """Seconds that a harness gets to tell the setup screen what it offers. A first run can download its adapter."""
 
@@ -131,10 +116,6 @@ NORMS_TEMPLATE = DEFAULTS['LAB.md']
 """The norms that a new lab starts with. The person edits the copy in the lab's folder."""
 WRITING_TEMPLATE = DEFAULTS['WRITING.md']
 """How the lab writes its answer for the person. A lab folder gets a copy, which the person can change."""
-MAX_FILE_BYTES = 1_000_000
-"""The largest file that the app shows as text."""
-FILE_READS_AT_ONCE = 4
-"""How many files the app reads at the same time. The others wait, so slow reads cannot use up the server's threads."""
 NORMS_CHANGED = {
     'LAB.md': "The person changed the lab's norms. {path} holds them.",
     'WRITING.md': 'The person changed how the lab writes its answer. {path} holds the text.',
@@ -184,17 +165,6 @@ class LabStop(Record):
     sweep: Sweep
 
 
-class WebServer(uvicorn.Server):
-    """A uvicorn server that leaves the stop signals to Verifold, which stops the agents before the server."""
-
-    @override
-    @contextmanager
-    def capture_signals(self) -> Generator[None]:
-        # uvicorn's own handler closes the server on Ctrl+C and then waits for the agents' board connections. Those
-        # stay open until the agents stop, and the agents would stop only after the server.
-        yield
-
-
 class Host:
     """The folder's lab, once the person starts it or the server resumes it, and the agents that work in it."""
 
@@ -210,9 +180,8 @@ class Host:
         self._project = project
         self._copies = CleanCopies(project)
         """Gives the clean copies for reruns, each verified against the pinned commit at every take."""
-        self._reads = Running()
-        """The Git processes that read a pinned file for the app now."""
-        self._free_reads = asyncio.Semaphore(FILE_READS_AT_ONCE)
+        self._files = PinnedFiles(project)
+        """Reads the files that posts pin, for the app and for the pages of the dashboard."""
         self._desktop = True
         self._record = record
         self._catalog = catalog
@@ -313,27 +282,7 @@ class Host:
 
     def settings(self) -> SettingsView:
         """Return the person's settings files, and the copy that the folder's lab follows."""
-        paths = {level: settings_path(level, self._project) for level in SettingsLevel}
-        # Each file is read once, so that its values, its revision, and what it adds up to agree.
-        read = {level: read_settings_file(path, level) for level, path in paths.items()}
-        values = {level: data for level, (data, _) in read.items()}
-
-        def view(level: SettingsLevel, adds_up: Mapping[SettingsLevel, SettingsValues]) -> SettingsFileView:
-            data, revision = read[level]
-            total = settings_of(adds_up)
-            return SettingsFileView(
-                path=_shown(paths[level]),
-                values=data,
-                revision=revision,
-                settings=total.lab_settings(),
-                defaults=total.setup,
-            )
-
-        return SettingsView(
-            all_projects=view(SettingsLevel.ALL, {SettingsLevel.ALL: values[SettingsLevel.ALL]}),
-            project=view(SettingsLevel.PROJECT, values),
-            lab=self._lab.board.settings if self._lab else None,
-        )
+        return settings_view(self._project, self._lab.board.settings if self._lab else None)
 
     def stop_reads(self) -> None:
         """
@@ -343,7 +292,7 @@ class Host:
         an export fail, and so does a read for the app.
         """
         self._copies.stop()
-        self._reads.stop()
+        self._files.stop()
 
     async def file_text(self, post_id: PostId, path: str) -> FileText:
         """
@@ -362,22 +311,7 @@ class Host:
         """
         if self._lab is None:
             raise NoLab('This folder has no lab yet. Start one from the setup screen.')
-        entry = self._lab.board.post(post_id)
-        file = next((item for item in entry.post.evidence if item.path == path), None) if entry else None
-        if entry is None or file is None:
-            raise NotFound(f'Post {post_id} names no file {path}.')
-        try:
-            data = await self._pinned_bytes(entry.post.author, file, MAX_FILE_BYTES)
-        except TooLarge as error:
-            raise NotFound(f'{path} is larger than {MAX_FILE_BYTES:,} bytes, so the app does not show it.') from error
-        except Missing as error:
-            raise NotFound(f'{path} is not in the folder of {entry.post.author} at {file.commit[:8]}.') from error
-        except (GitError, OSError, ValueError) as error:
-            raise NotFound(f'The app does not show {path} at {file.commit[:8]}: {error}') from error
-        try:
-            return FileText(path=file.path, commit=file.commit, text=data.decode())
-        except UnicodeDecodeError as error:
-            raise NotFound(f'{path} is not a text file.') from error
+        return await self._files.file_text(self._lab.board, post_id, path)
 
     async def page_bytes(self, author: AgentId, page: FileEvidence) -> bytes:
         """
@@ -387,24 +321,7 @@ class Host:
             EvidenceRejected: The page has more than `MAX_PAGE_BYTES` bytes, or Verifold does not read it.
 
         """
-        try:
-            return await self._pinned_bytes(author, page, MAX_PAGE_BYTES)
-        except TooLarge as error:
-            raise EvidenceRejected(f'The board takes a page of {MAX_PAGE_BYTES:,} bytes at most. {error}') from error
-        except (Missing, GitError, OSError, ValueError) as error:
-            raise EvidenceRejected(f'Verifold could not read {page.path} at {page.commit[:8]}: {error}') from error
-
-    async def _pinned_bytes(self, author: AgentId, file: FileEvidence, limit: int) -> bytes:
-        # The commit, its folders, and the file as Git objects, each checked against its ID.
-        pinned = PinnedCommit(
-            project=self._project.resolve(),
-            author=author,
-            commit=file.commit,
-            seconds=READ_SECONDS,
-            running=self._reads,
-        )
-        async with self._free_reads:
-            return await asyncio.to_thread(file_bytes, pinned, file.path, limit)
+        return await self._files.page_bytes(author, page)
 
     async def open_folder(self, agent_id: AgentId | None = None) -> FolderView:
         """
@@ -440,27 +357,10 @@ class Host:
         Before a lab starts, a file that the folder lacks shows Verifold's default, which the new lab gets. Each
         file is read by itself: one that Verifold can't read shows its own error, and the other stays as it is.
         """
-        return NormsView(files=tuple(self._norms_file(name) for name in NORMS_NAMES), told=told, no_post=no_post)
-
-    def _norms_file(self, name: NormsName) -> NormsFile:
-        folder = self._project / LAB_FOLDER
-        path = _shown(folder / name)
-        try:
-            read = read_norms(folder, name)
-        except NormsUnreadable as error:
-            return NormsFile(name=name, path=path, error=str(error))
-        now = revision(read.text)
-        mine = self._norms_saved.get(name)
-        return NormsFile(
-            name=name,
-            path=path,
-            text=read.text,
-            saved=read.saved,
-            revision=now,
-            changed_at=read.changed_at,
-            # Without a save from the page in this process, nothing says who wrote the file.
-            changed_by=None if mine is None or not read.saved else 'page' if mine == now else 'outside',
-            missing=missing_lines(name, read.text),
+        return NormsView(
+            files=tuple(norms_file(self._project, name, self._norms_saved.get(name)) for name in NORMS_NAMES),
+            told=told,
+            no_post=no_post,
         )
 
     async def change_norms(self, change: NormsChange) -> NormsView:
@@ -487,7 +387,7 @@ class Host:
         folder = self._project / LAB_FOLDER
         read = read_norms(folder, change.name)
         if revision(read.text) != change.revision:
-            raise NormsChanged(f'{_shown(folder / change.name)} changed since you opened it. This is its new text.')
+            raise NormsChanged(f'{shown(folder / change.name)} changed since you opened it. This is its new text.')
         if read.saved and read.text == change.text:
             return self.norms(no_post='same')
         write_norms(folder, change.name, change.text)
@@ -557,7 +457,7 @@ class Host:
         return SetupView(
             defaults=defaults,
             defaults_from=source,
-            folder=_shown(self._project),
+            folder=shown(self._project),
             harnesses=tuple(
                 HarnessOption(
                     name=entry.name,
@@ -582,7 +482,7 @@ class Host:
         except SettingsInvalid:
             return SetupDefaults(), None
         holder = next((level for level in (SettingsLevel.PROJECT, SettingsLevel.ALL) if 'setup' in values[level]), None)
-        return defaults, None if holder is None else _shown(paths[holder])
+        return defaults, None if holder is None else shown(paths[holder])
 
     async def start(self, request: StartRequest) -> None:
         """
@@ -1187,7 +1087,7 @@ async def serve(
         )
     # The built-in adapters' npm project, which holds nothing, so that npm reads nothing from the project.
     NPX_PROJECT.mkdir(parents=True, exist_ok=True)
-    with RecordFile(project / LAB_FOLDER / 'record.jsonl') as record, server_file(project / LAB_FOLDER / SERVER_FILE):
+    with RecordFile(project / LAB_FOLDER / RECORD_FILE) as record, server_file(project / LAB_FOLDER / SERVER_FILE):
         events = record.read()
         if events and start:
             raise LabExists('This folder has a lab already. Run `verifold` here to resume it.')
@@ -1216,7 +1116,7 @@ async def serve(
         )
         serving = asyncio.create_task(server.serve())
         try:
-            port = await _bound_port(server)
+            port = await bound_port(server)
             settings = LoopSettings(
                 mcp_url=f'http://127.0.0.1:{port}/mcp',
                 turn_timeout=options.turn_timeout,
@@ -1244,7 +1144,7 @@ async def serve(
                     hooks.swept(await asyncio.to_thread(sweep, project))
             finally:
                 server.should_exit = True
-                await _closed(serving)
+                await closed(serving)
 
 
 async def _measured(disk: DiskMeter) -> None:
@@ -1280,7 +1180,7 @@ def stop_lab(project: Path) -> LabStop:
     server = running_server(project / LAB_FOLDER / SERVER_FILE)
     if server:
         _end(server)
-    record = project / LAB_FOLDER / 'record.jsonl'
+    record = project / LAB_FOLDER / RECORD_FILE
     if not record.exists():
         return LabStop(server=server.pid if server else None, sweep=Sweep())
     with RecordFile(record):
@@ -1296,14 +1196,6 @@ def _end(server: psutil.Process) -> None:
         except psutil.TimeoutExpired:
             server.kill()
             server.wait(JOB_GRACE)
-
-
-async def _closed(serving: asyncio.Task[None]) -> None:
-    # uvicorn waits for its open connections, such as the event stream of an app tab that stays open.
-    await asyncio.wait({serving}, timeout=SERVER_GRACE)
-    serving.cancel()
-    with suppress(asyncio.CancelledError):
-        await serving
 
 
 def _kept(path: Path) -> Guests:
@@ -1445,15 +1337,3 @@ def _holds(values: SettingsValues, key: str) -> bool:
             return False
         found = found[part]
     return True
-
-
-def _shown(path: Path) -> str:
-    # The home folder shows as ~, the way that people write paths.
-    home = Path.home()
-    return f'~/{path.relative_to(home)}' if path.is_relative_to(home) else str(path)
-
-
-async def _bound_port(server: uvicorn.Server) -> int:
-    while not server.started:
-        await asyncio.sleep(0.01)
-    return server.servers[0].sockets[0].getsockname()[1]
