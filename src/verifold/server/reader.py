@@ -55,7 +55,7 @@ from verifold.protocol.join import FileText
 from verifold.protocol.usage import DiskUse
 from verifold.runner.folders import LAB_FOLDER
 from verifold.runner.git import own_repository
-from verifold.server.errors import TempInLab
+from verifold.server.errors import TempInLab, TempUnusable
 from verifold.server.pinned import PinnedFiles
 from verifold.server.project_files import norms_file, settings_view, shown
 from verifold.server.read_api import Seen, authorize, new_person_token, read_routes, refusals
@@ -230,6 +230,7 @@ async def serve_to_read(
         NoRecord: The folder has no lab: no record, or a record with no whole event.
         CorruptRecord: A whole line of the record is not a valid event, or the events do not add up to a lab.
         TempInLab: The temporary folder for the server's Git directory is inside the lab's folder.
+        TempUnusable: The server cannot make a folder in the temporary folder, such as one that does not exist.
 
     """
     record = project / LAB_FOLDER / RECORD_FILE
@@ -244,7 +245,14 @@ async def serve_to_read(
             f"The temporary folder {root} is in this lab's folder, and `verifold read` writes nothing there. Set "
             'TMPDIR to a folder outside the lab, and run it again.'
         )
-    with tempfile.TemporaryDirectory(prefix='verifold-read-', dir=root) as temporary:
+    try:
+        held = tempfile.TemporaryDirectory(prefix='verifold-read-', dir=root)
+    except OSError as error:
+        raise TempUnusable(
+            f'`verifold read` cannot make its Git directory in the temporary folder {root}: '
+            f'{error.strerror or error}. Set TMPDIR to a folder outside the lab where you can write, and run it again.'
+        ) from error
+    with held as temporary:
         files = PinnedFiles(project, git_dir=own_repository(Path(temporary)))
         token = new_person_token()
         app = read_app(LabReader(project, ReadLab(board, clock), files), token, opened, web)

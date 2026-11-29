@@ -59,3 +59,7 @@ class MapRejected(ServerError):
 
 class TempInLab(ServerError):
     """The temporary folder, where `verifold read` keeps a Git directory, is inside the lab's folder."""
+
+
+class TempUnusable(ServerError):
+    """`verifold read` cannot make its Git directory in the temporary folder, such as one that does not exist."""
