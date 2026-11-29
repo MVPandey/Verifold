@@ -46,10 +46,12 @@ from verifold.protocol.deliverables import FINDINGS_RECORD
 from verifold.protocol.events import (
     AgentJoined,
     AgentNamed,
+    DeskSet,
     Event,
     Posted,
     RerunRequested,
     SettingsSet,
+    ThreadOpened,
     TimeRanOut,
     TurnEnded,
     TurnStarted,
@@ -2520,6 +2522,73 @@ async def test_the_desk_starts_at_the_persons_first_post_in_the_desk_chat_and_an
     assert "agent-2) holds the lab's desk seat" in prompts_of(log, 'agent-1')[0]
     # The other agents do not hear the person's words to the desk.
     assert len(prompts_of(log, 'agent-1')) == 2
+
+
+async def test_the_caller_hears_a_new_labs_start_before_the_record_holds_it_and_a_resumed_lab_not_at_all(
+    project: Path,
+) -> None:
+    heard: list[int] = []
+
+    async def served(start: StartRequest | None) -> None:
+        ready: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        hooks = ServeHooks(starting=lambda: heard.append(len(record(project))), ready=ready.set_result)
+        running = asyncio.create_task(serve(project, start, catalog=CATALOG, hooks=hooks))
+        async with asyncio.timeout(20):
+            await ready
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    await served(ONE_AGENT)
+    await served(None)
+
+    # `verifold run` prints the seats then, so the person reads them before any agent joins.
+    assert heard == [0]
+
+
+async def test_a_new_lab_records_one_desk_in_the_step_of_its_join(project: Path) -> None:
+    # The seats as the setup screen and `verifold run` send them: the seats of the work, then the desk.
+    start = StartRequest(
+        question='Does it hold?', agents=(AgentChoice(harness='fake', count=2), AgentChoice(harness='fake', desk=True))
+    )
+    async with serving(project, start):
+        await until(lambda: len(posts(project)) == 2)
+
+    kept = record(project)
+    (desk,) = (event for event in kept if isinstance(event, DeskSet))
+    # The event before is the desk's join, and the one after opens the desk chat.
+    joined, chat = kept[kept.index(desk) - 1], kept[kept.index(desk) + 1]
+    assert isinstance(joined, AgentJoined)
+    assert isinstance(chat, ThreadOpened)
+    assert (desk.agent, joined.agent.id, chat.thread.desk) == ('agent-3', 'agent-3', True)
+    assert fold(kept).desk == 'agent-3'
+
+
+async def test_a_lab_without_a_desk_resumes_without_one_and_the_person_adds_its_desk_to_it(
+    project: Path, log: Path
+) -> None:
+    def modes() -> list[dict[str, str]]:
+        return [call for call in calls(log) if call['event'] == 'mode']
+
+    # A lab from before every lab had a desk.
+    async with serving(project, ONE_AGENT):
+        await until(lambda: len(posts(project)) == 1)
+    async with serving(project) as client:
+        await until(lambda: len(modes()) == 2)
+        resumed = record(project)
+        before = DeskView.model_validate((await client.get('/desk')).json())
+        added = await client.post('/agents', json={'harness': 'fake', 'desk': True})
+        after = DeskView.model_validate((await client.get('/desk')).json())
+
+    # Verifold seats no desk of its own in the lab: the record has its one agent and no desk until the person adds one.
+    assert [event.agent.id for event in resumed if isinstance(event, AgentJoined)] == ['agent-1']
+    assert not any(isinstance(event, DeskSet) for event in resumed)
+    assert (before.desk, before.thread) == (None, None)
+    # The form that adds an agent seats the desk, and its chat opens in the same step.
+    assert added.status_code == 200
+    assert after.desk == 'agent-2'
+    assert after.thread is not None
+    assert after.thread.thread.desk
 
 
 async def test_an_invitation_takes_no_desk(project: Path) -> None:

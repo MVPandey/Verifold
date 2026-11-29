@@ -76,16 +76,18 @@ def main(argv: Sequence[str] | None = None) -> None:
         _folder(args.agent, open_it=not args.no_browser)
         return
     try:
-        start, catalog = _start(args) if args.command == 'run' else (None, CATALOG)
+        start, plan = _start(args) if args.command == 'run' else (None, ())
     except (ValidationError, SettingsInvalid, SetupRejected) as error:
         sys.exit(f'verifold: {error}')
     _say(f'Serving Verifold for {Path.cwd()}. Its record is .verifold/record.jsonl. Press Ctrl+C to stop.')
     try:
         links: list[str] = []
-        plan = _plan(start, catalog) if start else ()
-        announce = partial(_announce, links, open_browser=not args.no_browser, plan=plan)
+        announce = partial(_announce, links, open_browser=not args.no_browser)
         options = ServeOptions(desktop=not args.no_browser)
-        serving = serve(Path.cwd(), start, options=options, hooks=ServeHooks(ready=announce, swept=_report))
+        # The plan shows after the checks of the folder, so that it never comes before an error about the folder, and
+        # before the agents join, so that the person reads which seats start, and which one is the desk, first.
+        hooks = ServeHooks(starting=partial(_say_each, plan), ready=announce, swept=_report)
+        serving = serve(Path.cwd(), start, options=options, hooks=hooks)
         asyncio.run(_until_stopped(serving, partial(_open_again, links, open_browser=not args.no_browser)))
     except KeyboardInterrupt:
         pass  # Ctrl+C came before the event loop took over the signal.
@@ -104,19 +106,18 @@ def _reported(error: BaseException) -> BaseException:
     return error
 
 
-def _start(args: argparse.Namespace) -> tuple[StartRequest, Mapping[str, HarnessEntry]]:
+def _start(args: argparse.Namespace) -> tuple[StartRequest, tuple[str, ...]]:
     """
-    Return what `verifold run` starts: the command line's choices, and the saved choices for new labs for the rest.
+    Return what `verifold run` starts and the lines that say it: the command line's choices, then the saved ones.
 
-    The harnesses that the lab can start come with it, the person's own entries among them.
-
-    `verifold run` starts at once, without showing the saved choices, and a project's file can come from someone else.
+    The saved choices for new labs fill in what the command line leaves out. `verifold run` starts at once, without
+    showing the saved choices, and a project's file can come from someone else.
     So a project's file can make the lab stricter, not looser: it can turn auto mode off, shorten the time limit,
     lower the budget, the disk limit, and the coordinator's tokens per hour, leave the record of findings out, and
     each of its seats gives only a harness,
     a count, a model, and an effort. Its modes, roles, families, coordinator, powers, on-call marks, and desk are not
     used, and neither is its number of reviewer seats, and the command says so.
-    Under `--ask-me`, no saved agent gets a mode.
+    Under `--ask-me`, no saved agent gets a mode. When no seat that starts is the desk, `_with_desk` adds one.
 
     Raises:
         SetupRejected: No harness that Verifold knows is on this computer.
@@ -130,11 +131,13 @@ def _start(args: argparse.Namespace) -> tuple[StartRequest, Mapping[str, Harness
     own = settings_path(SettingsLevel.PROJECT, project).resolve() == settings_path(SettingsLevel.ALL, project).resolve()
     catalog = catalog_with(files.harnesses)
     if args.agent:
-        agents = tuple(_agent(value) for value in args.agent)
+        seats = tuple(_agent(value) for value in args.agent)
     else:
         saved = values[SettingsLevel.PROJECT].get('setup')
         from_project = not own and isinstance(saved, dict) and 'agents' in saved
-        agents = _saved_agents(here, catalog, drop_modes=args.ask_me, from_project=from_project)
+        seats = _saved_agents(here, catalog, drop_modes=args.ask_me, from_project=from_project)
+    # The person's own saved desk is in the file for all projects: a project's file seats no desk.
+    agents, desk = _with_desk(seats, everywhere, catalog, drop_modes=args.ask_me)
     shorter = _lower(everywhere.minutes, here.minutes)
     tokens = _lower(everywhere.budget_tokens, here.budget_tokens)
     dollars = _lower(everywhere.budget_dollars, here.budget_dollars)
@@ -167,7 +170,36 @@ def _start(args: argparse.Namespace) -> tuple[StartRequest, Mapping[str, Harness
         # A grant of spare seats is the person's own word for this lab, from the command line only.
         spare_seats=_spare_seats(args.spare_seats, args.spare_seat or (), catalog),
     )
-    return start, catalog
+    return start, _plan(start, catalog, desk)
+
+
+def _with_desk(
+    seats: tuple[AgentChoice, ...], mine: SetupDefaults, catalog: Mapping[str, HarnessEntry], *, drop_modes: bool
+) -> tuple[tuple[AgentChoice, ...], str]:
+    """
+    Return the seats that `verifold run` starts, with a desk when none of them is the desk, and the line that says so.
+
+    A seat that the person marked is the desk, and nothing is added. Otherwise the desk is the desk of the person's
+    saved choices `mine`, when this computer has its harness, and else a seat of the first seat's harness with that
+    harness's own default model, effort, and mode, so that Verifold picks no model. Under `--ask-me` it gets no mode.
+    A lab that starts `MAX_AGENTS` agents has no room for a desk, so it starts without one, and the line says so.
+    """
+    marked = next((choice for choice in seats if choice.desk), None)
+    if marked:
+        return seats, f'{DESK_MARKED.format(seat=_desk_words(marked))} {DESK_IS}'
+    if sum(choice.count for choice in seats) >= MAX_AGENTS:
+        return seats, NO_ROOM_FOR_DESK.format(most=MAX_AGENTS)
+    kept = next((choice for choice in mine.agents or () if choice.desk and _on_computer(choice, catalog)), None)
+    if kept:
+        desk, added = (kept.model_copy(update={'mode': None}) if drop_modes else kept), DESK_SAVED
+    else:
+        desk, added = AgentChoice(harness=seats[0].harness, desk=True), DESK_FIRST
+    return (*seats, desk), f'{added.format(seat=_desk_words(desk))} {DESK_IS} {DESK_CHOICE}'
+
+
+def _on_computer(choice: AgentChoice, catalog: Mapping[str, HarnessEntry]) -> bool:
+    entry = catalog.get(choice.harness)
+    return entry is not None and available(entry)
 
 
 def _spare_seats(seats: int | None, kinds: Sequence[str], catalog: Mapping[str, HarnessEntry]) -> SeatGrant | None:
@@ -298,8 +330,7 @@ def _saved_agents(
     unused: set[str] = set()
     kept: list[AgentChoice] = []
     for choice in defaults.agents or ():
-        entry = catalog.get(choice.harness)
-        if entry is None or not available(entry):
+        if not _on_computer(choice, catalog):
             _say(f'Skipped {choice.harness} from your saved choices for new labs: it is not on this computer.')
             continue
         used = choice.model_copy(update=dropped)
@@ -314,7 +345,8 @@ def _saved_agents(
         )
     if kept:
         return tuple(kept)
-    found = tuple(AgentChoice(harness=name) for name, entry in catalog.items() if available(entry))[:MAX_AGENTS]
+    # One place stays free for the desk.
+    found = tuple(AgentChoice(harness=name) for name, entry in catalog.items() if available(entry))[: MAX_AGENTS - 1]
     if not found:
         raise SetupRejected(
             f'No harness that Verifold knows is on this computer: {", ".join(catalog)}. Install one, or add one to '
@@ -346,22 +378,45 @@ ONE_FAMILY = (
 )
 """What `verifold run` says when every seat of the lab that it starts is of one model family, as the setup does."""
 
+DESK_MARKED = 'The desk is the seat that you marked: {seat}.'
+DESK_SAVED = 'No seat is marked as the desk, so the desk comes from your saved choices for new labs: {seat}.'
+DESK_FIRST = "No seat is marked as the desk, so the desk is a seat of the first seat's harness: {seat}."
+"""How `verifold run` names the desk: the seat that the person marked, or the one that it added, and why."""
 
-def _plan(start: StartRequest, catalog: Mapping[str, HarnessEntry]) -> tuple[str, ...]:
-    # What `verifold run` starts, in words, so that the person sees the saved choices that it used. A seat has the
-    # family that the person stated, or else its harness's. A harness that the lab cannot start states none. The
-    # desk is no part of the lab's work and checks nothing, so its family does not count.
+DESK_IS = (
+    "It answers you in the desk chat and acts on your word, and it does none of the lab's work. It is one more agent, "
+    'and it takes a turn only when you write to it.'
+)
+"""What the desk is, and what it costs, after the line that names it."""
+
+DESK_CHOICE = 'To make another seat the desk, add `desk` after the comma of its `--agent`.'
+"""How the person chooses the desk, after a desk that `verifold run` added."""
+
+NO_ROOM_FOR_DESK = (
+    'The lab has no desk: its seats start {most} agents, the most that a lab has. For a desk, start fewer agents, or '
+    'add `desk` after the comma of an `--agent`.'
+)
+"""What `verifold run` says when the seats leave no room for the desk."""
+
+
+def _plan(start: StartRequest, catalog: Mapping[str, HarnessEntry], desk: str) -> tuple[str, ...]:
+    # What `verifold run` starts, in words, so that the person sees the saved choices that it used: the seats of the
+    # work, then the desk. A seat has the family that the person stated, or else its harness's. A harness that the
+    # lab cannot start states none. The desk is no part of the lab's work and checks nothing, so its family does not
+    # count.
     working = tuple(choice for choice in start.agents if not choice.desk)
     entries = tuple(catalog.get(choice.harness) for choice in working)
     families = tuple(choice.family or entry.family for choice, entry in zip(working, entries, strict=True) if entry)
     family = one_family(families) if all(entries) else None
-    return (f'Started a lab with {_started(start)}.', *((ONE_FAMILY.format(family=family),) if family else ()))
+    started = f'Starting a lab with {_started(start, working)}.'
+    return (started, desk, *((ONE_FAMILY.format(family=family),) if family else ()))
 
 
-def _started(start: StartRequest) -> str:
-    agents = ', '.join(_agent_words(choice) for choice in start.agents)
+def _started(start: StartRequest, working: tuple[AgentChoice, ...]) -> str:
+    agents = ', '.join(_agent_words(choice) for choice in working) or 'no agent but the desk'
     time = f'a time limit of {start.minutes} min' if start.minutes else 'no time limit'
-    waits = f'. {NOTHING_STARTS}' if all(choice.on_call for choice in start.agents) else ''
+    # The desk waits for the person, so it starts nothing by itself either.
+    waits = f'. {NOTHING_STARTS}' if working and all(choice.on_call for choice in working) else ''
     wanted = len(start.deliverables)
     record = ''
     if FINDINGS_RECORD in start.deliverables:
@@ -383,7 +438,19 @@ def _started(start: StartRequest) -> str:
 
 
 def _agent_words(choice: AgentChoice) -> str:
-    details = [
+    details = _details(choice)
+    agents = f'{choice.count} {choice.harness}'
+    return f'{agents} ({", ".join(details)})' if details else agents
+
+
+def _desk_words(desk: AgentChoice) -> str:
+    # The desk's line says that it is the desk, so its details leave the mark out and always name the model.
+    details = _details(desk.model_copy(update={'desk': False}))
+    return f'{desk.harness} ({", ".join(details if desk.model else ["your default model", *details])})'
+
+
+def _details(choice: AgentChoice) -> list[str]:
+    return [
         detail
         for detail in (
             choice.model,
@@ -399,8 +466,6 @@ def _agent_words(choice: AgentChoice) -> str:
         )
         if detail
     ]
-    agents = f'{choice.count} {choice.harness}'
-    return f'{agents} ({", ".join(details)})' if details else agents
 
 
 async def _until_stopped(serving: Coroutine[None, None, None], reopen: Callable[[], None] | None = None) -> None:
@@ -503,10 +568,12 @@ def _say(text: str) -> None:
         print(text, flush=True)
 
 
-def _announce(links: list[str], link: str, *, open_browser: bool, plan: tuple[str, ...] = ()) -> None:
-    # The plan shows once the server is up, so that it never comes before an error about the folder.
-    for line in plan:
+def _say_each(lines: Sequence[str]) -> None:
+    for line in lines:
         _say(line)
+
+
+def _announce(links: list[str], link: str, *, open_browser: bool) -> None:
     _say(f'Open the lab: {link}')
     if open_browser:
         webbrowser.open(link)
@@ -584,7 +651,7 @@ def _parser() -> argparse.ArgumentParser:
         '--agent',
         action='append',
         metavar='HARNESS[:MODEL[:EFFORT[:MODE]]][,FACT...]',
-        help=f'Add an agent: {", ".join(CATALOG)}, or a harness from your settings, with an optional model, effort, and mode. You can name a harness more than once. After a comma come the facts of the seat, each optional: role=TEXT, family=TEXT, coordinator, on-call, desk, acting. The desk answers you in the desk chat and acts on your word, and a lab has one desk at most. An acting seat acts in the world with a key of its own, and only it holds an allowance. Example: claude-code:opus,role=driver,coordinator. Default: your saved choices for new labs, or one agent of each harness that this computer has.',
+        help=f"Add an agent: {', '.join(CATALOG)}, or a harness from your settings, with an optional model, effort, and mode. You can name a harness more than once. After a comma come the facts of the seat, each optional: role=TEXT, family=TEXT, coordinator, on-call, desk, acting. The desk answers you in the desk chat and acts on your word, and a lab has one desk at most. An acting seat acts in the world with a key of its own, and only it holds an allowance. Example: claude-code:opus,role=driver,coordinator. Default: your saved choices for new labs, or one agent of each harness that this computer has. When no seat is the desk, the lab gets one: the desk of your saved choices for all projects, or else a seat of the first seat's harness with its default model. The command prints it before the agents start.",
     )
     run.add_argument(
         '--minutes',

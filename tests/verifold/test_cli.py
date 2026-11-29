@@ -75,6 +75,9 @@ def serves(monkeypatch: pytest.MonkeyPatch) -> list[StartRequest | None]:
         assert hooks is not None
         assert options is not None
         desktops.append(options.desktop)
+        # As the server does: a new lab's start comes before its agents join, and the link comes after.
+        if start:
+            hooks.starting()
         hooks.ready('http://127.0.0.1:1234/#token=abc')
         starts.append(start)
 
@@ -114,6 +117,7 @@ def test_run_starts_a_lab_with_the_given_agents(serves: list[StartRequest | None
                 AgentChoice(harness='claude-code', model='opus'),
                 AgentChoice(harness='codex', effort='low'),
                 AgentChoice(harness='codex', mode='plan'),
+                CLAUDE_DESK,
             ),
             deliverables=RECORD,
         )
@@ -123,7 +127,16 @@ def test_run_starts_a_lab_with_the_given_agents(serves: list[StartRequest | None
 RECORD = (FINDINGS_RECORD,)
 """The deliverables of a lab that `verifold run` starts without others: the record of findings."""
 WITH_RECORD = '; 1 deliverable: the record of findings.'
-"""How the line of what `verifold run` started ends for such a lab."""
+"""How the line of what `verifold run` starts ends for such a lab."""
+CLAUDE_DESK = AgentChoice(harness='claude-code', desk=True)
+CODEX_DESK = AgentChoice(harness='codex', desk=True)
+"""The desk that `verifold run` adds when no seat is the desk: a seat of the first seat's harness, with its defaults."""
+DESK_IS = (
+    "It answers you in the desk chat and acts on your word, and it does none of the lab's work. It is one more agent, "
+    'and it takes a turn only when you write to it.'
+)
+ADDED = f'{DESK_IS} To make another seat the desk, add `desk` after the comma of its `--agent`.'
+"""How the line about a desk that `verifold run` added ends."""
 
 
 @pytest.mark.usefixtures('project')
@@ -155,10 +168,11 @@ def test_run_takes_the_facts_of_a_seat_after_a_comma_and_a_harness_more_than_onc
                 family='anthropic',
             ),
             AgentChoice(harness='codex', on_call=True),
+            CLAUDE_DESK,
         )
     ]
     assert (
-        'Started a lab with 1 claude-code (opus, role: driver, coordinator), 1 claude-code (fable, high effort, '
+        'Starting a lab with 1 claude-code (opus, role: driver, coordinator), 1 claude-code (fable, high effort, '
         f'anthropic family, role: direction creator, on call), 1 codex (on call); auto mode; no time limit{WITH_RECORD}'
     ) in capsys.readouterr().out
 
@@ -191,13 +205,14 @@ def test_run_says_in_one_line_when_every_seat_is_of_one_model_family(
     main(['run', 'Does it hold?', *(word for agent in agents for word in ('--agent', agent))])
 
     printed = capsys.readouterr().out.splitlines()
-    started = next(index for index, line in enumerate(printed) if line.startswith('Started a lab'))
+    started = next(index for index, line in enumerate(printed) if line.startswith('Starting a lab'))
     lines = [line for line in printed if 'model family' in line]
     assert lines == ([ONE_FAMILY.format(family=family)] if family else [])
-    # The fact comes right after what the command starts, and before the link.
+    # The fact comes right after what the command starts and its desk, and before the link.
+    assert printed[started + 1].startswith(('The desk is', 'No seat is marked as the desk'))
     if family:
-        assert printed[started + 1] == lines[0]
-        assert printed[started + 2].startswith('Open the lab')
+        assert printed[started + 2] == lines[0]
+        assert printed[started + 3].startswith('Open the lab')
 
 
 @pytest.mark.usefixtures('project', 'serves')
@@ -206,7 +221,7 @@ def test_run_says_nothing_of_families_for_a_harness_that_it_does_not_know(capsys
     main(['run', 'Does it hold?', '--agent', 'claude-code', '--agent', 'nobody-knows'])
 
     printed = capsys.readouterr().out
-    assert 'Started a lab with 1 claude-code, 1 nobody-knows' in printed
+    assert 'Starting a lab with 1 claude-code, 1 nobody-knows' in printed
     assert 'model family' not in printed
 
 
@@ -218,19 +233,105 @@ def test_run_refuses_a_fact_of_a_seat_that_it_does_not_know(agent: str) -> None:
 
 
 @pytest.mark.usefixtures('project')
-def test_run_takes_a_desk_after_a_comma_and_refuses_a_second_one_or_a_desk_with_another_seat(
+def test_run_takes_a_desk_after_a_comma_adds_none_and_refuses_a_second_one_or_a_desk_with_another_seat(
     serves: list[StartRequest | None], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    main(['run', 'Does it hold?', '--agent', 'codex', '--agent', 'claude-code:opus:high,desk'])
+    main(
+        ['run', 'Does it hold?', '--agent', 'codex', '--agent', 'claude-code:opus:high,desk', '--agent', 'claude-code']
+    )
 
     assert [start.agents for start in serves if start] == [
-        (AgentChoice(harness='codex'), AgentChoice(harness='claude-code', model='opus', effort='high', desk=True))
+        (
+            AgentChoice(harness='codex'),
+            AgentChoice(harness='claude-code', model='opus', effort='high', desk=True),
+            AgentChoice(harness='claude-code'),
+        )
     ]
-    assert '1 claude-code (opus, high effort, desk)' in capsys.readouterr().out
+    printed = capsys.readouterr().out.splitlines()
+    started = printed.index(f'Starting a lab with 1 codex, 1 claude-code; auto mode; no time limit{WITH_RECORD}')
+    # The desk shows with the seats, before the link.
+    assert printed[started + 1] == f'The desk is the seat that you marked: claude-code (opus, high effort). {DESK_IS}'
+    assert printed[started + 2].startswith('Open the lab')
     with pytest.raises(SystemExit, match='A lab has one desk'):
         main(['run', 'Does it hold?', '--agent', 'codex,desk', '--agent', 'claude-code,desk'])
     with pytest.raises(SystemExit, match='holds no other seat'):
         main(['run', 'Does it hold?', '--agent', 'codex,desk,coordinator'])
+    assert len(serves) == 1
+
+
+@pytest.mark.usefixtures('project')
+@pytest.mark.parametrize(
+    ('agents', 'desk'),
+    [
+        # Without `--agent`, the lab starts one agent of each harness, and the desk is of the first of them.
+        ([], CLAUDE_DESK),
+        (['codex:mini:low:read-only,role=driver', 'claude-code'], CODEX_DESK),
+        (['claude-code:opus,coordinator'], CLAUDE_DESK),
+    ],
+)
+def test_run_adds_a_desk_of_the_first_seats_harness_with_its_defaults_and_says_so(
+    serves: list[StartRequest | None], capsys: pytest.CaptureFixture[str], agents: list[str], desk: AgentChoice
+) -> None:
+    main(['run', 'Does it hold?', *(word for agent in agents for word in ('--agent', agent))])
+
+    (start,) = (start for start in serves if start)
+    assert start.agents[-1] == desk
+    assert [choice.desk for choice in start.agents] == [False] * (len(start.agents) - 1) + [True]
+    printed = capsys.readouterr().out.splitlines()
+    started = next(index for index, line in enumerate(printed) if line.startswith('Starting a lab'))
+    assert 'desk' not in printed[started]
+    assert printed[started + 1] == (
+        "No seat is marked as the desk, so the desk is a seat of the first seat's harness: "
+        f'{desk.harness} (your default model). {ADDED}'
+    )
+
+
+def test_run_adds_the_desk_of_the_persons_saved_choices_when_this_computer_has_its_harness(
+    serves: list[StartRequest | None],
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    saved = {'harness': 'codex', 'model': 'mini', 'effort': 'low', 'mode': 'read-only', 'role': 'front', 'desk': True}
+    global_settings(project, {'setup': {'agents': [{'harness': 'claude-code'}, saved]}})
+    main(['run', 'Does it hold?', '--agent', 'claude-code:opus'])
+    main(['run', 'Does it hold?', '--agent', 'claude-code:opus', '--ask-me'])
+    printed = capsys.readouterr().out
+    installed(monkeypatch, 'claude-code')
+    main(['run', 'Does it hold?', '--agent', 'claude-code:opus'])
+    main(['run', 'Does it hold?'])
+    gone = capsys.readouterr().out
+
+    mine = AgentChoice(harness='codex', model='mini', effort='low', mode='read-only', role='front', desk=True)
+    opus = AgentChoice(harness='claude-code', model='opus')
+    assert [start.agents for start in serves if start] == [
+        (opus, mine),
+        # Under `--ask-me`, the saved desk keeps its harness's own default mode, as every saved seat does.
+        (opus, mine.model_copy(update={'mode': None})),
+        # This computer no longer has the harness of the saved desk, so the desk is of the first seat's harness.
+        (opus, CLAUDE_DESK),
+        (AgentChoice(harness='claude-code'), CLAUDE_DESK),
+    ]
+    assert (
+        'No seat is marked as the desk, so the desk comes from your saved choices for new labs: codex (mini, low '
+        f'effort, read-only mode, role: front). {ADDED}'
+    ) in printed
+    assert 'Skipped codex from your saved choices for new labs: it is not on this computer.' in gone
+    assert "the desk is a seat of the first seat's harness: claude-code (your default model)." in gone
+
+
+@pytest.mark.usefixtures('project')
+def test_run_starts_no_desk_when_the_seats_fill_the_lab_and_says_so(
+    serves: list[StartRequest | None], capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(['run', 'Does it hold?', *(['--agent', 'codex'] * 20)])
+
+    (start,) = (start for start in serves if start)
+    assert [choice.desk for choice in start.agents] == [False] * 20
+    assert (
+        'The lab has no desk: its seats start 20 agents, the most that a lab has. For a desk, start fewer agents, or '
+        'add `desk` after the comma of an `--agent`.'
+    ) in capsys.readouterr().out
 
 
 def test_a_projects_file_makes_no_seat_the_desk(
@@ -240,15 +341,17 @@ def test_a_projects_file_makes_no_seat_the_desk(
     global_settings(project, {'setup': {'agents': seats}})
     main(['run', 'Does it hold?'])
     capsys.readouterr()
-    project_settings(project, {'setup': {'agents': seats}})
+    project_settings(project, {'setup': {'agents': [{'harness': 'claude-code', 'desk': True}]}})
     main(['run', 'Does it hold?'])
     cloned = capsys.readouterr().out
 
-    # The desk acts on the person's word, so only the person's own settings seat one.
+    # The desk acts on the person's word, so only the person's own settings seat one: the project's desk seat gives
+    # only a harness, and the desk is the one of the person's own saved choices.
     mine, plain = (start.agents for start in serves if start)
     assert [choice.desk for choice in mine] == [False, True]
-    assert [choice.desk for choice in plain] == [False, False]
+    assert plain == (AgentChoice(harness='claude-code'), AgentChoice(harness='codex', model='mini', desk=True))
     assert "Did not use desk from this project's saved choices for new labs" in cloned
+    assert 'the desk comes from your saved choices for new labs: codex (mini).' in cloned
 
 
 @pytest.mark.usefixtures('project')
@@ -259,7 +362,7 @@ def test_run_starts_an_allowance_from_the_command_line_for_the_one_acting_seat(
     main(['run', 'Does it hold?', '--agent', 'codex,acting', '--agent', 'codex', '--allowance', allowance])
 
     (start,) = (start for start in serves if start)
-    assert [choice.acting for choice in start.agents] == [True, False]
+    assert [choice.acting for choice in start.agents] == [True, False, False]
     assert start.allowance == AllowanceRequest(
         purpose='Place orders, at most two a day',
         unit='USD',
@@ -289,7 +392,7 @@ def test_a_projects_file_makes_no_seat_an_acting_seat_and_holds_no_allowance(
     project_settings(project, {'allowance': {'per_action': 10}})
 
     (start,) = (start for start in serves if start)
-    assert ([choice.acting for choice in start.agents], start.allowance) == ([False], None)
+    assert ([choice.acting for choice in start.agents], start.allowance) == ([False, False], None)
     assert "Did not use acting from this project's saved choices for new labs" in cloned
     with pytest.raises(SystemExit, match='allowance'):
         main(['run', 'Does it hold?'])
@@ -328,12 +431,18 @@ def test_a_projects_file_gives_a_seat_only_its_harness_count_model_and_effort(
             mode='plan',
         ),
         AgentChoice(harness='codex', coordinator=True, on_call=True, family='other'),
+        CODEX_DESK,
     )
     # A project's file can come from someone else. A family from it would make a rerun by the same model count as
     # independent, a coordinator would read as the person's choice, and on-call seats would start nothing.
-    plain = (AgentChoice(harness='codex', model='mini', effort='low', count=2), AgentChoice(harness='codex'))
+    plain = (
+        AgentChoice(harness='codex', model='mini', effort='low', count=2),
+        AgentChoice(harness='codex'),
+        CODEX_DESK,
+    )
     assert [start.agents for start in serves if start] == [mine, plain]
     assert 'Did not use' not in own
+    # The desk waits for the person too, so it is no seat that starts by itself.
     assert 'Every seat is on call, so no agent starts until a post names one.' in own
     assert (
         "Did not use mode, role, family, coordinator, on call from this project's saved choices for new labs: "
@@ -348,7 +457,7 @@ def test_a_projects_file_without_facts_says_nothing_about_them(
     project_settings(project, {'setup': {'agents': [{'harness': 'codex', 'model': 'mini'}]}})
     main(['run', 'Does it hold?'])
 
-    assert [start.agents for start in serves if start] == [(AgentChoice(harness='codex', model='mini'),)]
+    assert [start.agents for start in serves if start] == [(AgentChoice(harness='codex', model='mini'), CODEX_DESK)]
     assert 'Did not use' not in capsys.readouterr().out
 
 
@@ -393,7 +502,7 @@ def test_run_takes_each_deliverable_as_one_sentence_and_says_how_many(
         RECORD,
     ]
     printed = capsys.readouterr().out
-    started = 'Started a lab with 1 codex; auto mode; no time limit'
+    started = 'Starting a lab with 1 codex; auto mode; no time limit'
     assert f'{started}; 3 deliverables, the record of findings among them.' in printed
     assert f'{started}; 1 deliverable.' in printed
     assert f'{started}.' in printed
@@ -474,7 +583,7 @@ def test_run_defaults_to_one_agent_of_each_harness_and_ask_me_turns_auto_mode_of
 ) -> None:
     main(['run', 'Does it hold?', '--ask-me', '--minutes', '90'])
 
-    agents = (AgentChoice(harness='claude-code'), AgentChoice(harness='codex'))
+    agents = (AgentChoice(harness='claude-code'), AgentChoice(harness='codex'), CLAUDE_DESK)
     assert serves == [
         StartRequest(question='Does it hold?', agents=agents, auto_mode=False, minutes=90, deliverables=RECORD)
     ]
@@ -492,8 +601,12 @@ def test_run_fills_in_the_saved_choices_for_new_labs_and_the_command_line_wins(
     choice = AgentChoice(harness='codex', count=2, model='mini')
     claude = AgentChoice(harness='claude-code')
     assert serves == [
-        StartRequest(question='Does it hold?', agents=(choice,), auto_mode=False, minutes=45, deliverables=RECORD),
-        StartRequest(question='Does it hold?', agents=(claude,), auto_mode=False, minutes=10, deliverables=RECORD),
+        StartRequest(
+            question='Does it hold?', agents=(choice, CODEX_DESK), auto_mode=False, minutes=45, deliverables=RECORD
+        ),
+        StartRequest(
+            question='Does it hold?', agents=(claude, CLAUDE_DESK), auto_mode=False, minutes=10, deliverables=RECORD
+        ),
     ]
 
 
@@ -509,11 +622,13 @@ def test_a_projects_saved_choices_make_run_stricter_but_never_looser(
     # The project's agent loses its mode, and the project can't turn auto mode on or drop the time limit.
     choice = AgentChoice(harness='claude-code', count=2, model='opus')
     assert serves == [
-        StartRequest(question='Does it hold?', agents=(choice,), auto_mode=False, minutes=60, deliverables=RECORD)
+        StartRequest(
+            question='Does it hold?', agents=(choice, CLAUDE_DESK), auto_mode=False, minutes=60, deliverables=RECORD
+        )
     ]
     printed = capsys.readouterr().out
-    assert f'Started a lab with 2 claude-code (opus); no auto mode; a time limit of 60 min{WITH_RECORD}' in printed
-    assert printed.index('Started a lab') < printed.index('Open the lab')
+    assert f'Starting a lab with 2 claude-code (opus); no auto mode; a time limit of 60 min{WITH_RECORD}' in printed
+    assert printed.index('Starting a lab') < printed.index('Open the lab')
 
 
 def test_run_takes_a_budget_from_the_command_line_and_a_lower_one_from_a_projects_file(
@@ -687,8 +802,8 @@ def test_saved_modes_come_only_from_the_file_for_all_projects_and_not_under_ask_
     main(['run', 'Does it hold?', '--ask-me'])
 
     assert [start.agents for start in serves if start] == [
-        (AgentChoice(harness='codex', mode='read-only'),),
-        (AgentChoice(harness='codex'),),
+        (AgentChoice(harness='codex', mode='read-only'), CODEX_DESK),
+        (AgentChoice(harness='codex'), CODEX_DESK),
     ]
     assert [start.minutes for start in serves if start] == [30, 30]
 
@@ -708,7 +823,7 @@ def test_in_the_home_folder_run_keeps_the_persons_own_saved_modes(
     main(['run', 'Does it hold?'])
 
     choice = AgentChoice(harness='codex', mode='plan')
-    assert serves == [StartRequest(question='Does it hold?', agents=(choice,), deliverables=RECORD)]
+    assert serves == [StartRequest(question='Does it hold?', agents=(choice, CODEX_DESK), deliverables=RECORD)]
 
 
 def test_run_without_saved_agents_starts_at_most_twenty_harnesses(
@@ -722,7 +837,9 @@ def test_run_without_saved_agents_starts_at_most_twenty_harnesses(
 
     started = serves[0]
     assert started is not None
-    assert [choice.harness for choice in started.agents] == [f'h{number:02}' for number in range(20)]
+    # One place stays for the desk, which is of the first harness.
+    assert [choice.harness for choice in started.agents] == [*(f'h{number:02}' for number in range(19)), 'h00']
+    assert started.agents[-1].desk
 
 
 def test_run_skips_a_saved_harness_that_this_computer_lacks(
@@ -738,7 +855,9 @@ def test_run_skips_a_saved_harness_that_this_computer_lacks(
 
     # Nothing saved is left, so the lab starts one agent of each harness that this computer has.
     assert serves == [
-        StartRequest(question='Does it hold?', agents=(AgentChoice(harness='claude-code'),), deliverables=RECORD)
+        StartRequest(
+            question='Does it hold?', agents=(AgentChoice(harness='claude-code'), CLAUDE_DESK), deliverables=RECORD
+        )
     ]
     printed = capsys.readouterr().out
     assert 'Skipped codex from your saved choices for new labs: it is not on this computer.' in printed
