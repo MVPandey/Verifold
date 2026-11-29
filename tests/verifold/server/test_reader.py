@@ -507,6 +507,7 @@ def test_the_reader_loads_no_module_that_writes_the_record_or_starts_an_agent() 
         'verifold.runner.folders',
         'verifold.runner.git',
         'verifold.runner.objects',
+        'verifold.runner.start_copy',
         'verifold.server.actions',
         'verifold.server.conversation',
         'verifold.server.desk_chat',
