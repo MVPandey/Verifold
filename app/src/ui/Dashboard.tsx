@@ -19,6 +19,7 @@ import type { Mark } from '../model/dashboard.ts';
 import { href } from '../model/route.ts';
 import { Refusal, usePress } from './Allowances.tsx';
 import { useDashboard } from './hooks.ts';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /** The tabs of the lab page: the wall of threads, the agents' dashboard, and the map of the question. */
 export type LabTab = 'wall' | 'dashboard' | 'map';
@@ -37,6 +38,7 @@ export function StatusBar(props: {
 }): ReactElement | null {
   const { api, lab } = props;
   const press = usePress();
+  const readOnly = useReadOnly();
   const line = statusLine(lab, lab.agents, props.now);
   if (line === null) return null;
   const paused = lab.actions_paused ?? null;
@@ -56,7 +58,7 @@ export function StatusBar(props: {
           </small>
         </div>
       ))}
-      {line.pause ? (
+      {line.pause && !readOnly ? (
         <div className="d-stat d-act">
           <button
             type="button"
@@ -226,6 +228,23 @@ export function HeadlineChoice(props: {
   const press = usePress();
   const field = useId();
   const choices = useId();
+  const readOnly = useReadOnly();
+  // A lab that is open to read takes no label and no milestones, so the section says what stands and no more.
+  if (readOnly) {
+    return (
+      <section className="d-choice" aria-label="The headline number">
+        <h3>The headline number</h3>
+        <p>
+          {headline
+            ? `The status line shows the newest measure labeled “${headline.label}”. ${namedLine(headline, lab.agents, props.now)}`
+            : 'The lab has no headline number.'}
+        </p>
+        {headline ? (
+          <p className="d-milestones">{milestonesLine(headline) ?? 'No milestones.'}</p>
+        ) : null}
+      </section>
+    );
+  }
   const name = (text: string): void => {
     press.run(() =>
       api.nameHeadline(text).then(() => {

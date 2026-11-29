@@ -15,6 +15,7 @@ import { RequestNeed } from './Coordinator.tsx';
 import { Words } from './Markdown.tsx';
 import { HarnessAsk } from './parts.tsx';
 import { Name, Who } from './Picture.tsx';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /** Everything that waits for the person's answer. Requests that pause an agent come first. */
 export function NeedsPage({ api, data, now }: PageProps): ReactElement {
@@ -94,7 +95,9 @@ export function NeedCard(props: {
   // A request of a harness shows from its recorded data, never from the body's text.
   const shown = post.kind === 'ask' ? (post.shown ?? null) : null;
   const groups = choiceGroups(choices, shown);
-  const paused = props.paused;
+  // A lab that is open to read takes no answer, and runs no agent that the ask could pause.
+  const readOnly = useReadOnly();
+  const paused = props.paused && !readOnly;
 
   const send = (): void => {
     setSending(true);
@@ -130,50 +133,56 @@ export function NeedCard(props: {
             <span className="dot wait" /> {name} is paused until you answer.
           </p>
         ) : null}
-        {groups.map((group) => (
-          <div key={group.label ?? 'choices'}>
-            {group.label ? <p className="says">{group.label}</p> : null}
-            <div className="opts">
-              {group.options.map((option) => (
-                <button
-                  key={option.key}
-                  type="button"
-                  aria-pressed={choice === option.label}
-                  onClick={() => setChoice(choice === option.label ? null : option.label)}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
+        {readOnly
+          ? null
+          : groups.map((group) => (
+              <div key={group.label ?? 'choices'}>
+                {group.label ? <p className="says">{group.label}</p> : null}
+                <div className="opts">
+                  {group.options.map((option) => (
+                    <button
+                      key={option.key}
+                      type="button"
+                      aria-pressed={choice === option.label}
+                      onClick={() => setChoice(choice === option.label ? null : option.label)}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+        {readOnly ? null : (
+          <div className="own">
+            <label htmlFor={wordsId}>
+              {choices.length > 0 ? 'Or answer in your own words' : 'Your answer'}
+            </label>
+            <textarea
+              id={wordsId}
+              value={words}
+              placeholder="Your answer"
+              onChange={(event) => setWords(event.target.value)}
+            />
+            {permission ? (
+              <p className="note">
+                Your words go to {name} with the option you pick. Without an option, Verifold reads
+                your words: the name of an option picks it, a plain “yes” allows once, and a “no”
+                rejects. Any other answer leaves the request open.
+              </p>
+            ) : null}
           </div>
-        ))}
-        <div className="own">
-          <label htmlFor={wordsId}>
-            {choices.length > 0 ? 'Or answer in your own words' : 'Your answer'}
-          </label>
-          <textarea
-            id={wordsId}
-            value={words}
-            placeholder="Your answer"
-            onChange={(event) => setWords(event.target.value)}
-          />
-          {permission ? (
-            <p className="note">
-              Your words go to {name} with the option you pick. Without an option, Verifold reads
-              your words: the name of an option picks it, a plain “yes” allows once, and a “no”
-              rejects. Any other answer leaves the request open.
-            </p>
-          ) : null}
-        </div>
+        )}
         <div className="nactions">
-          <button
-            className="btn primary"
-            type="button"
-            disabled={sending || (choice === null && !words.trim())}
-            onClick={send}
-          >
-            {sending ? 'Sending' : 'Send answer'}
-          </button>
+          {readOnly ? null : (
+            <button
+              className="btn primary"
+              type="button"
+              disabled={sending || (choice === null && !words.trim())}
+              onClick={send}
+            >
+              {sending ? 'Sending' : 'Send answer'}
+            </button>
+          )}
           <a href={href({ page: 'thread', id: post.thread, post: post.id })}>See the thread</a>
         </div>
         {error ? (

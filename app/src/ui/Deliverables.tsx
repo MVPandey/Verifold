@@ -33,6 +33,7 @@ import { dayClock } from '../model/format.ts';
 import { href } from '../model/route.ts';
 import { Detail } from './Markdown.tsx';
 import { Who } from './Picture.tsx';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /**
  * The line under the answer that counts the deliverables by state. A press opens the panel beside the wall, and
@@ -94,6 +95,8 @@ export function Deliverables(
   const removed = props.removed ?? [];
   const { api, list, reload } = props;
   const [adding, setAdding] = useState(false);
+  // A lab that is open to read takes no deliverable, so the panel lists them and offers no change.
+  const readOnly = useReadOnly();
   const full = list.length >= MAX_DELIVERABLES;
   return (
     <aside className="k-panel d-panel" aria-label="Deliverables">
@@ -111,9 +114,9 @@ export function Deliverables(
       <ol className="d-list">
         {list.length === 0 ? (
           <li className="d-empty">
-            You stated no deliverable. Say what you want to hold at the end, such as a one-page
-            answer or a script that runs the result again. An agent can offer files for it, and you
-            accept an offer or ask for changes.
+            {readOnly
+              ? 'You stated no deliverable.'
+              : 'You stated no deliverable. Say what you want to hold at the end, such as a one-page answer or a script that runs the result again. An agent can offer files for it, and you accept an offer or ask for changes.'}
           </li>
         ) : null}
         {list.map((item) => (
@@ -144,7 +147,7 @@ export function Deliverables(
         ) : null}
       </ol>
       <div className="d-foot">
-        {adding ? (
+        {readOnly ? null : adding ? (
           <LineForm
             label="A new deliverable"
             placeholder="Say what you want at the end, in one sentence"
@@ -181,6 +184,7 @@ function Item(props: Shared & { readonly item: Deliverable }): ReactElement {
   const { api, item, reload } = props;
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const readOnly = useReadOnly();
   if (editing) {
     return (
       <li className={`d-${item.state}`}>
@@ -210,16 +214,18 @@ function Item(props: Shared & { readonly item: Deliverable }): ReactElement {
     <li className={`d-${item.state}`}>
       <div className="d-head">
         <p className="d-text">{item.text}</p>
-        <button
-          type="button"
-          className="linkbtn"
-          aria-label="Edit this deliverable"
-          onClick={() => {
-            setEditing(true);
-          }}
-        >
-          Edit
-        </button>
+        {readOnly ? null : (
+          <button
+            type="button"
+            className="linkbtn"
+            aria-label="Edit this deliverable"
+            onClick={() => {
+              setEditing(true);
+            }}
+          >
+            Edit
+          </button>
+        )}
       </div>
       <p className="d-state">
         <i />
@@ -270,6 +276,7 @@ export function OfferBlock(
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const id = useId();
+  const readOnly = useReadOnly();
   const line = offerLine(offer, props.agents, props.now);
   const by = `the offer by ${authorName(props.agents, offer.by)}`;
   const left = authorLeft(offer, props.agents);
@@ -358,7 +365,7 @@ export function OfferBlock(
             setAsking(false);
           }}
         />
-      ) : (
+      ) : readOnly ? null : (
         <p className="k-buttons">
           {offer.state === 'accepted' ? (
             <button

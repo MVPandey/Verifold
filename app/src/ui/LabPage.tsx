@@ -67,6 +67,7 @@ import { Who } from './Picture.tsx';
 import { RoundOpener, RoundPanel } from './Rounds.tsx';
 import { Turns } from './Thread.tsx';
 import { BadgeChip } from './Votes.tsx';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /** A question longer than this gets smaller type, so it does not fill the screen. */
 const LONG_QUESTION = 120;
@@ -562,6 +563,8 @@ function Question(props: {
   const [editing, setEditing] = useState(false);
   // The answer to a save is newer than the page's lab until the page reads the lab again.
   const [saved, setSaved] = useState<LabView | null>(null);
+  // A lab that is open to read takes no new question, so the question shows without Edit.
+  const readOnly = useReadOnly();
   const { question, versions } = saved && saved.seq > props.lab.seq ? saved : props.lab;
   if (editing) {
     return (
@@ -579,16 +582,18 @@ function Question(props: {
   return (
     <div className="f-question">
       <h1 className={question.length > LONG_QUESTION ? 'long' : undefined}>{question}</h1>
-      <button
-        type="button"
-        className="linkbtn"
-        aria-label="Edit the question"
-        onClick={() => {
-          setEditing(true);
-        }}
-      >
-        Edit
-      </button>
+      {readOnly ? null : (
+        <button
+          type="button"
+          className="linkbtn"
+          aria-label="Edit the question"
+          onClick={() => {
+            setEditing(true);
+          }}
+        >
+          Edit
+        </button>
+      )}
       <Versions versions={versions} now={props.now} />
     </div>
   );
@@ -608,7 +613,21 @@ export function QuestionForm(props: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
+  const readOnly = useReadOnly();
   const ready = isRevision(props.question, text) && !saving;
+  // A lab that is open to read takes no new question, so the form says so and offers only Cancel.
+  if (readOnly) {
+    return (
+      <div className="f-revise">
+        <div className="f-revise-row">
+          <span>The lab is open to read, so the question does not change from here.</span>
+          <button type="button" className="linkbtn" onClick={props.onClose}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const save = (event: FormEvent): void => {
     event.preventDefault();
@@ -825,6 +844,7 @@ export function ReadingCard(props: {
   readonly onReply?: ((text: string, to: Post) => Promise<void>) | undefined;
 }): ReactElement {
   const { onReply } = props;
+  const readOnly = useReadOnly();
   const head = <h2 id="reading-title">How the lab reads your question</h2>;
   if (props.reading === null) {
     return (
@@ -862,7 +882,7 @@ export function ReadingCard(props: {
         open
         label="Detail of the reading"
       />
-      {onReply ? (
+      {readOnly ? null : onReply ? (
         <Composer
           // A new reading gets an empty box.
           key={`reply-${post.id}`}

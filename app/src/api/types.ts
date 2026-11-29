@@ -4,9 +4,11 @@
  */
 
 /**
- * What an agent does now. The last four are for an invited agent, which Verifold sees only in its board calls:
- * `invited` until its first call, `listening` while its `wait` call is open, `here` after any other call, and
- * `void` when Verifold holds no digest of its token, so only a new invitation lets it join.
+ * What an agent does now. `invited`, `listening`, `here`, and `void` are for an invited agent, which Verifold sees
+ * only in its board calls: `invited` until its first call, `listening` while its `wait` call is open, `here` after
+ * any other call, and `void` when Verifold holds no digest of its token, so only a new invitation lets it join.
+ * `unknown` is for every agent of a lab that is open to read: that server runs no agent, and the record keeps no live
+ * activity.
  */
 export type AgentState =
   | 'starting'
@@ -17,7 +19,8 @@ export type AgentState =
   | 'invited'
   | 'here'
   | 'listening'
-  | 'void';
+  | 'void'
+  | 'unknown';
 export type PostKind =
   | 'message'
   | 'plan'
@@ -719,6 +722,24 @@ export interface LabView {
   readonly dashboard?: DashboardMeta | null;
   /** The labels that the lab's measures have, each once, in the order that they came. */
   readonly measure_labels?: readonly string[];
+  /**
+   * How the lab is open to read, when `verifold read` serves it: then nothing can be sent from the app, and no agent
+   * starts from it. `null` when the server runs the lab. An older server sends none.
+   */
+  readonly open_to_read?: OpenToRead | null;
+}
+
+/**
+ * The facts of a lab that `verifold read` serves. That server read the record once, at its start, writes nothing,
+ * starts no agent, and takes no change, so the view says nothing about what the agents do now.
+ */
+export interface OpenToRead {
+  /** When the server read the record. The view shows the record as it was then. */
+  readonly at: string;
+  /** Whether another Verifold served the lab at that time. Its record can then have grown since `at`. */
+  readonly served_elsewhere: boolean;
+  /** How many bytes came after the record's last whole event, which the view leaves out. */
+  readonly cut: number;
 }
 
 /**

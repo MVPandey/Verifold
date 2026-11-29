@@ -9,6 +9,7 @@ import { OTHER_MODEL, effortsOf, menuEntries, modeEntries, withModel } from '../
 import type { MenuEntry, Seat } from '../model/setup.ts';
 import { reviewerLine } from '../model/status.ts';
 import { PowerChoices } from './PowerChoices.tsx';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /** The facts that the person can state about a seat. */
 export interface Facts {
@@ -295,6 +296,8 @@ export function CoordinatorSeat(props: {
 }): ReactElement {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A lab that is open to read says how the seat stands, and offers no change.
+  const readOnly = useReadOnly();
   const change = (): void => {
     setBusy(true);
     setError(null);
@@ -314,9 +317,11 @@ export function CoordinatorSeat(props: {
       {props.open
         ? 'No coordinator. Agents may take the seat.'
         : 'No coordinator. You closed the seat.'}{' '}
-      <button className="linkbtn" type="button" disabled={busy} onClick={change}>
-        {props.open ? 'Close the seat' : 'Let agents take it'}
-      </button>
+      {readOnly ? null : (
+        <button className="linkbtn" type="button" disabled={busy} onClick={change}>
+          {props.open ? 'Close the seat' : 'Let agents take it'}
+        </button>
+      )}
       {error ? (
         <span className="error" role="alert">
           {' '}
@@ -341,8 +346,11 @@ export function ReviewerSeats(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
+  const readOnly = useReadOnly();
   const seats = seatsValue(text);
   const valid = typeof seats === 'number';
+  // A lab that is open to read says how many reviewer seats it has, and offers no change.
+  if (readOnly) return <p className="f-where">{reviewerLine(lab)}</p>;
   const set = (value: number | null): void => {
     setBusy(true);
     setError(null);

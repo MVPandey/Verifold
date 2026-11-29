@@ -29,6 +29,7 @@ import {
   valueAt,
 } from '../model/settings.ts';
 import type { Choice } from '../model/settings.ts';
+import { useReadOnly } from './ReadOnly.tsx';
 
 const CHANGED =
   'The settings file changed since you opened this page. These are its new values. Make your change again.';
@@ -47,6 +48,8 @@ export function SettingsPage(props: {
   const [level, setLevel] = useState<SettingsLevel>('project');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A lab that is open to read changes no setting, so each one shows as its file holds it, and stays off.
+  const readOnly = useReadOnly();
 
   useEffect(() => {
     api.settings().then(setView, (failure: unknown) => setError(messageOf(failure)));
@@ -103,13 +106,16 @@ export function SettingsPage(props: {
           All projects
         </button>
       </div>
+      {readOnly ? (
+        <p className="sub">The lab is open to read, so no setting changes from here.</p>
+      ) : null}
       {view ? (
         <SettingsForm
           view={view}
           level={level}
-          labOpen={props.labOpen}
+          labOpen={props.labOpen && !readOnly}
           harnesses={props.harnesses}
-          disabled={saving}
+          disabled={saving || readOnly}
           onChange={change}
         />
       ) : error ? null : (

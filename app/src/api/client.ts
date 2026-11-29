@@ -271,6 +271,7 @@ export function createApi(
         limit: lab.limit ?? null,
         disk: lab.disk ?? null,
         settings: withDisk(lab.settings),
+        open_to_read: lab.open_to_read ?? null,
         agents: lab.agents.map((view) => ({
           ...view,
           agent: { ...view.agent, given_role: view.agent.given_role ?? '' },

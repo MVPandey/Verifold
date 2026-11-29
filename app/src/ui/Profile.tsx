@@ -38,6 +38,7 @@ import { Detail } from './Markdown.tsx';
 import { Modes } from './SeatForm.tsx';
 import { SeatPaceControls } from './Pace.tsx';
 import { Mark, MarksAndRoles, Picture, Profiles } from './Picture.tsx';
+import { useReadOnly } from './ReadOnly.tsx';
 
 /**
  * Everything about one member, over the page: who it is, what it does now, what became of its posts, what the
@@ -68,6 +69,8 @@ export function ProfileSheet(props: {
   const given = givenLine(view);
   const sheet = useRef<HTMLDivElement>(null);
   const closer = useRef<HTMLButtonElement>(null);
+  // A lab that is open to read takes nothing from the person, so the sheet has no section of what the person can do.
+  const readOnly = useReadOnly();
 
   useEffect(() => {
     const opener = document.activeElement;
@@ -235,7 +238,7 @@ export function ProfileSheet(props: {
           </>
         ) : null}
 
-        {member ? (
+        {readOnly ? null : member ? (
           <div className="i-acts">
             <h3>What you can do</h3>
             <Acts api={api} actions={takeBacks(view)} onChange={onChange} />
@@ -543,6 +546,9 @@ export function StartAgain(props: {
 }): ReactElement {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A lab that is open to read starts no agent, so the button is absent.
+  const readOnly = useReadOnly();
+  if (readOnly) return <></>;
   const again = (): void => {
     setBusy(true);
     setError(null);
@@ -578,10 +584,16 @@ export function StartAgain(props: {
  * A browser cannot open a folder, so the server opens it in the file manager of its computer. The path shows
  * after the press, for the person to copy.
  */
-export function OpenFolder(props: { readonly api: Api; readonly agent?: Agent }): ReactElement {
+export function OpenFolder(props: {
+  readonly api: Api;
+  readonly agent?: Agent;
+}): ReactElement | null {
   const [busy, setBusy] = useState(false);
   const [folder, setFolder] = useState<FolderView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A lab that is open to read opens no folder: the file manager can write in the folder that it shows.
+  const readOnly = useReadOnly();
+  if (readOnly) return null;
   const open = (): void => {
     setBusy(true);
     setError(null);
