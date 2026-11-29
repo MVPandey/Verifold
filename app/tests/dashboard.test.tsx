@@ -35,7 +35,7 @@ import { href, parseRoute } from '../src/model/route.ts';
 import { act, tone } from '../src/model/turns.ts';
 import { AgentPage, Byline, DashboardTab, LabTabs, StatusBar } from '../src/ui/Dashboard.tsx';
 import { LabPage } from '../src/ui/LabPage.tsx';
-import { DEFAULTS, FINDINGS, HARNESSES, agentView, labView, postView, result } from './fixtures.ts';
+import { HARNESSES, agentView, labView, postView, result } from './fixtures.ts';
 
 const now = new Date('2026-11-06T14:26:00Z');
 const agents = [
@@ -467,9 +467,8 @@ describe('the lab page', () => {
         folder: '~/code/account',
         harnesses: HARNESSES,
         question: view.question,
-        defaults: DEFAULTS,
+        choices: null,
         defaults_from: null,
-        findings_deliverable: FINDINGS,
       },
       lab: view,
       threads: [],

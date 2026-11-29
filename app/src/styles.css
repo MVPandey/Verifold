@@ -2098,30 +2098,45 @@ button.btn:disabled {
   margin-top: 14px;
 }
 
-/* Setup */
-.qbox {
-  margin-top: 14px;
+/* The start of a lab: one box, its Start button, and the line under it that says what starts */
+.setup {
+  padding-top: 10vh;
+}
+.startbox {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   background: var(--card);
   border: 1px solid var(--line2);
-  padding: 14px 16px;
+  padding: 14px 16px 12px;
 }
-.qbox:focus-within {
+.startbox:focus-within {
   border-color: var(--accent);
 }
-.qbox textarea {
+.startbox textarea {
   width: 100%;
   border: 0;
   outline: 0;
   resize: none;
   background: transparent;
+  color: var(--ink);
   font: 500 21px/1.35 var(--head);
-  min-height: 82px;
+  min-height: 110px;
+  max-height: 50vh;
   field-sizing: content;
 }
-.folder {
-  margin: 8px 2px 0;
-  font-size: 13.5px;
+.startbox .btn {
+  align-self: flex-end;
+}
+.startline {
+  margin: 10px 2px 0;
+  font-size: 14px;
   color: var(--muted);
+}
+.choices {
+  margin-top: 18px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
 }
 .hrow {
   display: grid;
@@ -2144,6 +2159,22 @@ button.btn:disabled {
 }
 .hrow .hn {
   font: 600 17px var(--head);
+}
+.hrow .spare {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.hrow .spare input {
+  width: 72px;
+  min-height: 36px;
+  padding: 0 10px;
+  background: var(--card);
+  border: 1px solid var(--line2);
+  color: var(--ink);
+  font: inherit;
 }
 .missing {
   margin-left: 8px;
@@ -2276,16 +2307,6 @@ button.btn:disabled {
   color: var(--muted);
   margin-top: 2px;
 }
-.startbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 14px;
-  margin-top: 28px;
-}
-.startbar .quiet {
-  font-size: 14px;
-}
 .savechoices {
   display: flex;
   flex-wrap: wrap;
@@ -2318,7 +2339,10 @@ button.btn:disabled {
   .nitem .nh .wait {
     margin-left: 0;
   }
-  .startbar .btn {
+  .setup {
+    padding-top: 2vh;
+  }
+  .startbox .btn {
     width: 100%;
   }
   .linkbtn {
@@ -4082,21 +4106,6 @@ body.with-panel {
   display: block;
   margin-top: 4px;
   color: var(--muted);
-}
-.d-setup {
-  display: block;
-  width: 100%;
-  margin-top: 12px;
-  padding: 12px 14px;
-  background: var(--card);
-  border: 1px solid var(--line2);
-  color: var(--ink);
-  font: 15px/1.5 var(--body);
-  resize: vertical;
-}
-.d-setup:focus {
-  border-color: var(--accent);
-  outline: 0;
 }
 .d-work {
   list-style: none;

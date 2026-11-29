@@ -31,7 +31,7 @@ from verifold.protocol.deliverables import DeliverableLine
 from verifold.protocol.events import AlarmCondition, Halt, Limit, Note, Posted, Question, RequestAnswered, RoundEnd
 from verifold.protocol.ids import PERSON, AgentId, BranchId, Parent, PostId, ThreadId
 from verifold.protocol.measures import MeasureLabel, MeasureUnit, MeasureValue
-from verifold.protocol.moves import LabSetting, Move, SeatChoice, Why
+from verifold.protocol.moves import LabSetting, Move, Why
 from verifold.protocol.posts import (
     IDEA_PARTS,
     MAX_BRANCHES,
@@ -55,6 +55,7 @@ from verifold.protocol.posts import (
 from verifold.protocol.posts import Why as PostWhy
 from verifold.protocol.record import Record, unset
 from verifold.protocol.settings import MAX_BUDGET_TOKENS
+from verifold.protocol.spare import SeatChoice
 from verifold.protocol.threads import Thread, Title
 from verifold.protocol.usage import SeatLimits
 from verifold.protocol.votes import Badge, BadgeLine, BadgeNote, Direction, VoteLine, VoteNote

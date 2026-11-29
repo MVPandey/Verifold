@@ -984,15 +984,28 @@ export interface SetupView {
   readonly harnesses: readonly HarnessOption[];
   /** The question of the folder's lab, or `null` before a lab starts. */
   readonly question: string | null;
-  /** What the setup starts with: the person's saved choices for new labs, or Verifold's defaults. */
-  readonly defaults: SetupDefaults;
+  /** What a new lab starts with, or `null` while the folder has a lab. */
+  readonly choices: StartChoices | null;
   /** The settings file that the saved choices come from, which can be the project's own, or `null`. */
   readonly defaults_from: string | null;
-  /**
-   * The sentence of the record of findings: the deliverable that a new lab starts with while
-   * `defaults.findings_record` holds.
-   */
-  readonly findings_deliverable: string;
+}
+
+/**
+ * What a new lab in this folder starts with on this computer: the person's saved choices, as a start takes them from
+ * the settings files, or else Verifold's defaults.
+ */
+export interface StartChoices {
+  /** The seats, the desk among them. Empty when this computer has no harness that Verifold knows. */
+  readonly agents: readonly SavedChoice[];
+  /** The grant of spare seats for the coordinator. It names its kinds also with zero seats. */
+  readonly spare_seats: SeatGrant;
+  readonly auto_mode: boolean;
+  /** `null` means no time limit. */
+  readonly minutes: number | null;
+  readonly budget_tokens: number | null;
+  readonly budget_dollars: number | null;
+  /** What a start leaves out of the saved choices or out of a project's settings file, one line each. */
+  readonly notes: readonly string[];
 }
 
 /** An agent choice as the server sends it back, with `null` for what it leaves to the harness. */
@@ -1013,8 +1026,16 @@ export interface SavedChoice {
 
 /** What new labs start with unless the person chooses otherwise. */
 export interface SetupDefaults {
-  /** The seats of a new lab. A harness can have several. `null` starts one agent of each harness that this computer has. */
+  /**
+   * The seats of a new lab. A harness can have several. `null` starts one agent of the first harness that this
+   * computer has, in the coordinator's seat.
+   */
   readonly agents: readonly SavedChoice[] | null;
+  /**
+   * The grant of spare seats for the coordinator. `null` grants none, except to a lab that starts with the default
+   * seat, which gets three. Only the file for all projects holds one.
+   */
+  readonly spare_seats: SeatGrant | null;
   readonly auto_mode: boolean;
   /** `null` means no time limit. */
   readonly minutes: number | null;
@@ -1029,6 +1050,7 @@ export interface SetupDefaults {
 /** The choices for new labs, as the app saves them. */
 export interface SetupChoices {
   readonly agents: readonly AgentChoice[];
+  readonly spare_seats: SeatGrant;
   readonly auto_mode: boolean;
   readonly minutes: number | null;
   readonly budget_tokens: number | null;
@@ -1097,8 +1119,8 @@ export interface StartRequest {
   readonly minutes?: number;
   readonly budget_tokens?: number;
   readonly budget_dollars?: number;
-  /** What the person wants to hold at the end of the lab, each as one sentence. */
-  readonly deliverables?: readonly string[];
+  /** The spare seats that the coordinator may fill by itself from the start. */
+  readonly spare_seats?: SeatGrant;
 }
 
 /** The person sets the lab's budget. It replaces the earlier one, and a kind that is left out has no budget. */

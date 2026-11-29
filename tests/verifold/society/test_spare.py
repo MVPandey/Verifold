@@ -1,7 +1,8 @@
 import pytest
 from builders import RecordBuilder, lab
 
-from verifold.protocol.moves import AddMove, AddSeat, RemoveMove, SeatChoice, SeatGrant
+from verifold.protocol.moves import AddMove, AddSeat, RemoveMove
+from verifold.protocol.spare import SeatChoice, SeatGrant
 from verifold.society.coordinator import covers_now, power_covers
 from verifold.society.errors import RejectedEvent
 from verifold.society.spare import outside_grant, seats_left, standing_grant

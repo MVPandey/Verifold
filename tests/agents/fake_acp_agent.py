@@ -229,6 +229,8 @@ class FakeAgent(acp.Agent):
             await self._answer_news()
         elif os.environ.get('FAKE_ACP_RESULT') == self._name:
             await self._post_result()
+        elif os.environ.get('FAKE_ACP_ADD') == self._name:
+            await self._add_from_brief()
         else:
             await self._say_hello(session_id)
         self._cost += 0.01
@@ -308,6 +310,18 @@ class FakeAgent(acp.Agent):
         post = posted.get('post')
         if isinstance(post, dict) and not os.environ.get('FAKE_ACP_NO_RERUN'):
             await self._call('rerun', {'post': post.get('id')})
+
+    async def _add_from_brief(self) -> None:
+        # The coordinator asks for a seat of the first kind that the grant in its brief names, with the values that
+        # the kind names, and logs what its brief showed.
+        brief = await self._call('brief', {})
+        self._note(event='brief', spare_seats=brief.get('spare_seats'), agents=brief.get('agents'))
+        spare = brief.get('spare_seats')
+        kinds = spare.get('kinds') if isinstance(spare, dict) else None
+        if isinstance(kinds, list) and kinds and isinstance(kinds[0], dict):
+            seat = {key: value for key, value in kinds[0].items() if value is not None}
+            asked = await self._call('request', {'move': 'add_agent', 'text': 'Nobody else works on it.', **seat})
+            self._note(event='request', result=asked)
 
     async def _answer_news(self) -> None:
         from verifold.protocol.join import RerunTake, Update  # noqa: PLC0415

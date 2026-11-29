@@ -5,7 +5,7 @@ from pathlib import Path
 
 import psutil
 import pytest
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 
 from verifold.protocol.moves import SettingMove
 from verifold.protocol.settings import (
@@ -17,6 +17,7 @@ from verifold.protocol.settings import (
     SettingsLevel,
     WhileYouDecide,
 )
+from verifold.protocol.spare import SeatChoice, SeatGrant
 from verifold.store.errors import SettingsChanged, SettingsInvalid, SettingsUnwritable
 from verifold.store.settings_file import (
     SettingsValues,
@@ -130,6 +131,28 @@ def test_a_projects_file_with_harnesses_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(SettingsInvalid, match=r'settings\.json holds harnesses\. A project.s file can come from'):
         load_settings(project, home=tmp_path / 'home')
+
+
+def test_a_grant_of_spare_seats_comes_only_from_the_file_for_all_projects(tmp_path: Path) -> None:
+    home, project = tmp_path / 'home', tmp_path / 'project'
+    grant: JsonValue = {'seats': 2, 'choices': [{'harness': 'codex', 'model': 'mini'}]}
+    write(home / '.verifold', {'setup': {'spare_seats': grant}})
+    files = Files(tmp_path)
+
+    mine = load_settings(project, home=home).setup.spare_seats
+    # A project's file can say that it holds no grant.
+    write(project / '.verifold', {'setup': {'spare_seats': None}})
+    load_settings(project, home=home)
+    write(project / '.verifold', {'setup': {'spare_seats': grant}})
+
+    assert mine == SeatGrant(seats=2, choices=(SeatChoice(harness='codex', model='mini'),))
+    with pytest.raises(SettingsInvalid, match=r'settings\.json holds a grant of spare seats\. A project.s file'):
+        load_settings(project, home=home)
+    (project / '.verifold' / 'settings.json').unlink()
+    setup: JsonValue = {'spare_seats': grant}
+    with pytest.raises(SettingsInvalid, match='holds a grant of spare seats'):
+        change_setting(files.paths, PROJECT, 'setup', setup, files.revisions())
+    assert not files.paths[PROJECT].exists()
 
 
 def test_in_the_home_folder_the_projects_file_is_the_file_for_all_projects(

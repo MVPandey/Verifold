@@ -7,6 +7,7 @@ from pydantic import Field, field_validator
 
 from verifold.protocol.agents import GUEST, AgentChoices, Label
 from verifold.protocol.record import Record
+from verifold.protocol.spare import SeatGrant
 from verifold.protocol.usage import LimitSource
 
 MAX_MINUTES = 7 * 24 * 60
@@ -202,16 +203,30 @@ class HarnessSettings(Record):
     """How the harness reports its provider's usage limits over ACP. `None` means that it reports none."""
 
 
+DEFAULT_MINUTES = 120
+"""How long the agents of a new lab may work while the person saved no other time limit."""
+
+DEFAULT_SPARE_SEATS = 3
+"""How many agents the coordinator of a new lab may add by itself while the person saved no seats and no grant."""
+
+
 class SetupDefaults(Record):
     """What a new lab starts with unless the person chooses otherwise: in the setup, and for `verifold run`."""
 
     agents: AgentChoices | None = None
     """
     The seats that a new lab starts with. A harness can have several, such as two models of it. `None` starts one
-    agent of each harness that this computer has, with the person's own settings.
+    agent of the first harness that this computer has, with the person's own settings for that harness, in the
+    coordinator's seat with no power on.
+    """
+    spare_seats: SeatGrant | None = None
+    """
+    The grant of spare seats that a new lab gives its coordinator. Only the file for all projects holds one. `None`
+    grants none, except to a lab that starts with Verifold's default seat: it gets `DEFAULT_SPARE_SEATS` seats, with
+    one kind for each harness that this computer has, each with the harness's own model, effort, and mode.
     """
     auto_mode: bool = True
-    minutes: int | None = Field(default=None, ge=1, le=MAX_MINUTES)
+    minutes: int | None = Field(default=DEFAULT_MINUTES, ge=1, le=MAX_MINUTES)
     """How long the agents may work. `None` means no time limit."""
     budget_tokens: int | None = Field(default=None, ge=1, le=MAX_BUDGET_TOKENS)
     """The lab's budget in tokens, input and output together. `None` means no budget in tokens."""

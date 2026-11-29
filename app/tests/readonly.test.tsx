@@ -32,17 +32,7 @@ import { RoundOpener } from '../src/ui/Rounds.tsx';
 import { Turns } from '../src/ui/Thread.tsx';
 import { Top } from '../src/ui/Top.tsx';
 import { Proposal, Votes } from '../src/ui/Votes.tsx';
-import {
-  DEFAULTS,
-  FINDINGS,
-  HARNESSES,
-  agentView,
-  ask,
-  labView,
-  postView,
-  result,
-  summary,
-} from './fixtures.ts';
+import { HARNESSES, agentView, ask, labView, postView, result, summary } from './fixtures.ts';
 
 const now = new Date('2026-11-06T14:26:00Z');
 const opened: OpenToRead = { at: '2026-11-06T14:20:00Z', served_elsewhere: false, cut: 0 };
@@ -315,9 +305,8 @@ describe('a lab that is open to read', () => {
         folder: '~/code/sort-bench',
         harnesses: HARNESSES,
         question: lab.question,
-        defaults: DEFAULTS,
+        choices: null,
         defaults_from: null,
-        findings_deliverable: FINDINGS,
       },
       lab,
       threads: [],

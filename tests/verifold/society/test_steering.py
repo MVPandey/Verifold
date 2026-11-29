@@ -4,8 +4,9 @@ import pytest
 from builders import START, RecordBuilder, lab
 
 from verifold.protocol.join import News, SteeringFacts
-from verifold.protocol.moves import AddMove, AddSeat, CapMove, PauseMove, RemoveMove, SeatChoice, SeatGrant, TimeMove
+from verifold.protocol.moves import AddMove, AddSeat, CapMove, PauseMove, RemoveMove, TimeMove
 from verifold.protocol.posts import Objection, Plan, Reading, Result, Round, Task
+from verifold.protocol.spare import SeatChoice, SeatGrant
 from verifold.protocol.usage import LimitWindow, SeatLimits
 from verifold.society.coordinator import check_why
 from verifold.society.errors import RejectedEvent

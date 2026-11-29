@@ -11,8 +11,6 @@ from contextlib import suppress
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
-from types import MappingProxyType
-from typing import Literal
 
 from pydantic import ValidationError
 
@@ -22,22 +20,16 @@ from verifold.harnesses.catalog import CATALOG, HarnessEntry, available, catalog
 from verifold.protocol.agents import MAX_AGENTS, AgentChoice, one_family
 from verifold.protocol.app import AllowanceRequest, OpenToRead, StartRequest
 from verifold.protocol.deliverables import FINDINGS_RECORD
-from verifold.protocol.moves import SeatChoice, SeatGrant
-from verifold.protocol.settings import SettingsLevel, SetupDefaults
+from verifold.protocol.spare import SeatChoice, SeatGrant
 from verifold.runner.errors import NoAgentFolder, NoFileManager, RunnerError
 from verifold.runner.folders import LAB_FOLDER, agents_folder, open_folder, real_folder
 from verifold.runner.jobs import Job, Sweep
 from verifold.server.errors import ServerError, SetupRejected
 from verifold.server.reader import serve_to_read
 from verifold.store.errors import NoRecord, SettingsInvalid, StoreError
+from verifold.store.new_lab import DeskSource, new_lab
 from verifold.store.server_file import mark_opens, named_server, running_server
-from verifold.store.settings_file import (
-    SettingsValues,
-    findings_record,
-    read_settings_file,
-    settings_of,
-    settings_path,
-)
+from verifold.store.settings_file import is_home, read_levels, settings_of
 
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 """Ctrl+C, a plain `kill`, and a closed terminal. Each one stops the lab in the same way."""
@@ -110,96 +102,59 @@ def _start(args: argparse.Namespace) -> tuple[StartRequest, tuple[str, ...]]:
     """
     Return what `verifold run` starts and the lines that say it: the command line's choices, then the saved ones.
 
-    The saved choices for new labs fill in what the command line leaves out. `verifold run` starts at once, without
-    showing the saved choices, and a project's file can come from someone else.
-    So a project's file can make the lab stricter, not looser: it can turn auto mode off, shorten the time limit,
-    lower the budget, the disk limit, and the coordinator's tokens per hour, leave the record of findings out, and
-    each of its seats gives only a harness,
-    a count, a model, and an effort. Its modes, roles, families, coordinator, powers, on-call marks, and desk are not
-    used, and neither is its number of reviewer seats, and the command says so.
-    Under `--ask-me`, no saved agent gets a mode. When no seat that starts is the desk, `_with_desk` adds one.
+    The saved choices for new labs fill in what the command line leaves out, by the rule of `new_lab`, which the app's
+    start follows too: a project's file makes the lab stricter and never looser. The command prints a line for each
+    thing that the lab leaves out. Under `--ask-me`, no saved agent gets a mode.
 
     Raises:
-        SetupRejected: No harness that Verifold knows is on this computer.
+        SetupRejected: The command line names no seat, and no harness that Verifold knows is on this computer.
 
     """
     project = Path.cwd()
-    values = {level: read_settings_file(settings_path(level, project), level)[0] for level in SettingsLevel}
-    files = settings_of(values)
-    everywhere, here = settings_of({SettingsLevel.ALL: values[SettingsLevel.ALL]}).setup, files.setup
-    # In the home folder, the project's file is the person's own file for all projects.
-    own = settings_path(SettingsLevel.PROJECT, project).resolve() == settings_path(SettingsLevel.ALL, project).resolve()
-    catalog = catalog_with(files.harnesses)
-    if args.agent:
-        seats = tuple(_agent(value) for value in args.agent)
-    else:
-        saved = values[SettingsLevel.PROJECT].get('setup')
-        from_project = not own and isinstance(saved, dict) and 'agents' in saved
-        seats = _saved_agents(here, catalog, drop_modes=args.ask_me, from_project=from_project)
-    # The person's own saved desk is in the file for all projects: a project's file seats no desk.
-    agents, desk = _with_desk(seats, everywhere, catalog, drop_modes=args.ask_me)
-    shorter = _lower(everywhere.minutes, here.minutes)
-    tokens = _lower(everywhere.budget_tokens, here.budget_tokens)
-    dollars = _lower(everywhere.budget_dollars, here.budget_dollars)
-    record = (FINDINGS_RECORD,) if findings_record(values) and not args.no_findings_record else ()
+    values = read_levels(project)
+    catalog = catalog_with(settings_of(values).harnesses)
+    ready = tuple(name for name, entry in catalog.items() if available(entry))
+    seats = tuple(_agent(value) for value in args.agent or ())
+    lab = new_lab(values, ready, home=is_home(project), seats=seats, ask_me=args.ask_me)
+    choices = lab.choices
+    _say_each(choices.notes)
+    if not choices.agents:
+        raise SetupRejected(
+            f'No harness that Verifold knows is on this computer: {", ".join(catalog)}. Install one, or add one to '
+            '~/.verifold/settings.json.'
+        )
+    saved = choices.spare_seats if choices.spare_seats.seats else None
+    record = (FINDINGS_RECORD,) if lab.findings_record and not args.no_findings_record else ()
     start = StartRequest(
         question=args.question,
-        agents=agents,
-        auto_mode=everywhere.auto_mode and here.auto_mode and not args.ask_me,
-        minutes=shorter if args.minutes is None else args.minutes,
+        agents=choices.agents,
+        auto_mode=choices.auto_mode,
+        # Zero on the command line means no time limit.
+        minutes=choices.minutes if args.minutes is None else args.minutes or None,
         allow=tuple(args.allow or ()),
-        reviewer_seats=_reviewer_seats(values, own=own),
-        reveal_minutes=_own_minutes(
-            values, 'votes', 'reveal_minutes', 'the minutes that a new post hides its votes', own=own
-        ),
-        lease_minutes=_own_minutes(values, 'reruns', 'lease_minutes', 'the minutes that a take holds a rerun', own=own),
-        task_lease_minutes=_own_minutes(
-            values, 'tasks', 'lease_minutes', 'the minutes that a claim holds a task', own=own
-        ),
-        budget_tokens=tokens if args.budget_tokens is None else args.budget_tokens,
-        budget_dollars=dollars if args.budget_dollars is None else args.budget_dollars,
-        disk_gb=_disk_gb(values, own=own),
-        coordinator_tokens_per_hour=_coordinator_share(values, own=own)
-        if args.coordinator_tokens_per_hour is None
-        else args.coordinator_tokens_per_hour,
+        budget_tokens=choices.budget_tokens if args.budget_tokens is None else args.budget_tokens,
+        budget_dollars=choices.budget_dollars if args.budget_dollars is None else args.budget_dollars,
+        coordinator_tokens_per_hour=args.coordinator_tokens_per_hour,
         # A deliverable is the person's own sentence for this lab, as the question is. No settings file holds one:
         # the files say only whether the lab starts with the record of findings, whose sentence is Verifold's.
         deliverables=tuple(dict.fromkeys((*record, *(args.deliverable or ())))),
         # An allowance comes from the person's own command line only. No settings file holds one.
         allowance=_allowance(args.allowance) if args.allowance else None,
-        # A grant of spare seats is the person's own word for this lab, from the command line only.
-        spare_seats=_spare_seats(args.spare_seats, args.spare_seat or (), catalog),
+        # The command line's grant takes the place of the saved one and of Verifold's default.
+        spare_seats=_spare_seats(args.spare_seats, args.spare_seat or (), catalog) or saved,
     )
-    return start, _plan(start, catalog, desk)
+    return start, _plan(start, catalog, _desk_line(lab.desk, start.agents))
 
 
-def _with_desk(
-    seats: tuple[AgentChoice, ...], mine: SetupDefaults, catalog: Mapping[str, HarnessEntry], *, drop_modes: bool
-) -> tuple[tuple[AgentChoice, ...], str]:
-    """
-    Return the seats that `verifold run` starts, with a desk when none of them is the desk, and the line that says so.
-
-    A seat that the person marked is the desk, and nothing is added. Otherwise the desk is the desk of the person's
-    saved choices `mine`, when this computer has its harness, and else a seat of the first seat's harness with that
-    harness's own default model, effort, and mode, so that Verifold picks no model. Under `--ask-me` it gets no mode.
-    A lab that starts `MAX_AGENTS` agents has no room for a desk, so it starts without one, and the line says so.
-    """
-    marked = next((choice for choice in seats if choice.desk), None)
-    if marked:
-        return seats, f'{DESK_MARKED.format(seat=_desk_words(marked))} {DESK_IS}'
-    if sum(choice.count for choice in seats) >= MAX_AGENTS:
-        return seats, NO_ROOM_FOR_DESK.format(most=MAX_AGENTS)
-    kept = next((choice for choice in mine.agents or () if choice.desk and _on_computer(choice, catalog)), None)
-    if kept:
-        desk, added = (kept.model_copy(update={'mode': None}) if drop_modes else kept), DESK_SAVED
-    else:
-        desk, added = AgentChoice(harness=seats[0].harness, desk=True), DESK_FIRST
-    return (*seats, desk), f'{added.format(seat=_desk_words(desk))} {DESK_IS} {DESK_CHOICE}'
-
-
-def _on_computer(choice: AgentChoice, catalog: Mapping[str, HarnessEntry]) -> bool:
-    entry = catalog.get(choice.harness)
-    return entry is not None and available(entry)
+def _desk_line(source: DeskSource, agents: tuple[AgentChoice, ...]) -> str:
+    # How the command names the desk: the seat that the person marked, or the one that it added, and why.
+    desk = next((choice for choice in agents if choice.desk), None)
+    if desk is None:
+        return NO_ROOM_FOR_DESK.format(most=MAX_AGENTS)
+    if source == 'marked':
+        return f'{DESK_MARKED.format(seat=_desk_words(desk))} {DESK_IS}'
+    added = DESK_SAVED if source == 'saved' else DESK_FIRST
+    return f'{added.format(seat=_desk_words(desk))} {DESK_IS} {DESK_CHOICE}'
 
 
 def _spare_seats(seats: int | None, kinds: Sequence[str], catalog: Mapping[str, HarnessEntry]) -> SeatGrant | None:
@@ -227,147 +182,6 @@ def _spare_seats(seats: int | None, kinds: Sequence[str], catalog: Mapping[str, 
         choices.append(SeatChoice(harness=harness, model=model or None, effort=effort or None, mode=mode or None))
     return SeatGrant(seats=seats, choices=tuple(dict.fromkeys(choices)))
 
-
-def _lower[T: (int, float)](*values: T | None) -> T | None:
-    # The lowest of the values that are set: the stricter time limit or budget. `None` means none is set.
-    return min((value for value in values if value is not None), default=None)
-
-
-def _disk_gb(values: Mapping[SettingsLevel, SettingsValues], *, own: bool) -> int | None:
-    """
-    Return the disk limit that `verifold run` starts with, or `None` for what the files add up to.
-
-    A project's file can lower the disk limit and cannot raise it: zero means no limit, so it counts as the
-    highest. A higher limit from a project's file is not used, and the command says so.
-    """
-    project = values[SettingsLevel.PROJECT].get('disk')
-    if own or not (isinstance(project, dict) and 'limit_gb' in project):
-        return None
-    mine = settings_of({SettingsLevel.ALL: values[SettingsLevel.ALL]}).disk.limit_gb
-    theirs = settings_of(values).disk.limit_gb
-    if not mine or (theirs and theirs <= mine):
-        return None
-    _say(
-        "Did not use the disk limit from this project's settings file, because it is higher than yours for all "
-        'projects: `verifold run` takes only a lower one from a project.'
-    )
-    return mine
-
-
-def _coordinator_share(values: Mapping[SettingsLevel, SettingsValues], *, own: bool) -> int | None:
-    """
-    Return the tokens per hour of the coordinator's seat that `verifold run` starts with, or `None` for the files'.
-
-    A project's file can lower the number and cannot raise it: zero means no limit, so it counts as the highest. A
-    higher number from a project's file is not used, and the command says so.
-    """
-    project = values[SettingsLevel.PROJECT].get('pace')
-    if own or not (isinstance(project, dict) and 'coordinator_tokens_per_hour' in project):
-        return None
-    mine = settings_of({SettingsLevel.ALL: values[SettingsLevel.ALL]}).pace.coordinator_tokens_per_hour
-    theirs = settings_of(values).pace.coordinator_tokens_per_hour
-    if not mine or (theirs and theirs <= mine):
-        return None
-    _say(
-        "Did not use the coordinator's tokens per hour from this project's settings file, because the number is "
-        'higher than yours for all projects: `verifold run` takes only a lower one from a project.'
-    )
-    return mine
-
-
-def _reviewer_seats(values: Mapping[SettingsLevel, SettingsValues], *, own: bool) -> int | Literal['size'] | None:
-    """
-    Return the number of reviewer seats that `verifold run` starts with, or `None` for what the files add up to.
-
-    `verifold run` does not use the number in a project's file, and says so. A higher number lets more agents
-    check, and zero turns the reviewer seats off, so no number from somebody else's file is the stricter one. The
-    lab then has the person's own number, or follows its size.
-    """
-    project = values[SettingsLevel.PROJECT].get('reviewers')
-    if own or not (isinstance(project, dict) and 'seats' in project):
-        return None
-    _say(
-        "Did not use the number of reviewer seats from this project's settings file: `verifold run` takes it only "
-        'from your settings for all projects.'
-    )
-    mine = settings_of({SettingsLevel.ALL: values[SettingsLevel.ALL]}).reviewers.seats
-    return 'size' if mine is None else mine
-
-
-def _own_minutes(
-    values: Mapping[SettingsLevel, SettingsValues], section: str, name: str, what: str, *, own: bool
-) -> int | None:
-    """
-    Return the minutes of `section.name` that `verifold run` starts with, or `None` for what the files add up to.
-
-    `verifold run` does not use the number in a project's file, and says so, as for the reviewer seats. Zero turns
-    the sealed votes or the leases of reruns off, and a day lets a vote stay hidden, a first taker hold a rerun, or
-    a first claimer hold a task for a day, so no number from somebody else's file is the stricter one. The lab then
-    has the person's own number, or the default.
-    """
-    project = values[SettingsLevel.PROJECT].get(section)
-    if own or not (isinstance(project, dict) and name in project):
-        return None
-    _say(
-        f"Did not use {what} from this project's settings file: `verifold run` takes it only from your settings for all projects."
-    )
-    mine = settings_of({SettingsLevel.ALL: values[SettingsLevel.ALL]})
-    return {
-        'votes': mine.votes.reveal_minutes,
-        'reruns': mine.reruns.lease_minutes,
-        'tasks': mine.tasks.lease_minutes,
-    }[section]
-
-
-def _saved_agents(
-    defaults: SetupDefaults, catalog: Mapping[str, HarnessEntry], *, drop_modes: bool, from_project: bool
-) -> tuple[AgentChoice, ...]:
-    # A seat from a project's file gives only its harness, count, model, and effort. The rest could loosen the lab
-    # or speak as the person: a family makes a rerun count as independent, a role reaches the agents as the
-    # person's word, a coordinator reads as the person's choice, its powers would hand the person's moves to an
-    # agent, a lab of on-call seats starts nothing, and a desk acts on the person's word.
-    dropped = PROJECT_DROPS if from_project else {'mode': None} if drop_modes else {}
-    unused: set[str] = set()
-    kept: list[AgentChoice] = []
-    for choice in defaults.agents or ():
-        if not _on_computer(choice, catalog):
-            _say(f'Skipped {choice.harness} from your saved choices for new labs: it is not on this computer.')
-            continue
-        used = choice.model_copy(update=dropped)
-        unused |= {name for name in dropped if getattr(used, name) != getattr(choice, name)}
-        kept.append(used)
-    if unused and from_project:
-        _say(
-            f'Did not use {", ".join(name.replace("_", " ") for name in dropped if name in unused)} from this '
-            "project's saved choices "
-            'for new labs: `verifold run` takes only the harness, count, model, and effort of a seat from a '
-            "project's file."
-        )
-    if kept:
-        return tuple(kept)
-    # One place stays free for the desk.
-    found = tuple(AgentChoice(harness=name) for name, entry in catalog.items() if available(entry))[: MAX_AGENTS - 1]
-    if not found:
-        raise SetupRejected(
-            f'No harness that Verifold knows is on this computer: {", ".join(catalog)}. Install one, or add one to '
-            '~/.verifold/settings.json.'
-        )
-    return found
-
-
-PROJECT_DROPS: Mapping[str, str | bool | tuple[()] | None] = MappingProxyType(
-    {
-        'mode': None,
-        'role': '',
-        'family': None,
-        'coordinator': False,
-        'on_call': False,
-        'powers': (),
-        'desk': False,
-        'acting': False,
-    }
-)
-"""What `verifold run` sets back in a seat that comes from a project's settings file."""
 
 NOTHING_STARTS = 'Every seat is on call, so no agent starts until a post names one'
 """What `verifold run` adds when the lab that it starts has only on-call seats."""
@@ -434,7 +248,24 @@ def _started(start: StartRequest, working: tuple[AgentChoice, ...]) -> str:
         if given
         else ''
     )
-    return f'{agents}; {"auto mode" if start.auto_mode else "no auto mode"}; {time}{budget}{allowance}{deliverables}{waits}'
+    granted = start.spare_seats
+    spare = (
+        f'; {granted.seats} spare {"seat" if granted.seats == 1 else "seats"} that the coordinator may fill by itself: '
+        f'{", ".join(_kind_words(choice) for choice in granted.choices)}'
+        if granted and granted.seats
+        else ''
+    )
+    mode = 'auto mode' if start.auto_mode else 'no auto mode'
+    return f'{agents}; {mode}; {time}{budget}{spare}{allowance}{deliverables}{waits}'
+
+
+def _kind_words(choice: SeatChoice) -> str:
+    details = [
+        detail
+        for detail in (choice.model, choice.effort and f'{choice.effort} effort', choice.mode and f'{choice.mode} mode')
+        if detail
+    ]
+    return f'{choice.harness} ({", ".join(details)})' if details else choice.harness
 
 
 def _agent_words(choice: AgentChoice) -> str:
@@ -651,12 +482,12 @@ def _parser() -> argparse.ArgumentParser:
         '--agent',
         action='append',
         metavar='HARNESS[:MODEL[:EFFORT[:MODE]]][,FACT...]',
-        help=f"Add an agent: {', '.join(CATALOG)}, or a harness from your settings, with an optional model, effort, and mode. You can name a harness more than once. After a comma come the facts of the seat, each optional: role=TEXT, family=TEXT, coordinator, on-call, desk, acting. The desk answers you in the desk chat and acts on your word, and a lab has one desk at most. An acting seat acts in the world with a key of its own, and only it holds an allowance. Example: claude-code:opus,role=driver,coordinator. Default: your saved choices for new labs, or one agent of each harness that this computer has. When no seat is the desk, the lab gets one: the desk of your saved choices for all projects, or else a seat of the first seat's harness with its default model. The command prints it before the agents start.",
+        help=f"Add an agent: {', '.join(CATALOG)}, or a harness from your settings, with an optional model, effort, and mode. You can name a harness more than once. After a comma come the facts of the seat, each optional: role=TEXT, family=TEXT, coordinator, on-call, desk, acting. The desk answers you in the desk chat and acts on your word, and a lab has one desk at most. An acting seat acts in the world with a key of its own, and only it holds an allowance. Example: claude-code:opus,role=driver,coordinator. Default: your saved choices for new labs, or one agent of the first harness that this computer has, in the coordinator's seat. When no seat is the desk, the lab gets one: the desk of your saved choices for all projects, or else a seat of the first seat's harness with its default model. The command prints it before the agents start.",
     )
     run.add_argument(
         '--minutes',
         type=int,
-        help='How long the agents may work. You can give the lab more time from the app. Default: your saved time limit, or none.',
+        help='How long the agents may work. 0 means no time limit. You can give the lab more time from the app. Default: your saved time limit, or 120.',
     )
     run.add_argument(
         '--budget-tokens',
@@ -680,7 +511,7 @@ def _parser() -> argparse.ArgumentParser:
         '--spare-seats',
         type=int,
         metavar='COUNT',
-        help="Let the coordinator add up to COUNT agents by itself, of the kinds that --spare-seat names. Each add says why in one line, and the app lists it among the coordinator's moves. Without it, each add waits for your yes, unless you switch on the coordinator's power for agents.",
+        help="Let the coordinator add up to COUNT agents by itself, of the kinds that --spare-seat names. Each add says why in one line, and the app lists it among the coordinator's moves. Default: the grant of your settings for all projects. Without one, a lab that starts with the default seat gets 3 spare seats, of one kind for each harness that this computer has. Without a grant, each add waits for your yes, unless you switch on the coordinator's power for agents.",
     )
     run.add_argument(
         '--spare-seat',

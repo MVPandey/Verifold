@@ -10,16 +10,7 @@ import { cardTasks, onItLine, partsOf, workOf } from '../src/model/tasks.ts';
 import { act, repliesLabel } from '../src/model/turns.ts';
 import { LabPage } from '../src/ui/LabPage.tsx';
 import { Turns } from '../src/ui/Thread.tsx';
-import {
-  DEFAULTS,
-  FINDINGS,
-  HARNESSES,
-  agentView,
-  labView,
-  postView,
-  result,
-  summary,
-} from './fixtures.ts';
+import { HARNESSES, agentView, labView, postView, result, summary } from './fixtures.ts';
 
 const now = new Date('2026-11-06T14:26:00Z');
 const agents = [agentView('agent-1'), agentView('agent-2')];
@@ -154,9 +145,8 @@ describe('the wall', () => {
         folder: '~/code/sort-bench',
         harnesses: HARNESSES,
         question: lab.question,
-        defaults: DEFAULTS,
+        choices: null,
         defaults_from: null,
-        findings_deliverable: FINDINGS,
       },
       lab,
       threads,

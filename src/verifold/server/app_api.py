@@ -51,8 +51,9 @@ from verifold.protocol.deliverables import Decision
 from verifold.protocol.events import Reason, RerunRequested
 from verifold.protocol.ids import PERSON, AgentId, DeliverableId, PostId
 from verifold.protocol.join import FileText, PostRequest, PostView
-from verifold.protocol.moves import AddSeat, PaceMove, SeatGrant
+from verifold.protocol.moves import AddSeat, PaceMove
 from verifold.protocol.settings import DiskSettings, PaceSettings
+from verifold.protocol.spare import SeatGrant
 from verifold.server.activity import Activity
 from verifold.server.conversation import conversation_view
 from verifold.server.errors import NoLab, SetupRejected

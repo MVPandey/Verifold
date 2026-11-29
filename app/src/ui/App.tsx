@@ -3,6 +3,7 @@ import type { ReactElement } from 'react';
 
 import type { Api } from '../api/client.ts';
 import { openToRead } from '../model/readonly.ts';
+import { href } from '../model/route.ts';
 import { useLab, useNow, useRoute } from './hooks.ts';
 import { FilePage } from './FilePage.tsx';
 import { LabPage } from './LabPage.tsx';
@@ -45,7 +46,11 @@ export function App(props: { readonly api: Api; readonly token: string }): React
             <SetupPage
               api={props.api}
               setup={data.setup}
-              onStarted={data.reload}
+              onStarted={() => {
+                // The lab page shows the new lab, whatever page the address named before.
+                window.location.hash = href({ page: 'lab' });
+                data.reload();
+              }}
               onRefresh={data.reload}
             />
           )}

@@ -40,16 +40,7 @@ import { LabPage } from '../src/ui/LabPage.tsx';
 import { NeedsPage } from '../src/ui/NeedsPage.tsx';
 import { ModeChange } from '../src/ui/Profile.tsx';
 import { Modes } from '../src/ui/SeatForm.tsx';
-import {
-  DEFAULTS,
-  FINDINGS,
-  HARNESSES,
-  OFFER,
-  agentView,
-  labView,
-  postView,
-  result,
-} from './fixtures.ts';
+import { HARNESSES, OFFER, agentView, labView, postView, result } from './fixtures.ts';
 
 const now = new Date('2026-11-06T14:26:00Z');
 const rowan = agentView('agent-1', {
@@ -139,9 +130,8 @@ function data(
       folder: '~/code/sort-bench',
       harnesses: HARNESSES,
       question: lab.question,
-      defaults: DEFAULTS,
+      choices: null,
       defaults_from: null,
-      findings_deliverable: FINDINGS,
     },
     lab,
     threads: [],

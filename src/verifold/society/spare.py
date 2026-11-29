@@ -9,8 +9,9 @@ grant covers no removal: a request to remove an agent waits for the person.
 
 from verifold.protocol.events import SeatsGranted
 from verifold.protocol.ids import PERSON
-from verifold.protocol.moves import AddMove, AddSeat, SeatGrant
+from verifold.protocol.moves import AddMove, AddSeat
 from verifold.protocol.posts import MoveRequest
+from verifold.protocol.spare import SeatGrant
 from verifold.society.board import Board
 
 

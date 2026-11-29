@@ -29,7 +29,7 @@ from verifold.harnesses.catalog import HarnessEntry
 from verifold.protocol.agents import AgentChoice
 from verifold.protocol.app import AllowanceRequest, OpenToRead, StartRequest
 from verifold.protocol.deliverables import FINDINGS_RECORD
-from verifold.protocol.moves import SeatChoice, SeatGrant
+from verifold.protocol.spare import SeatChoice, SeatGrant
 from verifold.runner.environment import harness_environment
 from verifold.runner.folders import open_folder
 from verifold.runner.jobs import Job, Sweep
@@ -119,6 +119,7 @@ def test_run_starts_a_lab_with_the_given_agents(serves: list[StartRequest | None
                 AgentChoice(harness='codex', mode='plan'),
                 CLAUDE_DESK,
             ),
+            minutes=120,
             deliverables=RECORD,
         )
     ]
@@ -173,7 +174,7 @@ def test_run_takes_the_facts_of_a_seat_after_a_comma_and_a_harness_more_than_onc
     ]
     assert (
         'Starting a lab with 1 claude-code (opus, role: driver, coordinator), 1 claude-code (fable, high effort, '
-        f'anthropic family, role: direction creator, on call), 1 codex (on call); auto mode; no time limit{WITH_RECORD}'
+        f'anthropic family, role: direction creator, on call), 1 codex (on call); auto mode; a time limit of 120 min{WITH_RECORD}'
     ) in capsys.readouterr().out
 
 
@@ -248,7 +249,9 @@ def test_run_takes_a_desk_after_a_comma_adds_none_and_refuses_a_second_one_or_a_
         )
     ]
     printed = capsys.readouterr().out.splitlines()
-    started = printed.index(f'Starting a lab with 1 codex, 1 claude-code; auto mode; no time limit{WITH_RECORD}')
+    started = printed.index(
+        f'Starting a lab with 1 codex, 1 claude-code; auto mode; a time limit of 120 min{WITH_RECORD}'
+    )
     # The desk shows with the seats, before the link.
     assert printed[started + 1] == f'The desk is the seat that you marked: claude-code (opus, high effort). {DESK_IS}'
     assert printed[started + 2].startswith('Open the lab')
@@ -446,7 +449,7 @@ def test_a_projects_file_gives_a_seat_only_its_harness_count_model_and_effort(
     assert 'Every seat is on call, so no agent starts until a post names one.' in own
     assert (
         "Did not use mode, role, family, coordinator, on call from this project's saved choices for new labs: "
-        "`verifold run` takes only the harness, count, model, and effort of a seat from a project's file."
+        "a new lab takes only the harness, count, model, and effort of a seat from a project's file."
     ) in cloned
     assert 'Every seat is on call' not in cloned
 
@@ -502,7 +505,7 @@ def test_run_takes_each_deliverable_as_one_sentence_and_says_how_many(
         RECORD,
     ]
     printed = capsys.readouterr().out
-    started = 'Starting a lab with 1 codex; auto mode; no time limit'
+    started = 'Starting a lab with 1 codex; auto mode; a time limit of 120 min'
     assert f'{started}; 3 deliverables, the record of findings among them.' in printed
     assert f'{started}; 1 deliverable.' in printed
     assert f'{started}.' in printed
@@ -577,16 +580,28 @@ def project_settings(project: Path, data: object) -> None:
     (project / '.verifold' / 'settings.json').write_text(json.dumps(data))
 
 
-@pytest.mark.usefixtures('project')
-def test_run_defaults_to_one_agent_of_each_harness_and_ask_me_turns_auto_mode_off(
-    serves: list[StartRequest | None],
-) -> None:
-    main(['run', 'Does it hold?', '--ask-me', '--minutes', '90'])
+GRANT = SeatGrant(seats=3, choices=(SeatChoice(harness='claude-code'), SeatChoice(harness='codex')))
+"""The grant of a lab that starts with Verifold's default seat on a computer with both harnesses."""
 
-    agents = (AgentChoice(harness='claude-code'), AgentChoice(harness='codex'), CLAUDE_DESK)
+
+@pytest.mark.usefixtures('project')
+def test_run_defaults_to_one_coordinator_that_may_add_three_agents_and_to_two_hours(
+    serves: list[StartRequest | None], capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(['run', 'Does it hold?'])
+    main(['run', 'Does it hold?', '--ask-me', '--minutes', '0'])
+
+    agents = (AgentChoice(harness='claude-code', coordinator=True), CLAUDE_DESK)
     assert serves == [
-        StartRequest(question='Does it hold?', agents=agents, auto_mode=False, minutes=90, deliverables=RECORD)
+        StartRequest(question='Does it hold?', agents=agents, minutes=120, deliverables=RECORD, spare_seats=GRANT),
+        StartRequest(question='Does it hold?', agents=agents, auto_mode=False, deliverables=RECORD, spare_seats=GRANT),
     ]
+    printed = capsys.readouterr().out
+    assert (
+        'Starting a lab with 1 claude-code (coordinator); auto mode; a time limit of 120 min; 3 spare seats that the '
+        f'coordinator may fill by itself: claude-code, codex{WITH_RECORD}'
+    ) in printed
+    assert 'no auto mode; no time limit; 3 spare seats' in printed
 
 
 def test_run_fills_in_the_saved_choices_for_new_labs_and_the_command_line_wins(
@@ -647,70 +662,43 @@ def test_run_takes_a_budget_from_the_command_line_and_a_lower_one_from_a_project
     assert (first.budget_tokens, first.budget_dollars) == (5_000_000, 25.5)
     assert (second.budget_tokens, second.budget_dollars) == (200_000, 3)
     printed = capsys.readouterr().out
-    assert f'no time limit; a budget of 5,000,000 tokens and 25.5 dollars{WITH_RECORD}' in printed
+    assert f'a time limit of 120 min; a budget of 5,000,000 tokens and 25.5 dollars{WITH_RECORD}' in printed
     assert f'a budget of 200,000 tokens and 3 dollars{WITH_RECORD}' in printed
 
 
-@pytest.mark.parametrize(
-    ('mine', 'theirs', 'limit'),
-    [
-        # A lower disk limit of a project counts, and a higher one or none does not. Zero means no limit.
-        (None, 50, None),
-        (None, 500, 100),
-        (200, 0, 200),
-        (0, 20, None),
-        (40, None, None),
-    ],
-)
-def test_run_takes_only_a_lower_disk_limit_from_a_projects_file(
-    serves: list[StartRequest | None],
-    project: Path,
-    capsys: pytest.CaptureFixture[str],
-    mine: int | None,
-    theirs: int | None,
-    limit: int | None,
+def test_run_says_what_it_does_not_use_of_a_projects_settings_file(
+    serves: list[StartRequest | None], project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    global_settings(project, {} if mine is None else {'disk': {'limit_gb': mine}})
-    project_settings(project, {} if theirs is None else {'disk': {'limit_gb': theirs}})
-
-    main(['run', 'Does it hold?', '--agent', 'codex:mini'])
-
-    (started,) = serves
-    assert started is not None
-    assert started.disk_gb == limit
-    assert ("Did not use the disk limit from this project's settings file" in capsys.readouterr().out) == (
-        limit is not None
+    global_settings(project, {'disk': {'limit_gb': 200}})
+    project_settings(
+        project,
+        {
+            'disk': {'limit_gb': 500},
+            'pace': {'coordinator_tokens_per_hour': 50_000_000},
+            'reviewers': {'seats': 0},
+            'votes': {'reveal_minutes': 0},
+            'reruns': {'lease_minutes': 1440},
+            'tasks': {'lease_minutes': 1},
+        },
     )
 
-
-@pytest.mark.parametrize(
-    ('mine', 'theirs', 'share'),
-    [
-        # A lower number of a project counts, and a higher one or none does not. Zero means no limit.
-        (None, 5_000, None),
-        (None, 50_000_000, 10_000_000),
-        (2_000, 0, 2_000),
-        (0, 20, None),
-        (4_000, None, None),
-    ],
-)
-def test_run_takes_only_a_lower_limit_of_the_coordinator_from_a_projects_file(
-    serves: list[StartRequest | None],
-    project: Path,
-    capsys: pytest.CaptureFixture[str],
-    mine: int | None,
-    theirs: int | None,
-    share: int | None,
-) -> None:
-    global_settings(project, {} if mine is None else {'pace': {'coordinator_tokens_per_hour': mine}})
-    project_settings(project, {} if theirs is None else {'pace': {'coordinator_tokens_per_hour': theirs}})
-
     main(['run', 'Does it hold?', '--agent', 'codex:mini'])
 
+    # The server takes the lab's settings from the files by the same rule, so the start names none of them.
     (started,) = serves
     assert started is not None
-    assert started.coordinator_tokens_per_hour == share
-    assert ("Did not use the coordinator's tokens per hour" in capsys.readouterr().out) == (share is not None)
+    assert (started.disk_gb, started.coordinator_tokens_per_hour, started.reviewer_seats) == (None, None, None)
+    printed = capsys.readouterr().out
+    for what in (
+        'the disk limit',
+        "the coordinator's tokens per hour",
+        'the number of reviewer seats',
+        'the minutes that a new post hides its votes',
+        'the minutes that a take holds a rerun',
+        'the minutes that a claim holds a task',
+    ):
+        assert f"Did not use {what} from this project's settings file" in printed
+    assert printed.index('Did not use') < printed.index('Starting a lab')
 
 
 def test_run_takes_the_coordinators_limit_from_the_command_line(
@@ -723,73 +711,6 @@ def test_run_takes_the_coordinators_limit_from_the_command_line(
     (started,) = serves
     assert started is not None
     assert started.coordinator_tokens_per_hour == 0
-
-
-@pytest.mark.parametrize(
-    ('mine', 'theirs', 'seats'),
-    [
-        # A lower number is not the stricter one: zero turns the reviewer seats off. So no number of a project counts.
-        (2, 0, 2),
-        (2, 5, 2),
-        (0, 3, 0),
-        (None, 0, 'size'),
-        (None, 20, 'size'),
-        # Without a number in the project's file, the start gives none, and the lab follows the person's file.
-        (3, None, None),
-        (None, None, None),
-    ],
-)
-def test_run_does_not_use_the_reviewer_seats_of_a_projects_file_and_says_so(
-    serves: list[StartRequest | None],
-    project: Path,
-    capsys: pytest.CaptureFixture[str],
-    mine: int | None,
-    theirs: int | None,
-    seats: int | str | None,
-) -> None:
-    global_settings(project, {} if mine is None else {'reviewers': {'seats': mine}})
-    project_settings(project, {} if theirs is None else {'reviewers': {'seats': theirs}})
-
-    main(['run', 'Does it hold?', '--agent', 'codex:mini'])
-
-    (started,) = serves
-    assert started is not None
-    assert started.reviewer_seats == seats
-    said = "Did not use the number of reviewer seats from this project's settings file" in capsys.readouterr().out
-    assert said == (theirs is not None)
-
-
-@pytest.mark.parametrize(
-    ('mine', 'theirs', 'minutes'),
-    [
-        # Zero turns the seal or the lease off, and a day hides votes or holds a rerun for a day: no direction is
-        # the stricter one, so no number of a project counts.
-        ({'votes': {'reveal_minutes': 30}}, {'votes': {'reveal_minutes': 0}}, (30, None)),
-        ({}, {'reruns': {'lease_minutes': 1440}}, (None, 10)),
-        ({}, {'votes': {'reveal_minutes': 1440}, 'reruns': {'lease_minutes': 0}}, (10, 10)),
-        # Without a number in the project's file, the start gives none, and the lab follows the person's file.
-        ({'reruns': {'lease_minutes': 5}}, {}, (None, None)),
-    ],
-)
-def test_run_does_not_use_the_reveal_time_or_the_lease_of_a_projects_file_and_says_so(
-    serves: list[StartRequest | None],
-    project: Path,
-    capsys: pytest.CaptureFixture[str],
-    mine: dict[str, object],
-    theirs: dict[str, object],
-    minutes: tuple[int | None, int | None],
-) -> None:
-    global_settings(project, mine)
-    project_settings(project, theirs)
-
-    main(['run', 'Does it hold?', '--agent', 'codex:mini'])
-
-    (started,) = serves
-    assert started is not None
-    assert (started.reveal_minutes, started.lease_minutes) == minutes
-    printed = capsys.readouterr().out
-    assert ('the minutes that a new post hides its votes' in printed) == ('votes' in theirs)
-    assert ('the minutes that a take holds a rerun' in printed) == ('reruns' in theirs)
 
 
 def test_saved_modes_come_only_from_the_file_for_all_projects_and_not_under_ask_me(
@@ -823,23 +744,29 @@ def test_in_the_home_folder_run_keeps_the_persons_own_saved_modes(
     main(['run', 'Does it hold?'])
 
     choice = AgentChoice(harness='codex', mode='plan')
-    assert serves == [StartRequest(question='Does it hold?', agents=(choice, CODEX_DESK), deliverables=RECORD)]
+    assert serves == [
+        StartRequest(question='Does it hold?', agents=(choice, CODEX_DESK), minutes=120, deliverables=RECORD)
+    ]
 
 
-def test_run_without_saved_agents_starts_at_most_twenty_harnesses(
+def test_run_without_saved_agents_starts_the_first_harness_with_a_kind_for_each_harness_of_at_most_ten(
     serves: list[StartRequest | None], project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     harnesses = {f'h{number:02}': {'command': [f'h{number:02}'], 'family': 'test'} for number in range(25)}
     global_settings(project, {'harnesses': harnesses})
-    installed(monkeypatch, *harnesses)
+    installed(monkeypatch, 'claude-code', 'codex', *harnesses)
 
     main(['run', 'Does it hold?'])
 
     started = serves[0]
     assert started is not None
-    # One place stays for the desk, which is of the first harness.
-    assert [choice.harness for choice in started.agents] == [*(f'h{number:02}' for number in range(19)), 'h00']
-    assert started.agents[-1].desk
+    assert started.agents == (AgentChoice(harness='claude-code', coordinator=True), CLAUDE_DESK)
+    assert started.spare_seats is not None
+    assert [choice.harness for choice in started.spare_seats.choices] == [
+        'claude-code',
+        'codex',
+        *(f'h{number:02}' for number in range(8)),
+    ]
 
 
 def test_run_skips_a_saved_harness_that_this_computer_lacks(
@@ -853,10 +780,14 @@ def test_run_skips_a_saved_harness_that_this_computer_lacks(
 
     main(['run', 'Does it hold?'])
 
-    # Nothing saved is left, so the lab starts one agent of each harness that this computer has.
+    # Nothing saved is left, so the lab starts Verifold's default seat, which may add agents of this computer's harness.
     assert serves == [
         StartRequest(
-            question='Does it hold?', agents=(AgentChoice(harness='claude-code'), CLAUDE_DESK), deliverables=RECORD
+            question='Does it hold?',
+            agents=(AgentChoice(harness='claude-code', coordinator=True), CLAUDE_DESK),
+            minutes=120,
+            deliverables=RECORD,
+            spare_seats=SeatGrant(seats=3, choices=(SeatChoice(harness='claude-code'),)),
         )
     ]
     printed = capsys.readouterr().out
@@ -901,9 +832,11 @@ def test_a_known_error_exits_with_its_message(monkeypatch: pytest.MonkeyPatch, e
 
 
 @pytest.mark.usefixtures('project')
-def test_an_invalid_option_exits_with_its_message() -> None:
+@pytest.mark.usefixtures('project')
+def test_an_invalid_option_exits_with_its_message(serves: list[StartRequest | None]) -> None:
     with pytest.raises(SystemExit, match='verifold: 1 validation error for StartRequest'):
-        main(['run', 'Does it hold?', '--minutes', '0'])
+        main(['run', 'Does it hold?', '--minutes', '-5'])
+    assert serves == []
 
 
 def test_an_unknown_error_in_a_group_is_raised(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1395,37 +1328,41 @@ def test_folder_says_when_the_project_has_no_lab(tmp_path: Path, monkeypatch: py
         main(['folder'])
 
 
-def test_run_grants_spare_seats_from_the_command_line_only(serves: list[StartRequest | None], project: Path) -> None:
-    # A project's file names no grant: the settings have no place for one.
-    project_settings(project, {'setup': {'agents': [{'harness': 'codex'}]}})
+def test_run_grants_spare_seats_from_the_command_line_or_the_persons_own_settings(
+    serves: list[StartRequest | None], project: Path
+) -> None:
+    saved = {'seats': 1, 'choices': [{'harness': 'codex', 'model': 'mini', 'mode': 'plan'}, {'harness': 'gone'}]}
+    global_settings(project, {'setup': {'spare_seats': saved}})
+    flags = ['--spare-seats', '2', '--spare-seat', 'codex:mini', '--spare-seat', 'claude-code:opus:high:plan']
 
-    main(
-        [
-            'run',
-            'Does it hold?',
-            '--agent',
-            'codex:mini,coordinator',
-            '--spare-seats',
-            '2',
-            '--spare-seat',
-            'codex:mini',
-            '--spare-seat',
-            'claude-code:opus:high:plan',
-        ]
-    )
-    main(['run', 'Does it hold?', '--agent', 'codex:mini'])
+    main(['run', 'Does it hold?', '--agent', 'codex:mini,coordinator', *flags])
+    main(['run', 'Does it hold?', '--agent', 'codex:mini,coordinator'])
+    main(['run', 'Does it hold?', '--agent', 'codex:mini,coordinator', '--ask-me'])
+    global_settings(project, {'setup': {'spare_seats': {'seats': 0}}})
+    main(['run', 'Does it hold?'])
 
-    granted, plain = serves
-    assert granted is not None
-    assert plain is not None
-    assert granted.spare_seats == SeatGrant(
+    given, mine, asked, none = (start.spare_seats for start in serves if start)
+    assert given == SeatGrant(
         seats=2,
         choices=(
             SeatChoice(harness='codex', model='mini'),
             SeatChoice(harness='claude-code', model='opus', effort='high', mode='plan'),
         ),
     )
-    assert plain.spare_seats is None
+    # The saved grant keeps the kinds that this computer has, and under `--ask-me` no kind has a mode.
+    assert mine == SeatGrant(seats=1, choices=(SeatChoice(harness='codex', model='mini', mode='plan'),))
+    assert asked == SeatGrant(seats=1, choices=(SeatChoice(harness='codex', model='mini'),))
+    # A saved grant of no seats takes Verifold's default grant back.
+    assert none is None
+
+
+def test_a_projects_file_holds_no_grant_of_spare_seats(serves: list[StartRequest | None], project: Path) -> None:
+    project_settings(project, {'setup': {'spare_seats': {'seats': 2, 'choices': [{'harness': 'codex'}]}}})
+
+    with pytest.raises(SystemExit, match="A project's file can come from someone else"):
+        main(['run', 'Does it hold?', '--agent', 'codex:mini,coordinator'])
+
+    assert serves == []
 
 
 @pytest.mark.parametrize(
