@@ -1,3 +1,4 @@
+import { PERSON } from '../api/types.ts';
 import type {
   AgentView,
   AllowanceView,
@@ -5,8 +6,11 @@ import type {
   CandidateView,
   Deliverable,
   DeliverableOffer,
+  DeskAction,
+  DeskView,
   HeadlineView,
   LabView,
+  MeasureView,
   Missed,
   Post,
   PostView,
@@ -14,7 +18,9 @@ import type {
 } from '../api/types.ts';
 import { counted } from './agents.ts';
 import { allowanceHeading } from './allowances.ts';
-import { shownValue } from './dashboard.ts';
+import { names, rerunMark, shownValue } from './dashboard.ts';
+import type { Mark } from './dashboard.ts';
+import { actionsOn } from './desk.ts';
 import { ago, duration, minutesBetween } from './format.ts';
 import { LIMIT_NAMES, halted } from './limits.ts';
 import { orderNeeds } from './needs.ts';
@@ -325,11 +331,13 @@ export interface Change {
 }
 
 /**
- * The number line of the top: the newest report of the headline number, its change since the first report, where it
- * began, and how old the newest report is.
+ * The number line of the top: the newest report of the headline number with its label, its change since the first
+ * report, where it began, how old the newest report is, and whether another agent reran it.
  */
 export interface NumberLine {
   readonly value: string;
+  /** The headline number's label, as "Account value". */
+  readonly label: string;
   /** `null` when the two reports have different units, and from an older server. */
   readonly change: Change | null;
   /** "It began at $400.", or `null` from an older server. */
@@ -337,6 +345,8 @@ export interface NumberLine {
   /** "First milestone $1000.", or `null` while the person stated none or nothing is counted. */
   readonly milestone: string | null;
   readonly checked: string;
+  /** Whether another agent reran the newest report, and what the rerun found. */
+  readonly rerun: Mark;
 }
 
 /** The age under which a report of the headline number reads "checked just now". */
@@ -345,9 +355,11 @@ const JUST_NOW = 30;
 /**
  * Return the number line, or `null` for a lab with no headline number or no report of it yet. The age is the time
  * that the newest report holds for. While the first report is the newest one, the line says so in place of the age.
+ * `agents` names who reran the number.
  */
 export function numberLine(
   headline: HeadlineView | null | undefined,
+  agents: readonly AgentView[],
   now: Date,
 ): NumberLine | null {
   if (!headline?.measure) return null;
@@ -356,6 +368,8 @@ export function numberLine(
   const minutes = minutesBetween(measure.as_of, now);
   return {
     value: shownValue(measure),
+    label: headline.label,
+    rerun: rerunFact(measure, agents),
     change: typeof headline.change === 'string' ? changeSince(headline.change, measure.unit) : null,
     start: first ? `It began at ${shownValue(first)}.` : null,
     milestone: milestoneLine(headline),
@@ -365,6 +379,28 @@ export function numberLine(
         : minutes < JUST_NOW
           ? 'checked just now'
           : `last checked ${duration(minutes)} ago`,
+  };
+}
+
+/**
+ * Return whether another agent reran the newest report of the headline number, and what the rerun found, in the
+ * words of the number line: "No other agent reran it.", "Meridian reran it, and it held.", or "Meridian reran it,
+ * and it did not hold." A report that is disputed without a rerun that did not hold adds "It is disputed." The tone
+ * is the one of the lab page's mark: a rerun that did not hold is bad, and one that held is good while nothing
+ * disputes the report.
+ */
+export function rerunFact(measure: MeasureView, agents: readonly AgentView[]): Mark {
+  const held = measure.rerun_by;
+  const failed = measure.rerun_failed_by;
+  const parts = [
+    held.length + failed.length === 0 ? 'No other agent reran it.' : null,
+    held.length > 0 ? `${names(agents, held)} reran it, and it held.` : null,
+    failed.length > 0 ? `${names(agents, failed)} reran it, and it did not hold.` : null,
+    measure.standing === 'disputed' && failed.length === 0 ? 'It is disputed.' : null,
+  ];
+  return {
+    text: parts.filter((part) => part !== null).join(' '),
+    tone: rerunMark(measure, agents).tone,
   };
 }
 
@@ -458,6 +494,27 @@ export function uncut(text: string): string {
  */
 export function unseated(agents: readonly AgentView[]): readonly AgentView[] {
   return agents.map((view) => ({ ...view, seat: view.agent.name }));
+}
+
+/** A message of the person in the desk chat, with what the desk did on it. */
+export interface Told {
+  readonly item: PostView;
+  /** The desk's actions that rest on the message, oldest first. None is empty. */
+  readonly actions: readonly DeskAction[];
+}
+
+/**
+ * Return what the person told the lab through the desk: each of the person's messages in the desk chat on which the
+ * desk acted, newest first, with the desk's actions on it. A message that the desk only answered is left out. A lab
+ * without a desk has none.
+ */
+export function toldSince(desk: DeskView | null | undefined): readonly Told[] {
+  if (!desk) return [];
+  return (desk.thread?.posts ?? [])
+    .filter((item) => item.post.author === PERSON)
+    .map((item) => ({ item, actions: actionsOn(desk, item.post.id) }))
+    .filter((told) => told.actions.length > 0)
+    .reverse();
 }
 
 /** Return a count of tokens in words, as "463,210", "74.2 million", or "2.3 billion". */

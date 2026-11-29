@@ -743,6 +743,7 @@ describe('the threads of an opened line', () => {
   });
 
   it('shows who is on a thread with the age of its newest post, and starts an entry with nobody on it with its title', () => {
+    // Nothing is seen in a browser that stores nothing, so every entry is new.
     const html = page({ page: 'home', line: 'b-3' });
     const first = html.slice(html.indexOf('<li class="l-entry d0 w-found">'));
     assert.ok(
@@ -757,18 +758,22 @@ describe('the threads of an opened line', () => {
     );
     assert.ok(
       first.includes(
-        '<p class="l-facts"><span class="w-state"><i class="w-mark" aria-hidden="true"></i>Found something</span><span>51 findings</span><span class="l-held"><i aria-hidden="true"></i>3 confirmed</span></p></li>',
+        '<p class="l-facts"><span class="w-state"><i class="w-mark" aria-hidden="true"></i>Found something</span><span>51 findings</span><span class="l-held"><i aria-hidden="true"></i>3 confirmed</span><span class="f-new">New</span></p></li>',
       ),
     );
     assert.ok(
       html.includes(
-        '<li class="l-entry d1 w-quiet"><a class="l-title" href="#/home/line/b-3/t-7">OpenRouter request shares versus weekly market prices</a><p class="l-facts"><span class="w-state"><i class="w-mark" aria-hidden="true"></i>Quiet</span><span>3 findings</span></p></li>',
+        '<li class="l-entry d1 w-quiet"><a class="l-title" href="#/home/line/b-3/t-7">OpenRouter request shares versus weekly market prices</a><p class="l-facts"><span class="w-state"><i class="w-mark" aria-hidden="true"></i>Quiet</span><span>3 findings</span><span class="f-new">New</span></p></li>',
       ),
     );
     assert.ok(
       html.includes('<li class="l-entry d0 w-dead"><a class="l-title" href="#/home/line/b-3/t-9">'),
     );
-    assert.ok(html.includes('Dead end</span><span>3 findings</span></p></li>'));
+    assert.ok(
+      html.includes(
+        'Dead end</span><span>3 findings</span><span class="f-new">New</span></p></li>',
+      ),
+    );
     // Courtline and the agent without a chosen name are on t-10, each with the age of its own newest post there.
     assert.ok(
       html.includes('<b>Courtline</b></button><span class="l-age">6 min ago</span></span>'),

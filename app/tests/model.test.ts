@@ -241,7 +241,7 @@ describe('a number for the person', () => {
         '0',
         '-3.14',
         '-0.0004567',
-        '1234567.89',
+        '1,234,567.89',
       ],
     );
     // A text that is no plain decimal stays as it is.

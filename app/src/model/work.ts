@@ -8,10 +8,13 @@ import type {
   ThreadSummary,
 } from '../api/types.ts';
 import { authorName, counted, members } from './agents.ts';
-import { ago, minutesBetween } from './format.ts';
+import { ago, dayClock, duration, minutesBetween } from './format.ts';
 import { ended, uncut } from './home.ts';
+import { openToRead } from './readonly.ts';
 import { place } from './route.ts';
 import type { HomeRoute } from './route.ts';
+import { quietBand } from './status.ts';
+import { minutesLeft } from './time.ts';
 import { questionThread } from './turns.ts';
 
 /** The state of a line of work, as one word on its row. */
@@ -277,6 +280,8 @@ export interface TheWork {
   readonly quiet: readonly WorkRow[];
   /** In the lab's first half hour: when it began and how many of its agents have started. */
   readonly early: string | null;
+  /** While no agent works in a lab that runs: for how long, when the next alarm rings, and the time left. */
+  readonly idle: string | null;
 }
 
 /** Return the rows of "The work". */
@@ -301,7 +306,49 @@ export function theWork(facts: WorkFacts, now: Date): TheWork {
     ],
     quiet: folds ? quiet : [],
     early: earlyLine(facts.lab, now),
+    idle: idleLine(facts.lab, now),
   };
+}
+
+/**
+ * Return the line under the list while no agent works, with the facts of the lab page's band of a quiet lab: for how
+ * long no agent has worked, when the next alarm rings, and how much time the lab has left, as "No agent has worked in
+ * the last 40 min. The next alarm rings at 15:30. The lab has 9 h 50 min left." `null` while an agent is in a turn, in
+ * a lab without an agent, and in a lab that ended, whose end the top already states.
+ *
+ * An alarm for a quiet board has no time of day, so with both kinds the line names both and not which rings first.
+ */
+export function idleLine(lab: LabView, now: Date): string | null {
+  if (ended(lab) || openToRead(lab) !== null || quietBand(lab, now) === null) return null;
+  const here = counted(lab.agents);
+  const byTime = (first: string, second: string): number => Date.parse(first) - Date.parse(second);
+  const last = here
+    .flatMap((view) => (view.turn_ended_at ? [view.turn_ended_at] : []))
+    .sort(byTime)
+    .at(-1);
+  const minutes = last ? minutesBetween(last, now) : 0;
+  const alarms = here.flatMap((view) => (view.alarm ? [view.alarm] : []));
+  const timed = alarms
+    .flatMap((alarm) => (!alarm.quiet && alarm.rings_at ? [alarm.rings_at] : []))
+    .sort(byTime)[0];
+  const quiet = alarms
+    .flatMap((alarm) => (alarm.quiet ? [Math.round(alarm.minutes)] : []))
+    .sort((first, second) => first - second)[0];
+  const after = quiet === undefined ? null : `after ${duration(quiet)} with no new post`;
+  const at = timed ? `at ${dayClock(timed, now)}` : null;
+  return [
+    minutes > 0 ? `No agent has worked in the last ${duration(minutes)}.` : 'No agent is working.',
+    at && after
+      ? `The next alarm rings ${at}, or ${after}.`
+      : at
+        ? `The next alarm rings ${at}.`
+        : after
+          ? `An alarm rings ${after}.`
+          : 'No agent has an alarm.',
+    lab.ends_at === null ? null : `The lab has ${duration(minutesLeft(lab, now))} left.`,
+  ]
+    .filter((part) => part !== null)
+    .join(' ');
 }
 
 /** Return the words of the row of the Quiet lines: their names, and that nobody is on them. */

@@ -145,10 +145,10 @@ describe('the marks on a measure', () => {
     );
   });
 
-  it('shows the number exactly as the record holds it, with a unit of one sign first', () => {
+  it('shows the number with every digit that the record holds, in groups of three, with a unit of one sign first', () => {
     assert.equal(
       measureValue(measure({ value: '1234567890123456.123456' })),
-      '$1234567890123456.123456',
+      '$1,234,567,890,123,456.123456',
     );
     assert.equal(measureValue(measure({ value: '-0.5', unit: 'USD' })), '-0.5 USD');
     assert.equal(measureValue(measure({ value: '12', unit: '' })), '12');
@@ -436,16 +436,16 @@ describe('the Dashboard tab', () => {
     assert.equal(milestonesLine(headline()), null);
     assert.equal(
       milestonesLine(headline({ milestones: stated, reached: 0, next_milestone: 0 })),
-      'Your milestones: $1000, $10000, $100000. Next: $1000.',
+      'Your milestones: $1,000, $10,000, $100,000. Next: $1,000.',
     );
     assert.equal(
       milestonesLine(headline({ milestones: stated, reached: 3, next_milestone: null })),
-      'Your milestones: $1000, $10000, $100000. The newest measure reached all of them.',
+      'Your milestones: $1,000, $10,000, $100,000. The newest measure reached all of them.',
     );
     // Nothing counted, such as for a newest measure in another unit: the line says the milestones alone.
     assert.equal(
       milestonesLine(headline({ milestones: stated, reached: null, next_milestone: null })),
-      'Your milestones: $1000, $10000, $100000.',
+      'Your milestones: $1,000, $10,000, $100,000.',
     );
     assert.equal(
       milestonesLine(
@@ -488,7 +488,7 @@ describe('the Dashboard tab', () => {
         reload={() => undefined}
       />,
     );
-    assert.match(stated, /Your milestones: 1000 USD, 10000 USD\. Next: 1000 USD\./);
+    assert.match(stated, /Your milestones: 1,000 USD, 10,000 USD\. Next: 1,000 USD\./);
     assert.match(stated, /class="d-unit"[^>]*value="USD"/);
     assert.match(stated, /Take them back/);
     assert.match(MILESTONES_FORM, /^Write the milestones as numbers/);

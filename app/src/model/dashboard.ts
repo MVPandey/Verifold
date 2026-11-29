@@ -45,7 +45,7 @@ export interface Mark {
   readonly tone: MarkTone;
 }
 
-function names(agents: readonly AgentView[], ids: readonly string[]): string {
+export function names(agents: readonly AgentView[], ids: readonly string[]): string {
   const called = ids.map((id) => authorName(agents, id));
   return called.length < 3
     ? called.join(' and ')

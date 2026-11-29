@@ -10,7 +10,7 @@ import type {
   PostView,
 } from '../api/types.ts';
 import { authorName } from './agents.ts';
-import { ago, dayClock, duration, minutesBetween, readable } from './format.ts';
+import { ago, dayClock, duration, grouped, minutesBetween, readable } from './format.ts';
 
 /** An action post as the server sends it. */
 export type ActionPost = Extract<Post, { kind: 'action' }>;
@@ -21,13 +21,13 @@ export function isAction(item: PostView): item is PostView & { readonly post: Ac
 }
 
 /**
- * Return an amount in an allowance's unit, as the record holds it. A unit of one sign, such as `$`, comes first, as
- * `$4.25`. Any other unit comes after the number, as `4.25 USD`. The board knows no currency, so the app rounds
- * nothing.
+ * Return an amount in an allowance's unit, as the record holds it, with its digits in groups of three, as `$1,000`.
+ * A unit of one sign, such as `$`, comes first, as `$4.25`. Any other unit comes after the number, as `4.25 USD`.
+ * The board knows no currency, so the app rounds nothing.
  */
 export function amount(value: string, unit: string): string {
   const sign = [...unit].length === 1 && !/[\p{L}\p{N}]/u.test(unit);
-  return sign ? `${unit}${value}` : `${value} ${unit}`;
+  return sign ? `${unit}${grouped(value)}` : `${grouped(value)} ${unit}`;
 }
 
 /**
