@@ -37,17 +37,7 @@ import { Wall } from '../src/ui/LabPage.tsx';
 import { Turns } from '../src/ui/Thread.tsx';
 import { VoteDetail, Why } from '../src/ui/Votes.tsx';
 import type { MarkActions } from '../src/ui/Votes.tsx';
-import {
-  DEFAULTS,
-  HARNESSES,
-  agentView,
-  ask,
-  labView,
-  postView,
-  result,
-  summary,
-  FINDINGS,
-} from './fixtures.ts';
+import { HARNESSES, agentView, ask, labView, postView, result, summary } from './fixtures.ts';
 
 const named = (id: string, name: string, changes: Partial<AgentView> = {}): AgentView =>
   agentView(id, { agent: { ...agentView(id).agent, name }, ...changes });
@@ -456,9 +446,8 @@ describe('the lab page with votes and badges', () => {
       folder: '~/code/kalshi',
       harnesses: HARNESSES,
       question: lab.question,
-      defaults: DEFAULTS,
+      choices: null,
       defaults_from: null,
-      findings_deliverable: FINDINGS,
     },
     lab,
     threads,

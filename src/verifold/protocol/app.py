@@ -7,6 +7,7 @@ from pydantic import AfterValidator, AwareDatetime, Field, JsonValue, StringCons
 
 from verifold.protocol.agents import (
     Agent,
+    AgentChoice,
     AgentChoices,
     Label,
     Name,
@@ -29,7 +30,6 @@ from verifold.protocol.allowances import (
     Unit,
 )
 from verifold.protocol.deliverables import (
-    FINDINGS_RECORD,
     MAX_DELIVERABLES,
     DeliverableLine,
     OfferLine,
@@ -58,10 +58,10 @@ from verifold.protocol.join import (
     ThreadView,
 )
 from verifold.protocol.measures import HeadlineLabel, MeasureValue
-from verifold.protocol.moves import SeatGrant
 from verifold.protocol.posts import MAX_BODY, MAX_HEADLINE, Body
 from verifold.protocol.record import Record
 from verifold.protocol.settings import (
+    DEFAULT_MINUTES,
     MAX_BOARD_MINUTES,
     MAX_BUDGET_DOLLARS,
     MAX_BUDGET_TOKENS,
@@ -72,6 +72,7 @@ from verifold.protocol.settings import (
     SettingsLevel,
     SetupDefaults,
 )
+from verifold.protocol.spare import SeatGrant
 from verifold.protocol.usage import DiskUse, SeatLimits, Usage
 from verifold.protocol.votes import Badge, BadgeAction, Direction, ProposalLine, Why
 
@@ -820,6 +821,30 @@ class HarnessOption(Record):
     """What a session of the harness offers, or `None` until the harness answers, or when it didn't."""
 
 
+class StartChoices(Record):
+    """
+    What a new lab in this folder starts with on this computer.
+
+    It holds the person's saved choices for new labs, as a start takes them from the settings files, or else
+    Verifold's defaults.
+    """
+
+    agents: tuple[AgentChoice, ...] = ()
+    """The seats, the desk among them. Empty when this computer has no harness that Verifold knows."""
+    spare_seats: SeatGrant = SeatGrant(seats=0)
+    """
+    The grant of spare seats for the coordinator. It names its kinds also with zero seats, so that a number that the
+    person gives it has kinds.
+    """
+    auto_mode: bool = True
+    minutes: int | None = Field(default=DEFAULT_MINUTES, ge=1, le=MAX_MINUTES)
+    """How long the agents may work. `None` means no time limit."""
+    budget_tokens: int | None = Field(default=None, ge=1, le=MAX_BUDGET_TOKENS)
+    budget_dollars: float | None = Field(default=None, gt=0, le=MAX_BUDGET_DOLLARS)
+    notes: tuple[str, ...] = ()
+    """What a start leaves out of the saved choices or out of a project's settings file, one line each."""
+
+
 class SetupView(Record):
     """What the setup screen needs: the project folder, the harnesses, and the folder's lab, if any."""
 
@@ -828,12 +853,10 @@ class SetupView(Record):
     harnesses: tuple[HarnessOption, ...]
     question: str | None = None
     """The question of the lab in this folder, or `None` when the folder has no lab yet."""
-    defaults: SetupDefaults = SetupDefaults()
-    """What the setup starts with: the person's saved choices for new labs, or Verifold's defaults."""
+    choices: StartChoices | None = None
+    """What a new lab starts with, or `None` while the folder has a lab: the setup's choices then go unused."""
     defaults_from: str | None = None
     """The settings file that the saved choices come from, which can be the project's own, or `None`."""
-    findings_deliverable: Sentence = FINDINGS_RECORD
-    """The sentence of the record of findings, which the setup starts with while `defaults.findings_record` holds."""
 
 
 class StartRequest(Record):
@@ -875,7 +898,7 @@ class StartRequest(Record):
     spare_seats: SeatGrant | None = None
     """
     The spare seats that the person grants the coordinator from the start: how many agents it may add by itself,
-    and of which kinds. `None` grants none. No settings file holds a grant.
+    and of which kinds. `None` grants none.
     """
 
     @model_validator(mode='after')

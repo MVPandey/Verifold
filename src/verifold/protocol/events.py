@@ -25,10 +25,11 @@ from verifold.protocol.allowances import AllowanceId, AllowanceTerms
 from verifold.protocol.deliverables import Decision, Sentence
 from verifold.protocol.grants import Grant
 from verifold.protocol.ids import PERSON, AgentId, BranchId, CommitId, DeliverableId, PostId, ThreadId
-from verifold.protocol.moves import Note, PaceMove, Question, SeatGrant
+from verifold.protocol.moves import Note, PaceMove, Question
 from verifold.protocol.posts import Post
 from verifold.protocol.record import Record, by_person, unset
 from verifold.protocol.settings import MAX_BUDGET_DOLLARS, MAX_BUDGET_TOKENS, MAX_MINUTES, Settings
+from verifold.protocol.spare import SeatGrant
 from verifold.protocol.threads import Thread
 from verifold.protocol.usage import SeatLimits, Usage
 from verifold.protocol.votes import Badge, BadgeAction, Direction, Why

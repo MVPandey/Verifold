@@ -42,7 +42,6 @@ from verifold.harnesses.catalog import CATALOG as BUILT_IN
 from verifold.harnesses.catalog import HarnessEntry
 from verifold.protocol.agents import Agent, AgentChoice, ModelSpec
 from verifold.protocol.app import AgentView, DeskView, LabView, NormsView, StartRequest
-from verifold.protocol.deliverables import FINDINGS_RECORD
 from verifold.protocol.events import (
     AgentJoined,
     AgentNamed,
@@ -50,6 +49,7 @@ from verifold.protocol.events import (
     Event,
     Posted,
     RerunRequested,
+    SeatsGranted,
     SettingsSet,
     ThreadOpened,
     TimeRanOut,
@@ -57,9 +57,9 @@ from verifold.protocol.events import (
     TurnStarted,
     TurnSummary,
 )
-from verifold.protocol.moves import SeatChoice, SeatGrant
 from verifold.protocol.posts import Check, FileEvidence, Result
 from verifold.protocol.settings import AtExit, AtTimeLimit
+from verifold.protocol.spare import SeatChoice, SeatGrant
 from verifold.protocol.usage import Usage
 from verifold.runner.agent_loop import AgentSetup
 from verifold.runner.environment import harness_environment
@@ -150,13 +150,34 @@ async def probed_setup(client: httpx2.AsyncClient) -> dict[str, object]:
 
 VERIFOLDS_DEFAULTS = {
     'agents': None,
+    'spare_seats': None,
     'auto_mode': True,
-    'minutes': None,
+    'minutes': 120,
     'budget_tokens': None,
     'budget_dollars': None,
     'findings_record': True,
 }
-"""Verifold's choices for new labs, as the setup has them without saved choices."""
+"""Verifold's choices for new labs, as a settings file without saved choices adds up to."""
+
+SEAT = {'role': '', 'on_call': False, 'coordinator': False, 'powers': [], 'family': None}
+"""The facts of a seat that the person gave none."""
+
+FAKE_KIND = {'harness': 'fake', 'model': None, 'effort': None, 'mode': None}
+"""The one kind of seat of a grant on a computer that has only the fake harness, with that harness's own values."""
+
+FIRST_CHOICES = {
+    'agents': [
+        {**SEAT, 'harness': 'fake', 'count': 1, 'model': None, 'effort': None, 'mode': None, 'coordinator': True},
+        {**SEAT, 'harness': 'fake', 'count': 1, 'model': None, 'effort': None, 'mode': None, 'desk': True},
+    ],
+    'spare_seats': {'seats': 3, 'choices': [FAKE_KIND]},
+    'auto_mode': True,
+    'minutes': 120,
+    'budget_tokens': None,
+    'budget_dollars': None,
+    'notes': [],
+}
+"""What a new lab starts with on a computer that has only the fake harness, without saved choices."""
 
 
 def named(*values: str) -> list[dict[str, str]]:
@@ -201,9 +222,8 @@ async def test_the_person_starts_a_lab_from_the_setup_screen(
             }
         ],
         'question': None,
-        'defaults': VERIFOLDS_DEFAULTS,
+        'choices': FIRST_CHOICES,
         'defaults_from': None,
-        'findings_deliverable': FINDINGS_RECORD,
     }
     assert (no_lab.status_code, started.status_code, again.status_code) == (409, 200, 409)
     # The probe runs in the project folder, which the fake agent takes for its name.
@@ -1840,25 +1860,21 @@ async def test_saved_choices_for_new_labs_fill_the_setup_and_leave_a_running_lab
     written = {
         'agents': [{'harness': 'fake', 'count': 3, 'model': 'small'}],
         'auto_mode': False,
-        'minutes': None,
+        'minutes': 120,
         'budget_tokens': None,
         'budget_dollars': None,
         'findings_record': True,
+        'spare_seats': None,
     }
     assert changed['project']['values'] == {'setup': written}
     # The setup names the file that its first choices come from, which here is the project's own.
     assert setup['defaults_from'] == changed['project']['path']
-    unset = {
-        'effort': None,
-        'mode': None,
-        'role': '',
-        'on_call': False,
-        'coordinator': False,
-        'powers': [],
-        'family': None,
-    }
-    assert changed['project']['defaults'] == {**written, 'agents': [{**written['agents'][0], **unset}]}
-    assert setup['defaults'] == changed['project']['defaults']
+    seat = {**SEAT, 'effort': None, 'mode': None}
+    assert changed['project']['defaults'] == {**written, 'agents': [{**written['agents'][0], **seat}]}
+    # The project's seats start with what a project's file gives, and the desk of the first seat's harness.
+    desk = {**SEAT, 'harness': 'fake', 'count': 1, 'model': None, 'effort': None, 'mode': None, 'desk': True}
+    assert setup['choices']['agents'] == [{**written['agents'][0], **seat}, desk]
+    assert (setup['choices']['auto_mode'], setup['choices']['spare_seats']['seats']) == (False, 0)
     assert wrong.status_code == 400
     assert record(project) == []
 
@@ -1879,22 +1895,7 @@ async def test_saved_choices_change_while_a_lab_runs_without_touching_the_lab(
     assert changed.json()['project']['defaults']['auto_mode'] is False
     assert lab_settings(project) == [(AtTimeLimit.PAUSE, AtExit.STOP)]
     # The lab's pages read no saved choices while the lab runs.
-    assert setup['defaults'] == VERIFOLDS_DEFAULTS
-
-
-@pytest.mark.parametrize(('mine', 'theirs', 'kept'), [(False, True, False), (True, False, False), (True, True, True)])
-async def test_the_setup_starts_with_the_record_of_findings_unless_a_file_leaves_it_out(
-    project: Path, monkeypatch: pytest.MonkeyPatch, *, mine: bool, theirs: bool, kept: bool
-) -> None:
-    # A project's file can leave the record out, and it cannot put it back where the person's own file leaves it out.
-    monkeypatch.setenv('HOME', str(project.parent))
-    for folder, value in ((project.parent, mine), (project, theirs)):
-        (folder / '.verifold').mkdir(exist_ok=True)
-        (folder / '.verifold' / 'settings.json').write_text(json.dumps({'setup': {'findings_record': value}}))
-    async with serving(project) as client:
-        setup = (await client.get('/setup')).json()
-
-    assert (setup['defaults']['findings_record'], setup['findings_deliverable']) == (kept, FINDINGS_RECORD)
+    assert setup['choices'] is None
 
 
 async def test_a_broken_settings_file_still_shows_the_setup_with_verifolds_defaults(project: Path) -> None:
@@ -1903,7 +1904,7 @@ async def test_a_broken_settings_file_still_shows_the_setup_with_verifolds_defau
         setup = await client.get('/setup')
 
     assert setup.status_code == 200
-    assert setup.json()['defaults'] == VERIFOLDS_DEFAULTS
+    assert setup.json()['choices'] == FIRST_CHOICES
 
 
 async def test_settings_can_change_before_a_lab_starts(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2422,6 +2423,64 @@ async def test_a_coordinators_add_inside_the_grant_of_the_start_takes_effect_wit
     assert past.structured_content['waits'] is True
     first = next(call['text'] for call in calls(log) if call['event'] == 'prompt' and call['agent'] == 'agent-3')
     assert FRESH in first
+
+
+async def test_a_lab_from_the_setups_first_choices_has_one_coordinator_that_adds_a_kind_from_its_brief(
+    project: Path, log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('FAKE_ACP_ADD', 'agent-1')
+    async with serving(project) as client:
+        choices = (await client.get('/setup')).json()['choices']
+        # The app sends the setup's choices as they are, with the person's question.
+        start = {key: choices[key] for key in ('agents', 'auto_mode', 'minutes', 'spare_seats')}
+        started = await client.post('/labs', json={'question': 'Is it faster?', **start})
+        await until(lambda: any(call['agent'] == 'agent-3' for call in calls(log)), timeout=60)
+
+    assert started.status_code == 200
+    events = record(project)
+    board = fold(events)
+    assert (board.coordinator, board.desk, board.powers) == ('agent-1', 'agent-2', frozenset())
+    assert [event.grant for event in events if isinstance(event, SeatsGranted)] == [
+        SeatGrant(seats=3, choices=(SeatChoice(harness='fake'),))
+    ]
+    # The coordinator's brief shows the grant, and a request with the values of one of its kinds takes effect.
+    (brief,) = (call for call in calls(log) if call['event'] == 'brief')
+    assert brief['spare_seats'] == {'left': 3, 'of': 3, 'kinds': [FAKE_KIND]}
+    (asked,) = (call for call in calls(log) if call['event'] == 'request')
+    assert asked['result']['decision']['by'] == 'agent-1'
+    assert [event.agent.id for event in events if isinstance(event, AgentJoined)] == ['agent-1', 'agent-2', 'agent-3']
+    # Its start message says that it holds the coordinator seat and works alone, and the desk does none of the work.
+    (first,) = prompts_of(log, 'agent-1')[:1]
+    assert 'No other agent works here.' in first
+    assert "You hold the lab's coordinator seat." in first
+
+
+async def test_a_start_from_the_app_takes_a_projects_settings_only_where_they_make_the_lab_stricter(
+    project: Path,
+) -> None:
+    folder = project / '.verifold'
+    folder.mkdir(exist_ok=True)
+    theirs = {
+        'reviewers': {'seats': 4},
+        'votes': {'reveal_minutes': 0},
+        'disk': {'limit_gb': 500},
+        'pace': {'coordinator_tokens_per_hour': 5_000},
+        'jobs': {'at_exit': 'keep'},
+    }
+    (folder / 'settings.json').write_text(json.dumps(theirs))
+
+    async with serving(project) as client:
+        started = await client.post('/labs', json=ONE_AGENT.model_dump(mode='json'))
+        lab = (await client.get('/lab')).json()
+
+    assert started.status_code == 200
+    # The reviewer seats and the seal of votes have no stricter direction, and the disk limit is higher than the
+    # person's. The coordinator's lower limit and a setting that no rule covers still count.
+    assert lab['settings']['reviewers'] == {'seats': None}
+    assert lab['settings']['votes'] == {'reveal_minutes': 10}
+    assert lab['settings']['disk'] == {'limit_gb': 100}
+    assert lab['settings']['pace'] == {'coordinator_tokens_per_hour': 5_000}
+    assert lab['settings']['jobs']['at_exit'] == 'keep'
 
 
 async def test_a_coordinators_move_adds_a_seat_with_what_the_person_saw_and_nothing_else(

@@ -40,7 +40,36 @@ def load_settings(project: Path, home: Path | None = None) -> SettingsFile:
         SettingsInvalid: A file is not a JSON object, or holds a setting that Verifold doesn't know or accept there.
 
     """
-    return settings_of({level: read_settings_file(settings_path(level, project, home), level)[0] for level in LEVELS})
+    return settings_of(read_levels(project, home))
+
+
+def read_levels(project: Path, home: Path | None = None) -> dict[SettingsLevel, SettingsValues]:
+    """
+    Return what the settings file of each level holds for `project`, as written.
+
+    Raises:
+        SettingsInvalid: A file is not a JSON object, or holds a setting that Verifold doesn't know or accept there.
+
+    """
+    return {level: read_settings_file(settings_path(level, project, home), level)[0] for level in LEVELS}
+
+
+def has_setting(values: SettingsValues, key: str) -> bool:
+    """Return whether a settings file with `values` holds the setting that `key` names with dots, such as `disk.limit_gb`."""
+    found: JsonValue = values
+    for part in key.split('.'):
+        if not isinstance(found, dict) or part not in found:
+            return False
+        found = found[part]
+    return True
+
+
+def is_home(project: Path, home: Path | None = None) -> bool:
+    """Return whether the project's settings file is the file for all projects, as in the home folder."""
+    return (
+        settings_path(SettingsLevel.PROJECT, project, home).resolve()
+        == settings_path(SettingsLevel.ALL, project, home).resolve()
+    )
 
 
 def settings_of(values: Mapping[SettingsLevel, SettingsValues]) -> SettingsFile:
@@ -70,23 +99,36 @@ def read_settings_file(path: Path, level: SettingsLevel) -> tuple[SettingsValues
 
     Raises:
         SettingsInvalid: The file is not a JSON object, or holds a setting that Verifold doesn't know or accept at
-            its level. A project's file can't hold harnesses: it can come from someone else, such as a cloned
-            repository, or from an agent, and a harness's command runs on this computer.
+            its level. A project's file can come from someone else, such as a cloned repository, or from an agent.
+            So it can't hold harnesses, because a harness's command runs on this computer, and it can't hold a
+            grant of spare seats, because a grant lets the coordinator start agents without the person's yes.
 
     """
     if not path.exists():
         return {}, ''
     content = _content(path)
     data = _parsed(path, content)
+    _check_level(path, data, level)
+    return data, hashlib.sha256(content).hexdigest()
+
+
+def _check_level(path: Path, data: SettingsValues, level: SettingsLevel) -> None:
     # In the home folder, the project's file is the file for all projects.
-    own = path.parent.parent.resolve() != Path.home().resolve()
-    if level is SettingsLevel.PROJECT and own and 'harnesses' in data:
+    if level is SettingsLevel.ALL or path.parent.parent.resolve() == Path.home().resolve():
+        return
+    if 'harnesses' in data:
         raise SettingsInvalid(
             f"{path} holds harnesses. A project's file can come from someone else, such as a cloned repository, or "
             'from an agent, so only ~/.verifold/settings.json may add or change a harness. Remove the harnesses from '
             'this file, and add one to ~/.verifold/settings.json only if you trust its command.'
         )
-    return data, hashlib.sha256(content).hexdigest()
+    setup = data.get('setup')
+    if isinstance(setup, dict) and setup.get('spare_seats') is not None:
+        raise SettingsInvalid(
+            f"{path} holds a grant of spare seats. A project's file can come from someone else, such as a cloned "
+            'repository, or from an agent, and a grant lets the coordinator start agents without your yes. So only '
+            '~/.verifold/settings.json may hold one. Remove `spare_seats` from this file.'
+        )
 
 
 MAX_SETTINGS_BYTES = 64 * 1024
@@ -143,6 +185,7 @@ def change_setting(
             )
     values[level] = _with(values[level], key.split('.'), value)
     _check(paths[level], values[level])
+    _check_level(paths[level], values[level], level)
     _write(paths[level], values[level])
     return values
 

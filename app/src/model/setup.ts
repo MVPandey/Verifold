@@ -5,11 +5,17 @@ import type {
   OptionValue,
   Power,
   SavedChoice,
+  SeatChoice,
+  SeatGrant,
   SetupChoices,
   SetupDefaults,
+  StartChoices,
   StartRequest,
 } from '../api/types.ts';
 import { duration, money, tokens } from './format.ts';
+
+/** The most characters of a lab's question, as the server counts them. */
+export const MAX_QUESTION = 4000;
 
 /** The most agents that a lab starts in all, as the server allows. */
 export const MAX_AGENTS = 20;
@@ -67,41 +73,24 @@ export interface MenuEntry {
 }
 
 /**
- * Return the first seats: the person's saved choices for new labs, or one agent of each harness that this computer
- * has, and then the desk. A harness that this computer doesn't have gets a seat with no agents.
- *
- * The desk is the saved desk while this computer has its harness. Otherwise it is a seat of the harness of the
- * first saved seat that this computer has, or of the first harness that it has, with that harness's own default
- * model, effort, and mode, as `verifold run` adds it. So Verifold picks no model. Without any harness, no seat starts
- * and the setup has no desk.
+ * Return the setup's first seats from what a new lab starts with: the seats of each harness in the order of the
+ * harnesses, and then the desk. A harness without a seat gets one with no agents, so that the person can add some.
  */
 export function firstSeats(
   harnesses: readonly HarnessOption[],
-  defaults: SetupDefaults,
+  choices: StartChoices,
 ): readonly Seat[] {
-  const work = (defaults.agents ?? []).filter((choice) => choice.desk !== true);
-  // One place stays for the desk.
-  let room = MAX_AGENTS - 1;
   const seats = harnesses.flatMap((option): readonly Seat[] => {
-    const saved = work.filter((choice) => choice.harness === option.name);
-    if (defaults.agents === null || saved.length === 0 || !option.available) {
-      // One of each harness that this computer has, for as long as the lab has room. With saved choices, a
-      // harness that they leave out starts none.
-      const count = defaults.agents === null && option.available && room > 0 ? 1 : 0;
-      room -= count;
-      return [newSeat(option.name, count)];
-    }
-    return saved.map((choice) => savedSeat(choice, option));
+    const saved = choices.agents.filter(
+      (choice) => choice.harness === option.name && choice.desk !== true,
+    );
+    return saved.length === 0
+      ? [newSeat(option.name, 0)]
+      : saved.map((choice) => savedSeat(choice, option));
   });
-  const ready = (name: string): HarnessOption | undefined =>
-    harnesses.find((option) => option.name === name && option.available);
-  const kept = defaults.agents?.find((choice) => choice.desk === true);
-  const own = kept ? ready(kept.harness) : undefined;
-  if (kept && own) return [...seats, savedSeat(kept, own)];
-  const first =
-    work.find((choice) => ready(choice.harness))?.harness ??
-    harnesses.find((option) => option.available)?.name;
-  return first === undefined ? seats : [...seats, { ...newSeat(first), desk: true }];
+  const desk = choices.agents.find((choice) => choice.desk === true);
+  const own = harnesses.find((option) => option.name === desk?.harness);
+  return desk && own ? [...seats, savedSeat(desk, own)] : seats;
 }
 
 function savedSeat(choice: SavedChoice, option: HarnessOption): Seat {
@@ -123,17 +112,6 @@ function savedSeat(choice: SavedChoice, option: HarnessOption): Seat {
     desk: choice.desk ?? false,
     acting: choice.acting ?? false,
   };
-}
-
-/** Return the title of the harness of the saved desk when this computer does not have it, or `null`. */
-export function awayDesk(
-  harnesses: readonly HarnessOption[],
-  defaults: SetupDefaults,
-): string | null {
-  const kept = defaults.agents?.find((choice) => choice.desk === true);
-  if (!kept) return null;
-  const option = harnesses.find((harness) => harness.name === kept.harness);
-  return option?.available ? null : (option?.title ?? kept.harness);
 }
 
 /**
@@ -269,13 +247,6 @@ export function workCount(seats: readonly Seat[]): number {
   return agentCount(seats.filter((seat) => !seat.desk));
 }
 
-/** Return what the start button says: the agents of the work, and the desk when the seats have one. */
-export function startLabel(seats: readonly Seat[]): string {
-  const working = workCount(seats);
-  const desk = seats.some((seat) => seat.desk && seat.count > 0) ? ' and the desk' : '';
-  return `Start lab with ${String(working)} ${working === 1 ? 'agent' : 'agents'}${desk}`;
-}
-
 /** A lab's budget in tokens and in US dollars. `null` means no budget of that kind. */
 export interface Budget {
   readonly tokens: number | null;
@@ -286,18 +257,27 @@ export interface Budget {
 export const NO_BUDGET: Budget = { tokens: null, dollars: null };
 
 /**
- * Return the request that starts a lab with the person's choices. `deliverables` is the text of the setup's field,
- * with one sentence on each line.
+ * Return the grant of spare seats that the setup's choices give the coordinator: `seats` agents of the kinds of
+ * `kinds`, or `null` when the seats have no coordinator, the person grants no seat, or no kind is known.
  */
+export function chosenGrant(
+  seats: readonly Seat[],
+  count: number,
+  kinds: readonly SeatChoice[],
+): SeatGrant | null {
+  const led = seats.some((seat) => seat.coordinator && seat.count > 0);
+  return led && count > 0 && kinds.length > 0 ? { seats: count, choices: kinds } : null;
+}
+
+/** Return the request that starts a lab with the person's question and choices. */
 export function startRequest(
   question: string,
   seats: readonly Seat[],
   autoMode: boolean,
   minutes: number | null,
-  deliverables = '',
   budget: Budget = NO_BUDGET,
+  grant: SeatGrant | null = null,
 ): StartRequest {
-  const wanted = sentences(deliverables);
   return {
     question: question.trim(),
     agents: chosenAgents(seats),
@@ -305,22 +285,14 @@ export function startRequest(
     ...(minutes ? { minutes } : {}),
     ...(budget.tokens ? { budget_tokens: budget.tokens } : {}),
     ...(budget.dollars ? { budget_dollars: budget.dollars } : {}),
-    ...(wanted.length > 0 ? { deliverables: wanted } : {}),
+    ...(grant ? { spare_seats: grant } : {}),
   };
-}
-
-/** Return the deliverables that the setup's field holds: one sentence on each line that has text. */
-export function sentences(text: string): readonly string[] {
-  return text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '');
 }
 
 /**
  * Return the person's choices on the setup screen as the choices that new labs start with. They hold no power of
  * the coordinator: the person switches a power on for one lab, and no saved choice does it for the next.
- * `findingsRecord` says whether the setup's deliverables still hold the record of findings.
+ * `findingsRecord` keeps the saved choice of the record of findings, which the setup does not show.
  */
 export function setupChoices(
   seats: readonly Seat[],
@@ -328,10 +300,13 @@ export function setupChoices(
   minutes: number | null,
   budget: Budget = NO_BUDGET,
   findingsRecord = true,
+  grant: SeatGrant | null = null,
 ): SetupChoices {
   const saved = seats.map((seat) => ({ ...seat, powers: [] }));
   return {
     agents: chosenAgents(saved),
+    // A grant of no seats says that the person grants none, also to a lab that starts with the default seat.
+    spare_seats: grant ?? { seats: 0, choices: [] },
     auto_mode: autoMode,
     minutes,
     budget_tokens: budget.tokens,
@@ -367,13 +342,19 @@ export function seatChoice(seat: Seat): AgentChoice {
  * words say so.
  */
 export function defaultsLine(defaults: SetupDefaults, harnesses: readonly HarnessOption[]): string {
-  const agents =
+  const grant = defaults.spare_seats;
+  const spare = grant?.seats
+    ? `; the coordinator may add ${agents(grant.seats)} by itself`
+    : defaults.agents === null && grant === null
+      ? '; the coordinator may add 3 agents by itself'
+      : '';
+  const agentsLine =
     defaults.agents === null
-      ? 'One agent of each harness that this computer has, and a desk'
+      ? `One agent of the first harness that this computer has, as the coordinator, and a desk${spare}`
       : [
           ...defaults.agents.map((choice) => agentWords(choice, harnesses)),
           ...(defaults.agents.some((choice) => choice.desk === true) ? [] : ['a desk']),
-        ].join('; ');
+        ].join('; ') + spare;
   const time =
     defaults.minutes === null ? 'No time limit' : `Time limit: ${duration(defaults.minutes)}`;
   const kinds = [
@@ -382,7 +363,7 @@ export function defaultsLine(defaults: SetupDefaults, harnesses: readonly Harnes
   ].filter((kind) => kind !== null);
   const budget = kinds.length > 0 ? ` Budget: ${kinds.join(' and ')}.` : '';
   const record = defaults.findings_record ? '' : ' No record of findings.';
-  return `${agents}. ${defaults.auto_mode ? 'Auto mode' : 'No auto mode'}. ${time}.${budget}${record}`;
+  return `${agentsLine}. ${defaults.auto_mode ? 'Auto mode' : 'No auto mode'}. ${time}.${budget}${record}`;
 }
 
 function agentWords(choice: SavedChoice, harnesses: readonly HarnessOption[]): string {
@@ -400,6 +381,111 @@ function agentWords(choice: SavedChoice, harnesses: readonly HarnessOption[]): s
   ].filter((detail) => detail !== null);
   const agents = `${title}: ${choice.count} ${choice.count === 1 ? 'agent' : 'agents'}`;
   return details.length > 0 ? `${agents} (${details.join(', ')})` : agents;
+}
+
+/** Return a number of agents in words, such as `1 agent` or `3 agents`. */
+function agents(count: number): string {
+  return `${String(count)} ${count === 1 ? 'agent' : 'agents'}`;
+}
+
+/** Return a time in words, such as `30 minutes`, `2 hours`, or `1 hour 30 minutes`. */
+export function spelled(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const parts = [
+    hours ? `${String(hours)} ${hours === 1 ? 'hour' : 'hours'}` : '',
+    rest ? `${String(rest)} ${rest === 1 ? 'minute' : 'minutes'}` : '',
+  ];
+  return parts.filter(Boolean).join(' ');
+}
+
+/** Return names joined as English lists them: `A`, `A and B`, or `A, B, and C`. */
+function listed(names: readonly string[], last = 'and'): string {
+  if (names.length < 3) return names.join(` ${last} `);
+  return `${names.slice(0, -1).join(', ')}, ${last} ${names.at(-1) ?? ''}`;
+}
+
+/** Return the kinds of seat of a grant in words, such as `Claude Code or Codex (mini)`. */
+export function kindsLine(
+  kinds: readonly SeatChoice[],
+  harnesses: readonly HarnessOption[],
+): string {
+  return listed(
+    kinds.map((kind) => {
+      const title = harnesses.find((option) => option.name === kind.harness)?.title ?? kind.harness;
+      const details = [
+        kind.model,
+        kind.effort ? `${kind.effort} effort` : null,
+        kind.mode ? `${kind.mode} mode` : null,
+      ];
+      const stated = details.filter((detail) => detail !== null);
+      return stated.length > 0 ? `${title} (${stated.join(', ')})` : title;
+    }),
+    'or',
+  );
+}
+
+/** What the line under the setup's box says what starts from. */
+export interface StartPlan {
+  readonly seats: readonly Seat[];
+  readonly harnesses: readonly HarnessOption[];
+  readonly folder: string;
+  /** The grant of spare seats that the start gives, or `null`. */
+  readonly grant: SeatGrant | null;
+  readonly autoMode: boolean;
+  readonly minutes: number | null;
+  readonly budget: Budget;
+}
+
+/**
+ * Return the line under the setup's box: which agents start and where, how many more the coordinator can add,
+ * and when the lab stops. The desk takes a turn only when the person writes to it, so the line leaves it out.
+ */
+export function startLine(plan: StartPlan): string {
+  const ready = plan.harnesses.filter((option) => option.available);
+  if (ready.length === 0) {
+    const titles = plan.harnesses.map((option) => option.title);
+    return `This computer has no ${listed(titles, 'or')}. Install one, then load this page again.`;
+  }
+  const working = plan.seats.filter((seat) => seat.count > 0 && !seat.desk);
+  const count = working.reduce((sum, seat) => sum + seat.count, 0);
+  if (count === 0) return 'No agent starts. Change the choices to add one.';
+  const names = working.map((seat) => {
+    const option = plan.harnesses.find((harness) => harness.name === seat.harness);
+    const model = seat.model.trim();
+    const title = option?.title ?? seat.harness;
+    const named = model ? `${title} (${nameOf(option?.offer?.models ?? [], model)})` : title;
+    return seat.count === 1 ? named : `${String(seat.count)} ${named} agents`;
+  });
+  const start = `${listed(names)} ${count === 1 ? 'starts' : 'start'} in ${plan.folder}`;
+  const more = plan.grant
+    ? `up to ${String(plan.grant.seats)} more ${plan.grant.seats === 1 ? 'agent' : 'agents'}`
+    : '';
+  const alone = working.length === 1 && count === 1;
+  const grant = more
+    ? alone
+      ? ` and can add ${more}.`
+      : `. The coordinator can add ${more}.`
+    : '.';
+  const stops = [
+    plan.minutes ? `after ${spelled(plan.minutes)}` : '',
+    plan.budget.tokens ? `at ${tokens(plan.budget.tokens)} tokens` : '',
+    plan.budget.dollars ? `at ${money(plan.budget.dollars)}` : '',
+  ].filter(Boolean);
+  const end =
+    stops.length > 0 ? `The lab stops ${listed(stops, 'or')}.` : 'The lab has no time limit.';
+  const asks = plan.autoMode ? '' : ' The agents keep your usual mode and wait for your answer.';
+  return `${start}${grant} ${end}${asks}`;
+}
+
+/**
+ * Return what the setup says about a question that is too long for a lab, or `null`. The server counts characters
+ * as code points, after it trims the spaces at the ends.
+ */
+export function tooLong(question: string): string | null {
+  const length = [...question.trim()].length;
+  if (length <= MAX_QUESTION) return null;
+  return `A lab’s question can have at most ${MAX_QUESTION.toLocaleString('en-US')} characters. This one has ${length.toLocaleString('en-US')}.`;
 }
 
 /** Return the two letters in a harness's avatar: the first letters of two words, or the ends of one word. */
