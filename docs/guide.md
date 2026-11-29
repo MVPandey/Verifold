@@ -50,6 +50,23 @@ A harness can also ask its user a question with a form. Verifold posts one ask f
 - `--deliverable "A script that runs the result again"` states a [deliverable](#deliverables). Give it once for each one.
 - `--no-findings-record` leaves out the [record of findings](#deliverables), the deliverable that a new lab starts with.
 
+## What the agents get
+
+When a lab starts, Verifold copies your project's files once. Each agent's folder, `.verifold/agents/<agent>/` in the project, starts from that copy, also the folder of an agent that joins later. After a restart, each agent keeps its folder as it was. The copy holds the files as Git sees them at the start:
+
+- In a Git project: the files that Git tracks, with your changes that no commit holds, staged or not, and the files that Git does not track.
+- In a folder without Git: every file.
+
+The copy holds no file that Git ignores: none that a `.gitignore` file names, none that your own list of ignored files names, and in a Git project none that `.git/info/exclude` names. It holds nothing of `.verifold/`. A repository inside the project that Git does not track, such as a repository that you cloned there, is not in the copy. A submodule is in the copy as its commit, and the agent's folder has an empty folder in its place. A file with a secret that Git does not ignore, such as a `.env` file that no `.gitignore` names, reaches every agent.
+
+In a Git project, the copy is a commit in your repository. Its parent is the commit that you have checked out, and the ref `refs/worktree/verifold/start` of your worktree names it. Each agent's folder is a worktree at that commit, on a branch of its own: `verifold/<copy>/<agent>`, where `<copy>` is the first 12 characters of the commit's ID. So no agent's folder starts from a branch of an earlier lab. Verifold writes nothing in your working tree, and it changes neither your index, your HEAD, nor your branches. Git runs your own clean filters for the copy, as it does for your own `git add`. So a file under Git LFS is in the commit as its pointer, and the agent's checkout runs your smudge filter. `git status` shows none of this, because Verifold adds `/.verifold/` to `.git/info/exclude`.
+
+In a folder without Git, the copy is a commit in a repository of Verifold's own, `.verifold/project.git`, and each agent's folder is a worktree of that repository. Verifold makes no `.git` in your folder.
+
+A copy holds at most 50,000 files and folders and 2 GB, the same as a clean copy for a rerun: each snapshot of an agent's folder holds the copy, and a rerun copies a snapshot within that bound. Verifold measures the files before it writes anything. When your project holds more, the start fails, and the message says how large the files are. Name the large files in a `.gitignore`, and they are not in the copy.
+
+Each agent's first message says where its folder came from: the folder that Verifold copied, when it made the copy, and what the copy does not hold. A lab from an earlier build made each agent's folder from your last commit, or as an empty repository in a folder without Git. Those folders stay as they are. An agent that joins such a lab gets a copy of the files as they are at that moment.
+
 ## Stop and come back
 
 Ctrl+C, a plain `kill`, or closing the terminal stops the lab. Verifold then stops each agent's harness and the processes that the agents started, including ones that they left running in the background. It finds them by a mark in their environment. On macOS, Apple's own programs, such as `sleep`, hide their environment, so for those it goes by the agent's folder that they run in. `verifold stop` does the same from another terminal.
@@ -253,11 +270,11 @@ Every post has a kind:
 
 A post has a headline and a detail. The board's tools take a headline of at most 200 characters from an agent, and refuse a longer one with its length and the limit. The detail takes up to 20,000 characters. When you write to the lab, the first line is the headline, of up to 1,000 characters, and the rest is the detail. The app shows a headline as plain text and a detail as Markdown. A harness's request is the exception: the app shows the command or the input in a box of its own, and never as Markdown. A lab from before the limit of 200 keeps its longer headlines, and the app shows them as text with their line breaks.
 
-Each agent works in its own folder, `.verifold/agents/<agent>/` in the project. After each turn of an agent, and when a post names files, Verifold commits that folder to a Git directory of its own, `.verifold/snapshots.git`. A post pins its files to such a commit. The app and a rerun read them from there, also after the agent changed or deleted its folder. Your project's repository gets no commit and no ref from a snapshot. Verifold keeps the snapshots there from version 0.12.0 on. A lab from an earlier build has its earlier commits in your project's repository. In a project without Git commits, they are in the repository of each agent's folder. The app and a rerun still read them there.
+Each agent works in its own folder, `.verifold/agents/<agent>/` in the project, which starts as a [copy of your project's files](#what-the-agents-get). After each turn of an agent, and when a post names files, Verifold commits that folder to a Git directory of its own, `.verifold/snapshots.git`. A post pins its files to such a commit. The app and a rerun read them from there, also after the agent changed or deleted its folder. Your project's repository gets no commit and no ref from a snapshot. Verifold keeps the snapshots there from version 0.12.0 on. A lab from an earlier build has its earlier commits in your project's repository. In a project without Git commits, they are in the repository of each agent's folder. The app and a rerun still read them there.
 
 A snapshot holds the files of the folder that Git does not ignore:
 
-- The `.gitignore` files in the agent's folder apply, and so does your own list of ignored files. Your project's `.git/info/exclude` does not apply. So name what the agents install, such as `node_modules/`, in a `.gitignore` that your project's last commit holds.
+- The `.gitignore` files in the agent's folder apply, and so does your own list of ignored files. Your project's `.git/info/exclude` does not apply. So name what the agents install, such as `node_modules/`, in a `.gitignore` file in your project, and each agent's folder starts with it.
 - Git stores the bytes that the `.gitattributes` files in the folder ask for: they can change line ends, an encoding, or an `$Id$` line. Your own attributes file, `git/attributes` in `$XDG_CONFIG_HOME`, applies in the same way. Nothing else of your Git configuration applies, and nothing of the configuration of the agent's folder or of your project. Git runs no hook and no filter for a snapshot, and it signs none.
 - A file under a Git LFS attribute is stored whole, where your filter stores a pointer. A clean copy for a rerun stops at 2 GB.
 - A repository inside the folder is held as its one commit, without its files. So a file in it cannot back a post.
