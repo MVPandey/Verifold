@@ -125,7 +125,10 @@ class Board:
     limits: tuple[LimitReached, ...] = ()
     """Each time that the lab reached its budget or its disk limit, oldest first."""
     seat_limits: tuple[LimitsReported, ...] = ()
-    """Each report of the usage limits of a seat's provider that the record kept, oldest first."""
+    """
+    Each report of the usage limits of a seat's provider that the record kept, and each word that a seat's harness
+    reports none, oldest first.
+    """
     paces: tuple[PaceSet, ...] = ()
     """Each move of pace, oldest first: the pauses of seats, their ends, and the limits of tokens per hour."""
     seat_grants: tuple[SeatsGranted, ...] = ()
