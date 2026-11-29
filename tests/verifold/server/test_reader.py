@@ -386,14 +386,24 @@ def a_link(project: Path) -> None:
     (project / '.verifold' / 'record.jsonl').symlink_to(elsewhere)
 
 
-@pytest.mark.parametrize('leave', [no_folder, empty_folder, empty_record, only_a_cut_line, a_folder, a_link])
+@pytest.mark.parametrize(
+    ('leave', 'refusal'),
+    [
+        (no_folder, 'record.jsonl does not exist'),
+        (empty_folder, 'record.jsonl does not exist'),
+        (empty_record, 'holds no whole event yet'),
+        (only_a_cut_line, 'holds no whole event yet'),
+        (a_folder, 'record.jsonl is not a regular file'),
+        (a_link, 'record.jsonl is a link or a file that Verifold cannot read'),
+    ],
+)
 async def test_a_folder_without_a_lab_to_read_is_refused_and_nothing_is_made(
-    project: Path, leave: Callable[[Path], None]
+    project: Path, leave: Callable[[Path], None], refusal: str
 ) -> None:
     leave(project)
     before = folder_state(project)
 
-    with pytest.raises(NoRecord):
+    with pytest.raises(NoRecord, match=refusal):
         await serve_to_read(project)
 
     assert folder_state(project) == before
