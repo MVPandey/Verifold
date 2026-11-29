@@ -215,7 +215,7 @@ export function Wall(
         <a
           className="f-label"
           href={href(
-            answerOpen ? { page: 'lab' } : { page: 'thread', id: question.thread.id, post: null },
+            answerOpen ? { page: 'wall' } : { page: 'thread', id: question.thread.id, post: null },
           )}
           aria-expanded={answerOpen}
         >
@@ -1258,7 +1258,7 @@ function Card(props: {
         <div className="f-card-title">
           <h2>
             <a
-              href={href(open ? { page: 'lab' } : { page: 'thread', id, post: null })}
+              href={href(open ? { page: 'wall' } : { page: 'thread', id, post: null })}
               aria-expanded={open}
             >
               {title}

@@ -363,7 +363,7 @@ describe('a lab that is open to read', () => {
     const top = both(
       <Top
         folder="~/code/sort-bench"
-        route={{ page: 'lab' }}
+        route={{ page: 'wall' }}
         open={{
           lab,
           threads: [summary()],

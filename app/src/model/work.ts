@@ -7,7 +7,7 @@ import type {
   Retirement,
   ThreadSummary,
 } from '../api/types.ts';
-import { authorName, counted, members } from './agents.ts';
+import { UNSEEN, authorName, counted, members } from './agents.ts';
 import { ago, dayClock, duration, minutesBetween } from './format.ts';
 import { ended, uncut } from './home.ts';
 import { openToRead } from './readonly.ts';
@@ -162,6 +162,14 @@ function teamOf(line: Line, agents: readonly AgentView[]): readonly AgentView[] 
   return members(agents).filter((view) => ids.has(view.agent.id));
 }
 
+/**
+ * Return whether the page sees no agent at work: the lab ended, or it is open to read, so its record shows no live
+ * activity. A line then holds the team that the record leaves on it.
+ */
+function still(lab: LabView): boolean {
+  return ended(lab) || openToRead(lab) !== null;
+}
+
 /** Return whether an agent of a line's team is on the line now: it is in a turn, or its last turn ended lately. */
 function onItNow(view: AgentView, now: Date): boolean {
   return (
@@ -192,7 +200,8 @@ function waitsOn(line: Line, needs: readonly PostView[]): boolean {
  * 3. Found something: a result in one of the line's threads holds under another agent's check, and no check of it
  *    failed and no objection to it stands. A result with a failed check is disputed.
  * 4. Working: an agent of the line's team is in a turn, or its last turn ended less than 30 minutes ago. In a lab
- *    that ended, this is Unfinished: an agent's latest plan or result is still on the line.
+ *    that ended, and in a lab that is open to read, this is Unfinished: an agent's latest plan or result is still on
+ *    the line. The record of a lab that is open to read shows nobody at work.
  * 5. Quiet: none of these.
  */
 export function stateOf(line: Line, facts: WorkFacts, now: Date): WorkState {
@@ -200,7 +209,7 @@ export function stateOf(line: Line, facts: WorkFacts, now: Date): WorkState {
   if (line.retired) return 'dropped';
   if (line.threads.some((summary) => summary.checked > 0)) return 'found';
   const team = teamOf(line, facts.lab.agents);
-  if (ended(facts.lab)) return team.length > 0 ? 'unfinished' : 'quiet';
+  if (still(facts.lab)) return team.length > 0 ? 'unfinished' : 'quiet';
   return team.some((view) => onItNow(view, now)) ? 'working' : 'quiet';
 }
 
@@ -212,11 +221,12 @@ export interface OnLine {
 
 /**
  * Return the agents on a line now, by the rule of Working. In a lab that ended, nobody is in a turn, so they are the
- * line's team as the lab left it, and no face has the dot.
+ * line's team as the lab left it, and no face has the dot. In a lab that is open to read, they are the team that the
+ * record leaves on the line, also without the dot.
  */
 export function onLine(line: Line, lab: LabView, now: Date): readonly OnLine[] {
   const team = teamOf(line, lab.agents);
-  if (ended(lab)) return team.map((view) => ({ view, live: false }));
+  if (still(lab)) return team.map((view) => ({ view, live: false }));
   return team.filter((view) => onItNow(view, now)).map((view) => ({ view, live: view.in_turn }));
 }
 
@@ -316,11 +326,16 @@ export function theWork(facts: WorkFacts, now: Date): TheWork {
  * the last 40 min. The next alarm rings at 15:30. The lab has 9 h 50 min left." `null` while an agent is in a turn, in
  * a lab without an agent, and in a lab that ended, whose end the top already states.
  *
+ * In a lab that is open to read, the line says that no live activity shows, and when the record's last turn ended, as
+ * "No live activity shows here. The last turn in the record ended 210 h ago."
+ *
  * An alarm for a quiet board has no time of day, so with both kinds the line names both and not which rings first.
  */
 export function idleLine(lab: LabView, now: Date): string | null {
-  if (ended(lab) || openToRead(lab) !== null || quietBand(lab, now) === null) return null;
   const here = counted(lab.agents);
+  if (ended(lab) || here.length === 0) return null;
+  if (openToRead(lab) !== null) return unseenLine(here, now);
+  if (quietBand(lab, now) === null) return null;
   const byTime = (first: string, second: string): number => Date.parse(first) - Date.parse(second);
   const last = here
     .flatMap((view) => (view.turn_ended_at ? [view.turn_ended_at] : []))
@@ -351,14 +366,37 @@ export function idleLine(lab: LabView, now: Date): string | null {
     .join(' ');
 }
 
-/** Return the words of the row of the Quiet lines: their names, and that nobody is on them. */
-export function quietWords(rows: readonly WorkRow[]): {
+/**
+ * Return the line under the list of a lab that is open to read: that no live activity shows, and when the last turn in
+ * the record ended, while a turn ended.
+ */
+function unseenLine(agents: readonly AgentView[], now: Date): string {
+  const last = agents
+    .flatMap((view) => (view.turn_ended_at ? [view.turn_ended_at] : []))
+    .sort((first, second) => Date.parse(first) - Date.parse(second))
+    .at(-1);
+  return last ? `${UNSEEN} The last turn in the record ended ${ago(last, now)}.` : UNSEEN;
+}
+
+/**
+ * Return the words of the row of the Quiet lines: their names, and that nobody is on them. In a lab that is open to
+ * read, the record shows no live activity, so the row says that in place of who is on them.
+ */
+export function quietWords(
+  rows: readonly WorkRow[],
+  lab: LabView,
+): {
   readonly names: string;
   readonly nobody: string;
 } {
   return {
     names: rows.map((row) => row.line.name).join(' · '),
-    nobody: rows.length === 2 ? 'nobody on either now' : 'nobody on them now',
+    nobody:
+      openToRead(lab) !== null
+        ? 'no live activity shows here'
+        : rows.length === 2
+          ? 'nobody on either now'
+          : 'nobody on them now',
   };
 }
 

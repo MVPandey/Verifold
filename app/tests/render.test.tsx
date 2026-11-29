@@ -1929,7 +1929,7 @@ describe('the lab page', () => {
     ];
     const html = wall('t-2', none, thread('t-2', 'agent-1', posts));
     assert.ok(html.includes('<section id="card-t-2" class="f-card c-good open">'));
-    assert.ok(html.includes('<a href="#/" aria-expanded="true">Sorted input</a>'));
+    assert.ok(html.includes('<a href="#/threads" aria-expanded="true">Sorted input</a>'));
     assert.ok(html.includes('<p class="f-by">Agent 1 opened it</p>'));
     assert.ok(html.includes('<p class="f-head">sorted() is 12x faster</p>'));
     // The proposal has no check, so the header says so. The summary's "Checked" is not beside the headline.
@@ -2323,7 +2323,7 @@ describe('the lab page', () => {
     ];
     const answer = answerOf(proposal);
     const html = wall('t-1', thread('t-1', 'person', posts), none, answer);
-    assert.ok(html.includes('<a class="f-label" href="#/" aria-expanded="true">'));
+    assert.ok(html.includes('<a class="f-label" href="#/threads" aria-expanded="true">'));
     assert.ok(html.includes('<div class="f-answer on">'));
     assert.ok(html.includes('<p>Yes, 12x.</p>'));
     assert.ok(html.includes('<span class="f-st fs-none">Not checked</span>'));
@@ -2925,7 +2925,7 @@ describe('the lab page', () => {
     renderToStaticMarkup(
       <Top
         folder="~/code/sort-bench"
-        route={{ page: 'lab' }}
+        route={{ page: 'wall' }}
         open={{
           lab: shown,
           threads: list,
@@ -3376,7 +3376,8 @@ describe('the lab page', () => {
     assert.ok(html.includes('<a href="#/needs">Needs you<span class="count">1</span></a>'));
     assert.ok(html.includes('<a href="#/settings">Settings</a>'));
     assert.ok(html.includes('<a href="#/norms">Norms</a>'));
-    assert.ok(html.includes('<a href="#/" aria-current="page">Lab</a>'));
+    // "Lab" leads to the lab's page, which has its own top, so no page of the top bar is that page.
+    assert.ok(html.includes('<nav class="f-nav" aria-label="Pages"><a href="#/">Lab</a>'));
     // No profile shows until the person presses a name or a picture.
     assert.equal(html.includes('role="dialog"'), false);
   });
@@ -3511,7 +3512,7 @@ describe('an invitation', () => {
     const html = renderToStaticMarkup(
       <Top
         folder="~/code/sort-bench"
-        route={{ page: 'lab' }}
+        route={{ page: 'wall' }}
         open={{
           lab,
           threads: [],
@@ -3559,7 +3560,7 @@ describe('a member that is in no turn', () => {
     renderToStaticMarkup(
       <Top
         folder="~/code/sort-bench"
-        route={{ page: 'lab' }}
+        route={{ page: 'wall' }}
         open={{
           lab,
           threads: [],
@@ -3599,7 +3600,7 @@ describe('a member that Verifold stopped', () => {
     const html = renderToStaticMarkup(
       <Top
         folder="~/code/sort-bench"
-        route={{ page: 'lab' }}
+        route={{ page: 'wall' }}
         open={{
           lab: labView({
             agents: [
@@ -3640,7 +3641,7 @@ describe('a member that left', () => {
     const html = renderToStaticMarkup(
       <Top
         folder="~/code/sort-bench"
-        route={{ page: 'lab' }}
+        route={{ page: 'wall' }}
         open={{
           lab: labView({
             agents: [

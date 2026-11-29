@@ -1,10 +1,12 @@
 import { PERSON } from '../api/types.ts';
 import type { Obstacle, PostView, ThreadSummary, ThreadView } from '../api/types.ts';
+import { UNSEEN } from './agents.ts';
 import { ago, duration, minutesBetween } from './format.ts';
 import { ended } from './home.ts';
 import type { HomeRoute } from './route.ts';
 import { hasNew } from './seen.ts';
 import type { Seen } from './seen.ts';
+import { openToRead } from './readonly.ts';
 import { memberNames } from './side.ts';
 import { WORK_WORDS, onLine, stateOf, threadLine } from './work.ts';
 import type { Line, OnLine, WorkFacts, WorkState } from './work.ts';
@@ -179,11 +181,13 @@ export function findingsSentence(threads: readonly ThreadSummary[]): string {
 
 /**
  * Return the sentence under an opened line's name: what its findings come to, how many of its threads ended in a dead
- * end, and who is on it now, or that nobody is and when its last post came. In a lab that ended, nobody is on it.
+ * end, and who is on it now, or that nobody is and when its last post came. In a lab that ended, nobody is on it. In a
+ * lab that is open to read, the record shows no live activity, so the sentence says that in place of who is on it.
  */
 export function lineSentence(line: Line, facts: WorkFacts, now: Date): string {
   const dead = line.threads.filter((summary) => deadEnd(summary, facts.lab.obstacles)).length;
-  const on = ended(facts.lab) ? [] : onLine(line, facts.lab, now);
+  const unseen = openToRead(facts.lab) !== null;
+  const on = ended(facts.lab) || unseen ? [] : onLine(line, facts.lab, now);
   const newest = line.threads
     .filter((summary) => summary.latest)
     .map((summary) => summary.last_at)
@@ -191,13 +195,14 @@ export function lineSentence(line: Line, facts: WorkFacts, now: Date): string {
       (found, time) => (found === null || Date.parse(time) > Date.parse(found) ? time : found),
       null,
     );
+  const last = newest ? ` The last post was ${ago(newest, now)}.` : '';
   const who =
     on.length > 0
       ? `${memberNames(
           on.map((face) => face.view.agent.id),
           facts.lab.agents,
         )} ${on.length === 1 ? 'is' : 'are'} on it now.`
-      : `Nobody is on it now.${newest ? ` The last post was ${ago(newest, now)}.` : ''}`;
+      : `${unseen ? UNSEEN : 'Nobody is on it now.'}${last}`;
   return [
     findingsSentence(line.threads),
     dead > 0 ? `${count(dead, 'thread')} ended in a dead end.` : null,
@@ -313,4 +318,15 @@ export function middleOf(
     return { kind: 'thread', thread: id, post, work: lines.some(holds) };
   }
   return named && !alone(named) ? { kind: 'line', line: named, thread: null, post: null } : FIRST;
+}
+
+/**
+ * Return the notice for a place that names a thread that the lab does not have, as "This lab has no thread t-99.", or
+ * `null`. A line's key that is a thread's ID names that thread. The page then shows the first screen, or the line that
+ * the place names, under the notice.
+ */
+export function missingThread(route: HomeRoute, threads: readonly ThreadSummary[]): string | null {
+  const id = route.thread ?? (route.line?.startsWith('t-') ? route.line : undefined);
+  if (id === undefined || threads.some((summary) => summary.thread.id === id)) return null;
+  return `This lab has no thread ${id}.`;
 }

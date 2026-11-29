@@ -99,7 +99,6 @@ function thread(
       kind: 'message',
       text: 'On it.',
       seq: 1,
-      at: at(-minutes),
     },
     ...changes,
   });
@@ -397,7 +396,7 @@ function settle(): Promise<void> {
 
 describe('the addresses of a line and a thread', () => {
   const places: readonly (readonly [string, HomeRoute])[] = [
-    ['#/home', { page: 'home' }],
+    ['#/', { page: 'home' }],
     ['#/home/line/b-3', { page: 'home', line: 'b-3' }],
     ['#/home/line/other', { page: 'home', line: 'other' }],
     ['#/home/line/b-3/t-10', { page: 'home', line: 'b-3', thread: 't-10' }],
@@ -430,7 +429,8 @@ describe('the addresses of a line and a thread', () => {
       id: 't-10',
       post: 'p-104',
     });
-    assert.deepEqual(parseRoute('#/'), { page: 'lab' });
+    // The old address of the first screen still opens it.
+    assert.deepEqual(parseRoute('#/home'), { page: 'home' });
   });
 
   it('opens the same middle again after a reload, so the browser’s back button returns to each place', () => {
@@ -443,7 +443,7 @@ describe('the addresses of a line and a thread', () => {
     }
     // Each place has its own address: the line, then its thread, then the first screen again by "All the work".
     const thread = page({ page: 'home', line: 'b-3', thread: 't-10' }, OPEN);
-    assert.ok(thread.includes('<a class="h-back" href="#/home">All the work</a>'));
+    assert.ok(thread.includes('<a class="h-back" href="#/">All the work</a>'));
     assert.ok(thread.includes('<a class="linkbtn h-link" href="#/home/line/b-3">Close</a>'));
     assert.ok(
       thread.includes(
@@ -501,7 +501,7 @@ describe('the addresses of a line and a thread', () => {
     assert.equal(html.includes('l-list'), false);
     // A thread of the work shows its state in its head, and "Close" leads to the first screen.
     assert.ok(html.includes('Found something'));
-    assert.ok(html.includes('<a class="linkbtn h-link" href="#/home">Close</a>'));
+    assert.ok(html.includes('<a class="linkbtn h-link" href="#/">Close</a>'));
   });
 });
 
@@ -984,7 +984,7 @@ describe('an open thread', () => {
     );
     assert.ok(
       html.includes(
-        '<p class="l-kicker"><span></span><a class="linkbtn h-link" href="#/home">Close</a></p>',
+        '<p class="l-kicker"><span></span><a class="linkbtn h-link" href="#/">Close</a></p>',
       ),
     );
     assert.equal(html.includes('l-facts'), false);

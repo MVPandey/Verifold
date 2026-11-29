@@ -588,8 +588,8 @@ describe('amounts as a person writes them', () => {
     );
     const html = page(data(lab({ headline_number: big })));
     assert.ok(html.includes('<b>$10,000.50</b>'));
-    assert.ok(html.includes('up $9,000.50 since the start'));
-    assert.ok(html.includes('It began at $1,000.'));
+    assert.ok(html.includes('up $9,000.50 since the first report'));
+    assert.ok(html.includes('The first report was $1,000.'));
     const terms = {
       holder: 'agent-5',
       purpose: 'Bids',
@@ -1025,16 +1025,24 @@ describe('the line under The work while nobody is working', () => {
     assert.equal(idleLine(fresh, NOW), 'No agent is working. No agent has an alarm.');
   });
 
-  it('is gone while an agent works, in a lab that ended, and in a lab without agents', () => {
+  it('is gone while an agent works, in a lab that ended, and in a lab without agents, and in a lab open to read says that no live activity shows', () => {
     const busy = lab({ agents: [QUILL, { ...FINCH, in_turn: true }] });
     assert.equal(idleLine(busy, NOW), null);
     assert.equal(page(data(busy)).includes('w-idle'), false);
     assert.equal(idleLine(lab({ out_of_time: true }), NOW), null);
     assert.equal(idleLine(lab({ state: 'closed' }), NOW), null);
     assert.equal(idleLine(lab({ agents: [] }), NOW), null);
-    // A lab that is open to read keeps no live activity, and the top of the page says so.
+    // A lab that is open to read keeps no live activity, so the line says that, and when the record's last turn ended.
     const read = lab({ open_to_read: { at: at(-5), served_elsewhere: false, cut: 0 } });
-    assert.equal(idleLine(read, NOW), null);
+    assert.equal(
+      idleLine(read, NOW),
+      'No live activity shows here. The last turn in the record ended 40 min ago.',
+    );
+    const unturned = lab({
+      agents: [{ ...QUILL, turn_ended_at: null }],
+      open_to_read: { at: at(-5), served_elsewhere: false, cut: 0 },
+    });
+    assert.equal(idleLine(unturned, NOW), 'No live activity shows here.');
   });
 });
 

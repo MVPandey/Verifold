@@ -1812,11 +1812,6 @@ export interface PostLine {
   readonly reply_to?: string | null;
   /** The post's place in the record. A line has no time: a thread's `last_at` dates its newest post. */
   readonly seq: number;
-  /**
-   * The server sends no time on a line, so this is always absent. It stays declared, as optional, only because a
-   * fixture in `tests/work.test.tsx` sets it. Remove it with that line.
-   */
-  readonly at?: string;
   /** Who the author is. Absent for a post of the person. */
   readonly by?: Byline | null;
 }

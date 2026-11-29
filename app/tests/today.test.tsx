@@ -67,7 +67,6 @@ function thread(id: string, title: string, changes: Partial<ThreadSummary> = {})
       kind: 'message',
       text: 'On it.',
       seq: 1,
-      at: at(-10),
     },
     ...changes,
   });

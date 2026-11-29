@@ -18,6 +18,7 @@ import { firstSentence } from '../model/home.ts';
 import type { Answered } from '../model/home.ts';
 import { Refusal, usePress } from './Allowances.tsx';
 import type { PageProps } from './hooks.ts';
+import { useReadOnly } from './ReadOnly.tsx';
 import { DeedLine, DeskFace } from './Talk.tsx';
 import type { Titles } from './Talk.tsx';
 
@@ -33,6 +34,9 @@ export const BOX = 'h-box';
  * in words sets the box to the answer until the person sends it or presses "Cancel". The button's word and the line
  * under the box change with the target, and the box keeps a draft for each target, so words written for one place do
  * not go to another. "Your talk with the desk" under the box opens the whole talk beside the page.
+ *
+ * A lab that is open to read takes no words, so its foot has no box, no target, and no band, which holds the person's
+ * newest message only while it is fresh. "Your talk with the desk" stays, to read the whole talk.
  */
 export function Box(
   props: PageProps & {
@@ -53,6 +57,7 @@ export function Box(
   // The thread where the person chose the desk over a comment. A thread that opens takes a comment first.
   const [away, setAway] = useState<string | null>(null);
   const press = usePress();
+  const readOnly = useReadOnly();
   const open = props.thread && commentable(props.thread) ? props.thread : null;
   const rest = restTarget(lab, data.desk, open);
   const target: Target = answering
@@ -72,6 +77,24 @@ export function Box(
     // A press on "Answer" or "Answer in your own words" puts the cursor in the box.
     if (answerId) document.getElementById(BOX)?.focus();
   }, [answerId]);
+  const talkLink =
+    talk > 0 ? (
+      <button
+        type="button"
+        className="linkbtn h-link b-talk"
+        aria-expanded={props.talkOpen}
+        onClick={props.onTalk}
+      >
+        Your talk with the desk ({talk})
+      </button>
+    ) : null;
+  if (readOnly) {
+    return (
+      <footer className="h-foot">
+        <div className="h-in b-read">{talkLink}</div>
+      </footer>
+    );
+  }
 
   const keep = (value: string | null): void => {
     setDrafts((before) => {
@@ -161,16 +184,7 @@ export function Box(
             {words.button}
           </button>
           <p className="b-hint">{words.hint}</p>
-          {talk > 0 ? (
-            <button
-              type="button"
-              className="linkbtn h-link b-talk"
-              aria-expanded={props.talkOpen}
-              onClick={props.onTalk}
-            >
-              Your talk with the desk ({talk})
-            </button>
-          ) : null}
+          {talkLink}
         </form>
         <Refusal error={press.error} />
       </div>

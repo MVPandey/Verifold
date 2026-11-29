@@ -21,13 +21,15 @@ export function isAction(item: PostView): item is PostView & { readonly post: Ac
 }
 
 /**
- * Return an amount in an allowance's unit, as the record holds it, with its digits in groups of three, as `$1,000`.
- * A unit of one sign, such as `$`, comes first, as `$4.25`. Any other unit comes after the number, as `4.25 USD`.
- * The board knows no currency, so the app rounds nothing.
+ * Return an amount in a unit, as the record holds it, with its digits in groups of three, as `$1,000`. A unit that is
+ * one currency sign, such as `$` or `€`, comes first, as `$4.25`. Any other unit of one sign comes right after the
+ * number, as `61.5%`, and a longer unit comes after a space, as `4.25 USD`. The board knows no currency, so the app
+ * rounds nothing.
  */
 export function amount(value: string, unit: string): string {
   const sign = [...unit].length === 1 && !/[\p{L}\p{N}]/u.test(unit);
-  return sign ? `${unit}${grouped(value)}` : `${grouped(value)} ${unit}`;
+  if (sign && /\p{Sc}/u.test(unit)) return `${unit}${grouped(value)}`;
+  return sign ? `${grouped(value)}${unit}` : `${grouped(value)} ${unit}`;
 }
 
 /**

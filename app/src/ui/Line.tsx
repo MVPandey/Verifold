@@ -42,7 +42,7 @@ const MOST_NAMES = 3;
  * A line of work, opened in the middle of the page: its state and its name with the count of its threads, the
  * sentence that the app counts, and for a dropped line the words of the reading that dropped it. Under them, the list
  * of its threads, and beside the list the thread that is open. On a narrow screen the open thread takes the whole
- * middle, over the list.
+ * middle, over the list. When the address named a thread that the lab does not have, the list starts with the notice.
  */
 export function LineView(props: {
   readonly facts: WorkFacts;
@@ -50,6 +50,8 @@ export function LineView(props: {
   readonly line: Line;
   /** The thread that is open beside the list, or `null`. */
   readonly open: string | null;
+  /** The notice for a thread that the lab does not have, or `null`. */
+  readonly missing?: string | null;
   /** The open thread. */
   readonly children?: ReactNode;
 }): ReactElement {
@@ -75,6 +77,11 @@ export function LineView(props: {
       </header>
       <div className="l-split">
         <div className="l-list-pane">
+          {props.missing ? (
+            <p className="h-missing" role="alert">
+              {props.missing}
+            </p>
+          ) : null}
           {entries.length === 0 ? (
             <p className="l-none">No thread yet.</p>
           ) : (

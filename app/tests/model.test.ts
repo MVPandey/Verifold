@@ -263,19 +263,19 @@ describe('a time with its day', () => {
 });
 
 describe('route', () => {
-  it('reads each page from the fragment, and anything else is the lab', () => {
+  it('reads each page from the fragment, and anything else is the lab’s page', () => {
     assert.deepEqual(
       ['#/', '#/needs', '#/thread/t-12', '#/thread/t-3/p-40', '#/thread/x', '#token=abc', ''].map(
         parseRoute,
       ),
       [
-        { page: 'lab' },
+        { page: 'home' },
         { page: 'needs' },
         { page: 'thread', id: 't-12', post: null },
         { page: 'thread', id: 't-3', post: 'p-40' },
-        { page: 'lab' },
-        { page: 'lab' },
-        { page: 'lab' },
+        { page: 'home' },
+        { page: 'home' },
+        { page: 'home' },
       ],
     );
     assert.equal(href({ page: 'thread', id: 't-3', post: null }), '#/thread/t-3');
