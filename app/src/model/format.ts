@@ -42,9 +42,21 @@ export function tokens(count: number): string {
   return `${Math.round(count / 1_000_000)}M`;
 }
 
-/** Return an amount in US dollars as `$0.37`. */
+/** Return an amount in US dollars as `$0.37` or `$1,250.00`. */
 export function money(usd: number): string {
-  return `$${usd.toFixed(2)}`;
+  return `$${grouped(usd.toFixed(2))}`;
+}
+
+/**
+ * Return a plain decimal with a comma between each group of three digits before the point, as a person writes it:
+ * `10000.5` reads `10,000.5`, and `-1234` reads `-1,234`. The digits stay as they are, so no value changes. A text
+ * that is no plain decimal comes back as it is.
+ */
+export function grouped(value: string): string {
+  const match = /^(-?)(\d+)(\.\d+)?$/.exec(value);
+  if (!match) return value;
+  const [, sign = '', whole = '', part = ''] = match;
+  return `${sign}${whole.replace(/\B(?=(\d{3})+$)/g, ',')}${part}`;
 }
 
 /**
@@ -61,7 +73,8 @@ export function article(count: number): 'a' | 'an' {
  * Return a decimal as the person reads it on the lab's page, rounded half away from zero. A value of 1 or more has
  * exactly two digits after the point, or none when it is whole: `119.7695` reads `119.77`, `46.6` reads `46.60`, and
  * `60.00` reads `60`. A value below 1 has four significant digits at most, with no zeros at the end: `0.123456` reads
- * `0.1235`. A text that is no plain decimal comes back as it is. The record and the thread keep the exact value.
+ * `0.1235`. The digits before the point stand in groups of three, as `10,000.50`. A text that is no plain decimal
+ * comes back as it is. The record and the thread keep the exact value.
  */
 export function readable(value: string): string {
   const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(value.trim());
@@ -82,5 +95,5 @@ export function readable(value: string): string {
   const text = digits.toString().padStart(keep + 1, '0');
   const tail = text.slice(text.length - keep);
   const fraction = cents ? (/^0+$/.test(tail) ? '' : tail) : tail.replace(/0+$/, '');
-  return `${sign}${text.slice(0, text.length - keep)}${fraction ? `.${fraction}` : ''}`;
+  return grouped(`${sign}${text.slice(0, text.length - keep)}${fraction ? `.${fraction}` : ''}`);
 }

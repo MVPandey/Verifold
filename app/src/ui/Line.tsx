@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import type { MouseEvent, ReactElement, ReactNode } from 'react';
 
-import type { AgentView, ThreadSummary } from '../api/types.ts';
+import type { AgentView, LabView, ThreadSummary } from '../api/types.ts';
 import { ago } from '../model/format.ts';
 import { unseated } from '../model/home.ts';
 import {
@@ -13,19 +13,26 @@ import {
   postedIn,
   testsOf,
   threadState,
+  wantedMark,
   withoutSeats,
 } from '../model/line.ts';
 import type { Entry } from '../model/line.ts';
 import { href, parseRoute, place } from '../model/route.ts';
 import type { HomeRoute } from '../model/route.ts';
 import { markSeen, readSeen } from '../model/seen.ts';
+import { betweenLine, isSide } from '../model/side.ts';
+import { wantedLine } from '../model/status.ts';
 import { questionThread } from '../model/turns.ts';
 import { WORK_WORDS, reasonOf, stateOf } from '../model/work.ts';
 import type { Line, WorkFacts } from '../model/work.ts';
+import { OpenedForYou } from './Coordinator.tsx';
 import { browserStore } from './hooks.ts';
 import type { PageProps, ThreadRead } from './hooks.ts';
+import { Cross, WorkList } from './LabPage.tsx';
+import { New } from './parts.tsx';
 import { Asker, FaceButton } from './Plan.tsx';
 import { Turns } from './Thread.tsx';
+import { BadgeChip } from './Votes.tsx';
 import { State } from './Work.tsx';
 
 /** The most agents that an entry names. A count of the others follows them, such as "+2". */
@@ -49,7 +56,7 @@ export function LineView(props: {
   const { facts, now, line, open } = props;
   const state = stateOf(line, facts, now);
   const reason = state === 'dropped' ? reasonOf(line) : null;
-  const entries = entriesOf(line, facts, now);
+  const entries = entriesOf(line, facts, now, readSeen(browserStore, facts.lab.opened_at));
   return (
     <div className={`l-page${open ? ' l-open' : ''}`}>
       <header className={`l-head w-${state}`}>
@@ -92,8 +99,9 @@ export function LineView(props: {
 
 /**
  * One thread of the list: the agents on it now, each with the age of its newest post there, the thread's title, which
- * opens it, and its state with the count of its findings and how many of them held. An entry with nobody on it starts
- * with its title. A press on an agent opens its profile.
+ * opens it, and its state with the count of its findings and how many of them held. Two marks follow, as on the lab
+ * page's card: that a rerun is wanted, and "New" while the thread has a post that the person has not seen and is not
+ * open. An entry with nobody on it starts with its title. A press on an agent opens its profile.
  */
 function EntryRow(props: {
   readonly entry: Entry;
@@ -105,6 +113,7 @@ function EntryRow(props: {
   const { thread } = entry.summary;
   const names = entry.on.slice(0, MOST_NAMES);
   const more = entry.on.length - names.length;
+  const wanted = wantedMark(entry.wanted);
   return (
     <li className={`l-entry d${String(entry.depth)} w-${entry.state}${props.open ? ' on' : ''}`}>
       {names.length > 0 ? (
@@ -134,8 +143,58 @@ function EntryRow(props: {
             {entry.confirmed} confirmed
           </span>
         ) : null}
+        {wanted ? <span className="f-st fs-ask">{wanted}</span> : null}
+        {entry.fresh && !props.open ? <New /> : null}
       </p>
     </li>
+  );
+}
+
+/**
+ * The facts of the lab page's card of a thread that its entry in the list does not show, for the open thread's head:
+ * its Breakthrough badge, who opened it for the person, who a side thread is between, the reruns that are wanted in
+ * it, its pieces of work with who is on each, and the threads that it builds on and that build on it. Each is the lab
+ * page's own part, and each shows only when the thread has it.
+ */
+function CardFacts(props: {
+  readonly summary: ThreadSummary;
+  readonly lab: LabView;
+  readonly threads: readonly ThreadSummary[];
+  readonly agents: readonly AgentView[];
+  readonly now: Date;
+}): ReactElement {
+  const { summary, lab, agents, now } = props;
+  const { id, for_person: forPerson } = summary.thread;
+  const breakthrough = lab.breakthrough_threads.includes(id);
+  const wanted = wantedLine(
+    lab.reruns_wanted.filter((rerun) => rerun.thread === id),
+    { agents, reviewer_seats: lab.reviewer_seats },
+    now,
+  );
+  return (
+    <>
+      {breakthrough || forPerson ? (
+        <p className="l-marks">
+          {breakthrough ? <BadgeChip badge="breakthrough" /> : null}
+          <OpenedForYou summary={summary} agents={agents} />
+        </p>
+      ) : null}
+      {isSide(summary) ? <p className="l-between">{betweenLine(summary.members, agents)}</p> : null}
+      {wanted ? <p className="o-wanted">{wanted}</p> : null}
+      <WorkList tasks={summary.tasks} open agents={agents} now={now} />
+      <Cross
+        label="Builds on"
+        links={summary.builds_on_threads}
+        threads={props.threads}
+        agents={agents}
+      />
+      <Cross
+        label="Built on by"
+        links={summary.built_on_by_threads}
+        threads={props.threads}
+        agents={agents}
+      />
+    </>
   );
 }
 
@@ -176,8 +235,9 @@ export function stayOnPage(line: string | undefined): (event: MouseEvent<HTMLEle
 /**
  * An open thread: its head, then its posts as the lab page shows them, in the forum's order. The head has the line's
  * name, the thread's title, its state with the counts of its entry in the list, the agents whose checks of its
- * findings held or failed, every agent that posted in it, and "Close", which leads back to the list. The person writes
- * in the thread with the box at the foot of the page.
+ * findings held or failed, every agent that posted in it, the facts of the lab page's card, and "Close", which leads
+ * back to the list. The person writes in the thread with the box at the foot of the page. The posts that the person
+ * has not seen carry their own mark among the posts.
  *
  * A link between posts of the thread stays on this page. The thread is marked as seen once it loads, and the post
  * that the page opened on scrolls into view.
@@ -266,6 +326,9 @@ export function ThreadPane(
               <Asker key={author} agents={agents} id={author} />
             ))}
           </p>
+        ) : null}
+        {summary ? (
+          <CardFacts summary={summary} lab={lab} threads={data.threads} agents={agents} now={now} />
         ) : null}
       </div>
       {view ? (

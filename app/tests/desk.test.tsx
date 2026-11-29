@@ -103,7 +103,7 @@ describe('the desk', () => {
       'Ended the turn of Agent 2, so it reads its news now',
       'Set the budget to 2,000,000 tokens and $40',
       'Set the budget to $12.5',
-      'Set the milestones of the headline number for you: $1000, $10000.50',
+      'Set the milestones of the headline number for you: $1,000, $10,000.50',
       'Took back the milestones of the headline number for you',
     ]);
     assert.ok(

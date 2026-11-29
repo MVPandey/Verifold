@@ -766,7 +766,7 @@ function Faces(props: {
 }
 
 /** Where a thread's ideas come from, or where they go: the linked threads by title, each with its agents. */
-function Cross(props: {
+export function Cross(props: {
   readonly label: string;
   readonly links: readonly ThreadLink[];
   readonly threads: readonly ThreadSummary[];
@@ -1324,7 +1324,7 @@ function Card(props: {
  * The pieces of work of a thread that an agent handed out and that are not done: what each asks for, and who is
  * on it for how long. A closed card lists a few, and the opened thread lists every one.
  */
-function WorkList(props: {
+export function WorkList(props: {
   readonly tasks: readonly TaskCard[];
   readonly open: boolean;
   readonly agents: readonly AgentView[];

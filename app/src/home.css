@@ -105,6 +105,17 @@
   font-size: 16px;
   color: var(--ink2);
 }
+/* The headline's label, in small type beside the number. */
+.h-number .h-what {
+  font-size: 13px;
+}
+/* Whether another agent reran the number follows when it was last checked. Only a rerun's outcome has colour. */
+.h-number .h-rerun.good {
+  color: var(--good);
+}
+.h-number .h-rerun.bad {
+  color: var(--bad);
+}
 /* The press that pauses every action, at the right of the top's first row while an allowance is in force. */
 .h-pause {
   align-self: center;
@@ -632,6 +643,61 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/*
+ * The lab page's cards of the reading and of the report in the sheets: without their frames, their heads as the
+ * sheet's kickers, and the reply box of a lab without a desk in the sheet's column.
+ */
+.h-sheet .f-report {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.h-sheet .f-report-head h2 {
+  margin: 20px 0 0;
+  font: 600 12px/1.5 var(--body);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.h-sheet .f-report-head {
+  font-size: 13px;
+  color: var(--muted);
+}
+.h-sheet .f-report-text {
+  margin-top: 4px;
+}
+/* The ruled-out leads: the lab page's list, under the sheet's own title. */
+.h-sheet .f-obstacles {
+  margin-top: 12px;
+}
+.h-sheet .f-obstacles > h2 {
+  display: none;
+}
+.h-side .f-st,
+.h-side .f-new {
+  margin-left: 8px;
+  vertical-align: 1px;
+}
+.h-side a {
+  color: var(--ink);
+}
+/* What the person told the lab: the person's own words as a quote, then what the desk did on them. */
+.h-yours {
+  margin: 4px 0 0;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--accent);
+  overflow-wrap: anywhere;
+}
+.h-yours p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.h-told .t-deed {
+  margin: 6px 0 0;
+}
+
 /* The full view of the candidates: the lab page's block, without its frame. */
 .h-candidates.f-answer {
   margin-top: 16px;
@@ -834,6 +900,20 @@ a.w-name::after {
   font-size: 14px;
   color: var(--muted);
 }
+/* The side threads and the ruled-out leads, one press down: a quiet link each under the rows. */
+.w-lists {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.h-body > .w-lists {
+  margin-top: 12px;
+}
+.w-lists .h-link.linkbtn {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--ink2);
+}
 
 /*
  * A line of work, opened in the middle: its head over the whole width, then the list of its threads, which scrolls,
@@ -1023,6 +1103,32 @@ a.w-name::after {
 .l-faces {
   display: inline-flex;
   gap: 4px;
+}
+/* The two marks that a person scans the list for: a rerun is wanted, and posts not seen yet. */
+.l-facts .f-st,
+.l-facts .f-new {
+  margin: 0;
+  vertical-align: baseline;
+}
+
+/* The facts of the lab page's card in an open thread's head, each as the lab page shows it. */
+.l-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 12px 0 0;
+}
+.l-marks .f-st {
+  margin: 0;
+}
+.l-between {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: var(--ink2);
+}
+.l-thread-head .o-wanted {
+  font-size: 14px;
 }
 
 /* An open thread: its head, then its posts in the forum's order. The box at the foot writes in it. */
@@ -1308,7 +1414,8 @@ a.w-name::after {
   .h-row .h-since {
     display: none;
   }
-  /* The change stays beside the number. */
+  /* The label and the change stay beside the number while they fit. */
+  .h-number .h-what,
   .h-number .h-change {
     flex-basis: auto;
   }

@@ -328,16 +328,23 @@ describe('the top of the first screen', () => {
   it('shows the headline number and when it was last checked', () => {
     const html = page(lab({ headline_number: headline() }));
     assert.ok(
-      html.includes('<p class="h-number"><b>$397.60</b><span>last checked 12 h ago</span></p>'),
+      html.includes(
+        '<p class="h-number"><b>$397.60</b><span class="h-what">Account value</span><span class="h-checked">last checked 12 h ago. <span class="h-rerun quiet">No other agent reran it.</span></span></p>',
+      ),
     );
-    assert.deepEqual(numberLine(headline({ as_of: at(-29) }), NOW), {
+    assert.deepEqual(numberLine(headline({ as_of: at(-29) }), AGENTS, NOW), {
       value: '$397.60',
+      label: 'Account value',
+      rerun: { text: 'No other agent reran it.', tone: 'quiet' },
       change: null,
       start: null,
       milestone: null,
       checked: 'checked just now',
     });
-    assert.equal(numberLine(headline({ as_of: at(-30) }), NOW)?.checked, 'last checked 30 min ago');
+    assert.equal(
+      numberLine(headline({ as_of: at(-30) }), AGENTS, NOW)?.checked,
+      'last checked 30 min ago',
+    );
   });
 
   it('shows no number line in a lab without a headline number or without a report of it', () => {
@@ -359,12 +366,12 @@ describe('the top of the first screen', () => {
     const down = page(lab({ headline_number: { ...headline(), first, change: '-2.40' } }));
     assert.ok(
       down.includes(
-        '<p class="h-number"><b>$397.60</b><span class="h-change down">down $2.40 since the start</span><span class="h-start">It began at $400.</span><span>last checked 12 h ago</span></p>',
+        '<p class="h-number"><b>$397.60</b><span class="h-what">Account value</span><span class="h-change down">down $2.40 since the start</span><span class="h-start">It began at $400.</span><span class="h-checked">last checked 12 h ago. <span class="h-rerun quiet">No other agent reran it.</span></span></p>',
       ),
     );
-    const up = numberLine({ ...headline({ value: '412.4' }), first, change: '12.4' }, NOW);
+    const up = numberLine({ ...headline({ value: '412.4' }), first, change: '12.4' }, AGENTS, NOW);
     assert.deepEqual(up?.change, { text: 'up $12.40 since the start', way: 'up' });
-    const same = numberLine({ ...headline({ value: '400' }), first, change: '0.00' }, NOW);
+    const same = numberLine({ ...headline({ value: '400' }), first, change: '0.00' }, AGENTS, NOW);
     assert.deepEqual(same?.change, { text: 'no change since the start', way: 'none' });
     // A number without a unit, and a change below 1.
     const plain = numberLine(
@@ -373,6 +380,7 @@ describe('the top of the first screen', () => {
         first: measure({ post: 'p-12', value: '0.6', unit: '' }),
         change: '0.01',
       },
+      AGENTS,
       NOW,
     );
     assert.equal(plain?.change?.text, 'up 0.01 since the start');
@@ -381,7 +389,7 @@ describe('the top of the first screen', () => {
 
   it('shows where the number began and no change when the two reports have different units', () => {
     const first = measure({ post: 'p-12', value: '400', unit: 'USD' });
-    const line = numberLine({ ...headline(), first, change: null }, NOW);
+    const line = numberLine({ ...headline(), first, change: null }, AGENTS, NOW);
     assert.equal(line?.change, null);
     assert.equal(line?.start, 'It began at 400 USD.');
     const html = page(lab({ headline_number: { ...headline(), first, change: null } }));
@@ -394,7 +402,7 @@ describe('the top of the first screen', () => {
     const html = page(lab({ headline_number: { ...only, first: only.measure, change: '0' } }));
     assert.ok(
       html.includes(
-        '<p class="h-number"><b>$400</b><span class="h-change none">no change since the start</span><span class="h-start">It began at $400.</span><span>not checked since the start</span></p>',
+        '<p class="h-number"><b>$400</b><span class="h-what">Account value</span><span class="h-change none">no change since the start</span><span class="h-start">It began at $400.</span><span class="h-checked">not checked since the start. <span class="h-rerun quiet">No other agent reran it.</span></span></p>',
       ),
     );
   });

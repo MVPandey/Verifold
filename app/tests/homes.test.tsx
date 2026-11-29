@@ -445,14 +445,14 @@ function withSheet(given: PageProps['data'], open: (tree: readonly Rendered[]) =
 
 describe('the milestone on the number line', () => {
   it('names the next milestone that the number has not reached, as the server counts it', () => {
-    assert.equal(milestoneLine(headline()), 'First milestone $1000.');
+    assert.equal(milestoneLine(headline()), 'First milestone $1,000.');
     assert.equal(
       milestoneLine(headline({ reached: 1, next_milestone: 1 })),
-      'Next milestone $10000.',
+      'Next milestone $10,000.',
     );
     assert.equal(
       milestoneLine(headline({ reached: 3, next_milestone: 3 })),
-      'Next milestone $1000000.',
+      'Next milestone $1,000,000.',
     );
   });
 
@@ -465,7 +465,7 @@ describe('the milestone on the number line', () => {
       milestoneLine(
         headline({ milestones: { values: ['1000'], unit: '$' }, reached: 1, next_milestone: null }),
       ),
-      'Milestone $1000 reached.',
+      'Milestone $1,000 reached.',
     );
   });
 
@@ -482,14 +482,14 @@ describe('the milestone on the number line', () => {
       measure: measure(),
     };
     assert.equal(milestoneLine(older), null);
-    assert.equal(numberLine(older, NOW)?.milestone, null);
+    assert.equal(numberLine(older, AGENTS, NOW)?.milestone, null);
   });
 
   it('stands after where the number began, with no bar', () => {
     const html = page(data(lab({ headline_number: headline() })));
     assert.ok(
       html.includes(
-        '<span class="h-start">It began at $400.</span><span class="h-start h-mile">First milestone $1000.</span><span>last checked 12 h ago</span></p>',
+        '<span class="h-start">It began at $400.</span><span class="h-start h-mile">First milestone $1,000.</span><span class="h-checked">last checked 12 h ago. <span class="h-rerun quiet">No other agent reran it.</span></span></p>',
       ),
     );
     const top = between(html, '<header class="h-top">', '</header>');
@@ -924,7 +924,7 @@ describe('the plan: what the lab works to, and the person’s controls for it', 
     const html = renderToStaticMarkup(
       <Plan lab={planned} now={NOW} api={{} as Api} reload={reload} />,
     );
-    assert.ok(html.includes('Your milestones: $1000, $10000. Next: $1000.'));
+    assert.ok(html.includes('Your milestones: $1,000, $10,000. Next: $1,000.'));
     assert.ok(html.includes('>Name it</button>'));
     assert.ok(html.includes('>Set them</button>'));
   });

@@ -36,16 +36,18 @@ import { personAnswer } from '../model/posts.ts';
 import { byRole } from '../model/roles.ts';
 import { href, place } from '../model/route.ts';
 import type { HomeRoute } from '../model/route.ts';
+import { readSeen } from '../model/seen.ts';
 import { waitingProposal } from '../model/votes.ts';
 import { linesOf } from '../model/work.ts';
 import type { Line } from '../model/work.ts';
-import { useThread } from './hooks.ts';
+import { browserStore, useThread } from './hooks.ts';
 import type { PageProps, ThreadRead } from './hooks.ts';
 import { ActionRequest, AllowanceCard, Refusal, usePress } from './Allowances.tsx';
 import { Answer, AnswerSheet } from './Answer.tsx';
 import { BOX, Box } from './Box.tsx';
 import { RequestNeed } from './Coordinator.tsx';
 import { OfferBlock } from './Deliverables.tsx';
+import { Obstacles } from './LabPage.tsx';
 import { LineView, ThreadPane, stayOnPage } from './Line.tsx';
 import { Words } from './Markdown.tsx';
 import { NeedCard } from './NeedsPage.tsx';
@@ -55,13 +57,14 @@ import { Talk } from './Talk.tsx';
 import { Today } from './Today.tsx';
 import { Proposal } from './Votes.tsx';
 import type { MarkActions } from './Votes.tsx';
-import { Work } from './Work.tsx';
+import { SideThreads, Work } from './Work.tsx';
+import type { Listed } from './Work.tsx';
 
 /**
  * A sheet beside the page: the plan, the controls that run the lab, the candidate answers, what closed without the
- * person's answer, or the talk with the desk.
+ * person's answer, the talk with the desk, the side threads, or the ruled-out leads.
  */
-type SheetName = 'plan' | 'run' | 'answer' | 'closed' | 'talk';
+type SheetName = 'plan' | 'run' | 'answer' | 'closed' | 'talk' | Listed;
 
 /** A sheet that is open, the address where it opened, and for "Time and agents", the control that it opened for. */
 interface OpenSheet {
@@ -91,14 +94,16 @@ export function HomePage(props: PageProps & { readonly place: HomeRoute }): Reac
 
 /**
  * The lab's first screen: the top with the question, the lab's age, "The plan", "Time and agents", the headline
- * number with its milestone, and "Pause all actions" while an allowance is in force, then the middle, and at the foot
- * the one box where the person writes. The top and the foot stay in view, the middle scrolls, and a sheet opens over
- * its right side. The middle is the first screen, with what needs the person, the lab's answer while one stands, what
- * changed today, and the lab's lines of work, or a line of work with its threads and the thread that is open beside
- * them, or a thread by itself.
+ * number with its label, its milestone, and whether another agent reran it, and "Pause all actions" while an allowance
+ * is in force, then the middle, and at the foot the one box where the person writes. The top and the foot stay in
+ * view, the middle scrolls, and a sheet opens over its right side. The middle is the first screen, with what needs the
+ * person, the lab's answer while one stands, what changed today, and the lab's lines of work with the links to its
+ * side threads and its ruled-out leads, or a line of work with its threads and the thread that is open beside them, or
+ * a thread by itself.
  * While a thread is open, the box can comment in it. The plan holds what the lab works to, with the controls that
- * change it. "Time and agents" holds the controls that run the lab: its time, its stop, its budget and limits, its
- * agents, the coordinator, and its rounds. A press on a face or a name opens that agent's profile over the page.
+ * change it, how the lab reads the question, and what the person told the lab through the desk. "Time and agents"
+ * holds the controls that run the lab: its time, its stop, its budget and limits, its agents, the coordinator with the
+ * newest report, and its rounds. A press on a face or a name opens that agent's profile over the page.
  *
  * Outside an opened thread, the page names the holder of the desk "Desk" and the holder of the coordinator seat
  * "Coordinator", each with the picture of its role. Inside an opened thread, and on the profile, every agent keeps
@@ -129,7 +134,7 @@ export function Home(
   // The invitation of an agent that the person invited, until the person closes it. It holds the only copy of the
   // agent's token, so it stays while the plan and the profile open and close.
   const [invitation, setInvitation] = useState<Invitation | null>(null);
-  const number = numberLine(lab.headline_number, now);
+  const number = numberLine(lab.headline_number, data.lab.agents, now);
   const over = endedLine(lab, now);
   const answer = answerLines(data.candidates, data.lab);
   // An allowance lets an agent act in the world with the person's money, so its stop stays on the first screen.
@@ -195,12 +200,17 @@ export function Home(
           {number ? (
             <p className="h-number">
               <b>{number.value}</b>
+              <span className="h-what">{number.label}</span>
               {number.change ? (
                 <span className={`h-change ${number.change.way}`}>{number.change.text}</span>
               ) : null}
               {number.start ? <span className="h-start">{number.start}</span> : null}
               {number.milestone ? <span className="h-start h-mile">{number.milestone}</span> : null}
-              <span>{number.checked}</span>
+              <span className="h-checked">
+                {number.checked}
+                {'. '}
+                <span className={`h-rerun ${number.rerun.tone}`}>{number.rerun.text}</span>
+              </span>
             </p>
           ) : null}
           {over ? (
@@ -248,7 +258,12 @@ export function Home(
                 />
               ) : null}
               <Today facts={data} now={now} />
-              <Work facts={data} now={now} />
+              <Work
+                facts={data}
+                now={now}
+                listed={sheet === 'side' || sheet === 'out' ? sheet : null}
+                onList={toggle}
+              />
               <p className="h-more">
                 <a href={href({ page: 'lab' })}>Go to the lab page</a>
               </p>
@@ -259,7 +274,15 @@ export function Home(
         <div className="h-beside" onClickCapture={stayOnPage(undefined)}>
           {sheet === 'plan' ? (
             <Sheet title="The plan" onClose={close}>
-              <Plan lab={data.lab} now={now} api={api} reload={data.reload} />
+              <Plan
+                lab={data.lab}
+                now={now}
+                api={api}
+                reload={data.reload}
+                reading={data.reading ?? null}
+                desk={data.desk ?? null}
+                threads={data.threads}
+              />
             </Sheet>
           ) : sheet === 'run' ? (
             <Sheet title="Time and agents" onClose={close}>
@@ -293,6 +316,23 @@ export function Home(
                 desk={data.desk}
                 agents={data.lab.agents}
                 titles={titlesOf(data.threads)}
+                now={now}
+              />
+            </Sheet>
+          ) : sheet === 'side' ? (
+            <Sheet title="Side threads" onClose={close}>
+              <SideThreads
+                threads={data.threads}
+                agents={data.lab.agents}
+                seen={readSeen(browserStore, lab.opened_at)}
+              />
+            </Sheet>
+          ) : sheet === 'out' ? (
+            <Sheet title="Ruled-out leads" onClose={close}>
+              <Obstacles
+                obstacles={lab.obstacles}
+                threads={data.threads}
+                agents={data.lab.agents}
                 now={now}
               />
             </Sheet>

@@ -3,6 +3,8 @@ import type { Obstacle, PostView, ThreadSummary, ThreadView } from '../api/types
 import { ago, duration, minutesBetween } from './format.ts';
 import { ended } from './home.ts';
 import type { HomeRoute } from './route.ts';
+import { hasNew } from './seen.ts';
+import type { Seen } from './seen.ts';
 import { memberNames } from './side.ts';
 import { WORK_WORDS, onLine, stateOf, threadLine } from './work.ts';
 import type { Line, OnLine, WorkFacts, WorkState } from './work.ts';
@@ -78,6 +80,16 @@ export interface Entry {
   readonly findings: number;
   /** How many of its findings held under another agent's check. */
   readonly confirmed: number;
+  /** How many reruns of its posts are wanted. */
+  readonly wanted: number;
+  /** Whether it has a post that the person has not seen. */
+  readonly fresh: boolean;
+}
+
+/** Return the small mark of the reruns that are wanted in a thread, in the lab page's words, or `null` for none. */
+export function wantedMark(count: number): string | null {
+  if (count === 0) return null;
+  return count === 1 ? 'A rerun is wanted' : `${String(count)} reruns are wanted`;
 }
 
 /** The deepest step that a thread stands in under the threads that it builds on. */
@@ -96,9 +108,14 @@ export function postAge(at: string | undefined, now: Date): string {
 /**
  * Return the threads of a line in the order of its list. A thread stands one step in, under the thread of the line
  * that it builds on most among the line's older threads, by the threads' links. Every other thread stands at the left.
- * Threads at one level keep the order of their numbers.
+ * Threads at one level keep the order of their numbers. `seen` is the last post that the person saw in each thread.
  */
-export function entriesOf(line: Line, facts: WorkFacts, now: Date): readonly Entry[] {
+export function entriesOf(
+  line: Line,
+  facts: WorkFacts,
+  now: Date,
+  seen: Seen = {},
+): readonly Entry[] {
   const ids = line.threads.map((summary) => summary.thread.id);
   const parent = new Map(
     line.threads.map((summary, index) => {
@@ -123,6 +140,9 @@ export function entriesOf(line: Line, facts: WorkFacts, now: Date): readonly Ent
           })),
           findings: findingsOf(summary),
           confirmed: summary.checked,
+          wanted: facts.lab.reruns_wanted.filter((rerun) => rerun.thread === summary.thread.id)
+            .length,
+          fresh: hasNew(summary, seen),
         },
         ...under(summary.thread.id, depth + 1),
       ]);

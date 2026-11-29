@@ -2,16 +2,27 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import type { MouseEvent, ReactElement, ReactNode } from 'react';
 
 import type { Api } from '../api/client.ts';
-import type { AgentView, Invitation, LabView, QuestionVersion } from '../api/types.ts';
+import type {
+  AgentView,
+  DeskView,
+  Invitation,
+  LabView,
+  PostView,
+  QuestionVersion,
+  ThreadSummary,
+} from '../api/types.ts';
 import { author } from '../model/agents.ts';
+import { titlesOf } from '../model/box.ts';
 import { coordinatorOf } from '../model/coordinator.ts';
 import type { Tab } from '../model/coordinator.ts';
 import { hasDashboard, inForce } from '../model/dashboard.ts';
-import { dayClock } from '../model/format.ts';
-import { asked, closedLine, firstSentence, soFarLine, uncut } from '../model/home.ts';
+import { deskOf } from '../model/desk.ts';
+import { ago, dayClock } from '../model/format.ts';
+import { asked, closedLine, firstSentence, soFarLine, toldSince, uncut } from '../model/home.ts';
 import type { NextStep } from '../model/home.ts';
 import { pictureLook } from '../model/identity.ts';
 import { hasMap } from '../model/map.ts';
+import { personReply } from '../model/posts.ts';
 import { noteLabel, revisedBy } from '../model/question.ts';
 import { shownAs } from '../model/roles.ts';
 import { href, place } from '../model/route.ts';
@@ -20,10 +31,12 @@ import { AllowanceCard } from './Allowances.tsx';
 import { CoordinatorSeat } from './Coordinator.tsx';
 import { HeadlineChoice } from './Dashboard.tsx';
 import { DeliverDoor, Deliverables } from './Deliverables.tsx';
-import { QuestionForm } from './LabPage.tsx';
+import { QuestionForm, ReadingCard, ReportCard } from './LabPage.tsx';
+import { Words } from './Markdown.tsx';
 import { Exact } from './parts.tsx';
 import { Picture, Profiles, RolePicture } from './Picture.tsx';
 import { RoundOpener, RoundPanel } from './Rounds.tsx';
+import { DeedLine, DeskFace } from './Talk.tsx';
 import { Members, TimePanel } from './Top.tsx';
 
 /**
@@ -178,16 +191,23 @@ export function Sheet(props: {
 
 /**
  * The plan: what the lab works to, with the person's controls for it. The question in full, with "Edit", which puts
- * the lab page's form in its place, and its earlier versions. The headline number with its milestones, as the
- * Dashboard tab names them. The deliverables, as the lab page's line that opens their panel. The allowances in force,
- * each with its meter and the way to end it. Then what the lab has used so far. When the lab ends and what it spent
- * are in the sheet "Time and agents".
+ * the lab page's form in its place, and its earlier versions. How the lab reads the question, as the lab page's card
+ * has it, with its reply box in a lab without a desk. The headline number with its milestones, as the Dashboard tab
+ * names them, and who named it. What the person told the lab through the desk since. The deliverables, as the lab
+ * page's line that opens their panel. The allowances in force, each with its meter and the way to end it. Then what
+ * the lab has used so far. When the lab ends and what it spent are in the sheet "Time and agents".
  */
 export function Plan(props: {
   readonly lab: LabView;
   readonly now: Date;
   readonly api: Api;
   readonly reload: () => void;
+  /** The lab's reading of the question, or `null` while no agent posted one. */
+  readonly reading?: PostView | null;
+  /** The desk chat with the desk's actions, or `null` in a lab without a desk. */
+  readonly desk?: DeskView | null;
+  /** The lab's threads, for the titles of the threads where the desk acted. */
+  readonly threads?: readonly ThreadSummary[];
 }): ReactElement {
   const { lab, now, api, reload } = props;
   const [editing, setEditing] = useState(false);
@@ -196,6 +216,7 @@ export function Plan(props: {
   const current = lab.versions.at(-1);
   const earlier = lab.versions.slice(0, -1).reverse();
   const allowances = inForce(lab);
+  const told = toldSince(props.desk);
   return (
     <>
       <h3 className="h-kicker">
@@ -228,6 +249,24 @@ export function Plan(props: {
         <p className="h-whole">{lab.question}</p>
       )}
       {current && !editing ? <VersionNotes version={current} /> : null}
+      <div className="h-part">
+        <ReadingCard
+          reading={props.reading ?? null}
+          agents={lab.agents}
+          opened={lab.opened_at}
+          now={now}
+          // With a desk, the person corrects the reading through the desk, in the box at the foot.
+          onReply={
+            deskOf(lab.agents)
+              ? undefined
+              : async (text, to) => {
+                  const request = personReply(text, to);
+                  if (request) await api.post(request);
+                  reload();
+                }
+          }
+        />
+      </div>
       {earlier.length > 0 ? (
         <>
           <h3 className="h-kicker">Earlier versions</h3>
@@ -247,6 +286,37 @@ export function Plan(props: {
       <div className="h-part">
         <HeadlineChoice api={api} lab={lab} now={now} reload={reload} />
       </div>
+      {told.length > 0 ? (
+        <>
+          <h3 className="h-kicker">What you told the lab since</h3>
+          <ol className="h-list h-told">
+            {told.map(({ item, actions }) => (
+              <li key={item.post.id}>
+                <p className="h-said">
+                  <b>You</b>
+                  <time className="h-dim" dateTime={item.at}>
+                    {ago(item.at, now)}
+                  </time>
+                </p>
+                <blockquote className="h-yours">
+                  <p>{item.post.text}</p>
+                  {item.post.body ? <Words text={item.post.body} /> : null}
+                </blockquote>
+                {actions.map((action, index) => (
+                  <p key={`${item.post.id}-${String(index)}`} className="t-deed">
+                    <DeskFace agents={lab.agents} />
+                    <DeedLine
+                      action={action}
+                      agents={lab.agents}
+                      titles={titlesOf(props.threads ?? [])}
+                    />
+                  </p>
+                ))}
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : null}
       <h3 className="h-kicker">Your deliverables</h3>
       <div className="h-part">
         <DeliverDoor
@@ -305,9 +375,9 @@ const STEP_CONTROLS: Readonly<Record<NextStep, string>> = {
  * The sheet "Time and agents": the controls that run the lab, as the lab page has them. The panels of its top bar: the
  * lab's end with more time and the stop, its budget and its disk limit, and its limits of tokens per hour, then the
  * member list with the seats and the ways to add and to invite an agent, where the person also chooses an agent's seat
- * as the desk. Then the coordinator's seat with its conversation, its log of moves, and its powers, the control that
- * opens a round with the newest round under it, and the links to the lab's other pages. A press on a member opens its
- * profile.
+ * as the desk. Then the coordinator's seat with its conversation, its log of moves, and its powers, the newest report
+ * of where the lab is, as the lab page's card with its author, the control that opens a round with the newest round
+ * under it, and the links to the lab's other pages. A press on a member opens its profile.
  *
  * `data` names the agents as the first screen does. `step` is the control that a press elsewhere on the page opened
  * the sheet for: it scrolls into view and takes the focus.
@@ -349,14 +419,15 @@ export function Running(
         invitation={props.invitation}
         onInvitation={props.onInvitation}
       />
-      {/* The rail of the lab page styles these parts, so they stand in its class here. */}
+      {/* The rail of the lab page styles these parts, so they stand in its class here. The report is no part of it. */}
+      {coordinatorOf(lab.agents) ? (
+        <div className="f-steer h-steer">
+          <h3 className="h-kicker">The coordinator</h3>
+          <CoordinatorSeat api={api} data={data} now={now} tab={tab} onTab={setTab} />
+        </div>
+      ) : null}
+      {data.report ? <ReportCard report={data.report} agents={lab.agents} now={now} /> : null}
       <div className="f-steer h-steer">
-        {coordinatorOf(lab.agents) ? (
-          <>
-            <h3 className="h-kicker">The coordinator</h3>
-            <CoordinatorSeat api={api} data={data} now={now} tab={tab} onTab={setTab} />
-          </>
-        ) : null}
         <h3 className="h-kicker">Rounds</h3>
         <RoundOpener
           round={lab.round}
