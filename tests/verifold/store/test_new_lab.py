@@ -153,6 +153,10 @@ class TestNewLab:
 
 ONLY_YOURS = "from this project's settings file: a new lab takes it only from your settings for all projects."
 ONLY_LOWER = "from this project's settings file, because it is higher than yours for all projects"
+ONLY_STRICTER = (
+    "from this project's settings file, because it lets them run longer than yours for all projects: a new lab takes "
+    'only a stricter one from a project.'
+)
 
 
 class TestLabSettings:
@@ -250,7 +254,51 @@ class TestLabSettings:
         assert (settings.votes.reveal_minutes, settings.reruns.lease_minutes, settings.tasks.lease_minutes) == minutes
         assert len(notes) == sum(len(part) for part in theirs.values())
 
-    def test_a_project_still_gives_the_settings_that_no_rule_covers(self) -> None:
-        settings, notes = lab_settings(files(theirs={'jobs': {'at_exit': 'keep'}}), home=False)
+    @pytest.mark.parametrize(
+        ('mine', 'theirs', 'kept', 'said'),
+        [
+            # `stop` ends the agents' processes at the time limit, `pause` holds them until the lab gets more time,
+            # and `finish` lets them run. A project's value counts only where it lets them run for less time.
+            (None, 'stop', 'stop', False),
+            (None, 'finish', 'pause', True),
+            ('finish', 'pause', 'pause', False),
+            ('finish', 'stop', 'stop', False),
+            ('stop', 'pause', 'stop', True),
+            ('stop', 'finish', 'stop', True),
+            ('finish', 'finish', 'finish', False),
+            ('finish', None, 'finish', False),
+        ],
+    )
+    def test_a_project_only_makes_the_agents_processes_at_the_time_limit_stricter(
+        self, mine: str | None, theirs: str | None, kept: str, *, said: bool
+    ) -> None:
+        def jobs(value: str | None) -> SettingsValues:
+            return {} if value is None else {'jobs': {'at_time_limit': value}}
 
-        assert (settings.jobs.at_exit, notes) == ('keep', ())
+        settings, notes = lab_settings(files(jobs(mine), jobs(theirs)), home=False)
+
+        assert settings.jobs.at_time_limit == kept
+        assert notes == (
+            (f"Did not use the choice for the agents' processes at the time limit {ONLY_STRICTER}",) if said else ()
+        )
+
+    @pytest.mark.parametrize(
+        ('mine', 'theirs', 'kept', 'said'),
+        [
+            # `stop` ends the agents' processes when Verifold exits, and `keep` leaves them running.
+            (None, 'keep', 'stop', True),
+            ('keep', 'stop', 'stop', False),
+            ('keep', 'keep', 'keep', False),
+            ('keep', None, 'keep', False),
+        ],
+    )
+    def test_a_project_only_makes_the_agents_processes_at_exit_stricter(
+        self, mine: str | None, theirs: str | None, kept: str, *, said: bool
+    ) -> None:
+        def jobs(value: str | None) -> SettingsValues:
+            return {} if value is None else {'jobs': {'at_exit': value}}
+
+        settings, notes = lab_settings(files(jobs(mine), jobs(theirs)), home=False)
+
+        assert settings.jobs.at_exit == kept
+        assert bool(notes) == said

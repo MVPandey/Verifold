@@ -1,9 +1,11 @@
+import asyncio
 import shutil
 import stat
 from pathlib import Path
 
 import pytest
-from plants import old_folder
+from builders import until
+from plants import old_folder, stand_in_git
 
 from verifold.runner import reruns, start_copy
 from verifold.runner.folders import agent_branch, agent_folder, folder_copy
@@ -212,9 +214,8 @@ async def test_a_new_copy_replaces_the_old_one_and_no_agent_starts_from_a_branch
     await commit_all(project)
     first = await make_start_copy(project, project / '.verifold')
     await agent_folder(project, 'ada')
-    # The person removes the first lab's folder and its worktrees, and changes the files.
+    # The person deletes the first lab's folder without Git, so Git still lists its worktrees, and changes the files.
     shutil.rmtree(project / '.verifold')
-    await git('worktree', 'prune', cwd=project)
     (project / 'data.csv').write_text('The second lab.')
 
     second = await make_start_copy(project, project / '.verifold')
@@ -225,6 +226,54 @@ async def test_a_new_copy_replaces_the_old_one_and_no_agent_starts_from_a_branch
     assert await git('branch', '--show-current', cwd=folder) == agent_branch(second, 'ada')
     # The first lab's branch of ada is the person's to keep or delete.
     assert await commit_of(project, f'refs/heads/{agent_branch(first, "ada")}') == first.commit
+
+
+@pytest.mark.parametrize('holds', ['the commit of this copy', 'another commit'])
+@pytest.mark.parametrize('with_git', [True, False])
+async def test_a_start_that_is_cut_at_its_ref_removes_the_lock_that_its_git_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, with_git: bool, holds: str
+) -> None:
+    project = tmp_path / 'project'
+    project.mkdir()
+    (project / 'data.csv').write_text('x,y\n')
+    if with_git:
+        await git('init', '--quiet', '--initial-branch=main', cwd=project)
+        await commit_all(project)
+    first = await make_start_copy(project, project / '.verifold')
+    git_dir = project / '.git' if with_git else project / '.verifold' / 'project.git'
+    lock = git_dir / 'refs' / 'worktree' / 'verifold' / 'start.lock'
+    # A stand-in for Git that is Git itself, but for the command that moves the ref. That one writes its lock
+    # with the new commit, as Git does, and then never ends. `commit` is the command's last word.
+    written = '$commit' if holds == 'the commit of this copy' else 'f' * 40
+    script = (
+        'for word in "$@"; do\n'
+        '  if [ "$word" = update-ref ]; then\n'
+        '    for commit in "$@"; do :; done\n'
+        f'    echo "{written}" > "{lock}"\n'
+        '    exec sleep 600\n'
+        '  fi\n'
+        'done\n'
+        f'exec "{shutil.which("git")}" "$@"'
+    )
+    (project / 'data.csv').write_text('x,y\n1,2\n')
+    with monkeypatch.context() as patched:
+        stand_in_git(tmp_path, script, patched)
+        making = asyncio.create_task(make_start_copy(project, project / '.verifold'))
+        await until(lambda: lock.exists() and bool(lock.read_text()))
+
+        making.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await making
+
+    if holds == 'another commit':
+        # That lock is the one of another command that moves the ref at the same time, so it stays.
+        assert lock.read_text() == f'{"f" * 40}\n'
+    else:
+        assert not lock.exists()
+        # So the next start moves the ref to its own copy.
+        second = await make_start_copy(project, project / '.verifold')
+        assert second.commit != first.commit
+        assert await start_copy.start_copy(project, project / '.verifold') == second
 
 
 @pytest.mark.parametrize(('limit', 'value'), [('MAX_COPY_FILES', 4), ('MAX_COPY_BYTES', 60)])

@@ -1527,6 +1527,16 @@ async def test_serving_first_stops_what_an_earlier_run_of_the_lab_left(
     assert not sweeps[-1].earlier_run
 
 
+async def test_a_folder_without_a_lab_stops_what_an_earlier_run_left_also_when_its_projects_file_says_keep(
+    project: Path, leftover: subprocess.Popen[bytes]
+) -> None:
+    # Before a lab starts, the settings follow the rule of a new lab: a project's file makes them only stricter.
+    write_settings(project, {'at_exit': 'keep'})
+
+    async with serving(project):
+        assert leftover.poll() is not None
+
+
 async def test_the_web_server_leaves_the_stop_signals_to_verifold() -> None:
     handlers = {stop: signal.getsignal(stop) for stop in (signal.SIGINT, signal.SIGTERM)}
     server = WebServer(uvicorn.Config(web_app(), host='127.0.0.1', port=0, log_level='warning'))
@@ -1540,10 +1550,14 @@ async def test_the_web_server_leaves_the_stop_signals_to_verifold() -> None:
         await serving
 
 
-def write_settings(project: Path, jobs: dict[str, str]) -> None:
-    folder = project / '.verifold'
-    folder.mkdir(exist_ok=True)
-    (folder / 'settings.json').write_text(json.dumps({'jobs': jobs}))
+def write_settings(folder: Path, jobs: dict[str, str]) -> None:
+    """
+    Write the job settings into the settings file of `folder`: a project's own, or the person's file for all projects
+    with the home folder. A new lab takes a value that lets the agents' processes run longer only from the latter.
+    """
+    lab = folder / '.verifold'
+    lab.mkdir(exist_ok=True)
+    (lab / 'settings.json').write_text(json.dumps({'jobs': jobs}))
 
 
 def paused(pid: int) -> bool:
@@ -1616,8 +1630,8 @@ async def test_with_stop_the_time_limit_ends_the_agents_jobs_but_not_their_harne
         assert all(alive(pid) for pid in harness_pids())
 
 
-async def test_with_finish_the_agents_jobs_run_past_the_time_limit(project: Path, job_file: Path) -> None:
-    write_settings(project, {'at_time_limit': 'finish'})
+async def test_with_finish_the_agents_jobs_run_past_the_time_limit(project: Path, home: Path, job_file: Path) -> None:
+    write_settings(home, {'at_time_limit': 'finish'})
 
     async with serving(project, ONE_AGENT) as client:
         await until(job_file.exists)
@@ -1652,8 +1666,10 @@ async def test_a_change_while_the_lab_is_out_of_time_applies_to_its_paused_jobs_
             await until(lambda: not alive(job))
 
 
-async def test_with_keep_the_agents_jobs_outlive_verifold_and_its_next_start(project: Path, job_file: Path) -> None:
-    write_settings(project, {'at_exit': 'keep'})
+async def test_with_keep_the_agents_jobs_outlive_verifold_and_its_next_start(
+    project: Path, home: Path, job_file: Path
+) -> None:
+    write_settings(home, {'at_exit': 'keep'})
 
     async with serving(project, ONE_AGENT):
         await until(job_file.exists)
@@ -2052,8 +2068,10 @@ def orphan(project: Path) -> Iterator[int]:
         psutil.Process(pid).kill()
 
 
-async def test_only_pause_resumes_jobs_so_under_stop_a_paused_job_stays_paused(project: Path, orphan: int) -> None:
-    write_settings(project, {'at_time_limit': 'stop', 'at_exit': 'keep'})
+async def test_only_pause_resumes_jobs_so_under_stop_a_paused_job_stays_paused(
+    project: Path, home: Path, orphan: int
+) -> None:
+    write_settings(home, {'at_time_limit': 'stop', 'at_exit': 'keep'})
     os.kill(orphan, signal.SIGSTOP)
 
     async with serving(project, ONE_AGENT):
@@ -2062,8 +2080,10 @@ async def test_only_pause_resumes_jobs_so_under_stop_a_paused_job_stays_paused(p
         assert paused(orphan)
 
 
-async def test_under_pause_a_new_run_resumes_a_paused_job_that_keep_kept(project: Path, orphan: int) -> None:
-    write_settings(project, {'at_exit': 'keep'})
+async def test_under_pause_a_new_run_resumes_a_paused_job_that_keep_kept(
+    project: Path, home: Path, orphan: int
+) -> None:
+    write_settings(home, {'at_exit': 'keep'})
     os.kill(orphan, signal.SIGSTOP)
 
     async with serving(project, ONE_AGENT):
@@ -2548,7 +2568,7 @@ async def test_a_start_from_the_app_takes_a_projects_settings_only_where_they_ma
         'votes': {'reveal_minutes': 0},
         'disk': {'limit_gb': 500},
         'pace': {'coordinator_tokens_per_hour': 5_000},
-        'jobs': {'at_exit': 'keep'},
+        'jobs': {'at_time_limit': 'stop', 'at_exit': 'keep'},
     }
     (folder / 'settings.json').write_text(json.dumps(theirs))
 
@@ -2558,12 +2578,13 @@ async def test_a_start_from_the_app_takes_a_projects_settings_only_where_they_ma
 
     assert started.status_code == 200
     # The reviewer seats and the seal of votes have no stricter direction, and the disk limit is higher than the
-    # person's. The coordinator's lower limit and a setting that no rule covers still count.
+    # person's. The coordinator's lower limit counts, and so does `stop` at the time limit, which ends the agents'
+    # processes sooner than the person's `pause`. `keep` at exit lets them run longer than the person's `stop`.
     assert lab['settings']['reviewers'] == {'seats': None}
     assert lab['settings']['votes'] == {'reveal_minutes': 10}
     assert lab['settings']['disk'] == {'limit_gb': 100}
     assert lab['settings']['pace'] == {'coordinator_tokens_per_hour': 5_000}
-    assert lab['settings']['jobs']['at_exit'] == 'keep'
+    assert lab['settings']['jobs'] == {'at_time_limit': 'stop', 'at_exit': 'stop'}
 
 
 async def test_a_coordinators_move_adds_a_seat_with_what_the_person_saw_and_nothing_else(

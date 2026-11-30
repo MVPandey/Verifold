@@ -134,9 +134,9 @@ class DiskSettings(Record):
 
     limit_gb: int = Field(default=DEFAULT_DISK_GB, ge=0, le=MAX_DISK_GB)
     """
-    The most gigabytes that the agents' folders, the clean copies for reruns, and the snapshots may take together.
-    When Verifold measures more at the end of a turn, the agents stop as at the time limit, until the person raises
-    the limit. Zero means no limit.
+    The most gigabytes that the agents' folders, the clean copies for reruns, the snapshots, and in a folder without
+    Git the repository with the copy of the project's files may take together. When Verifold measures more at the
+    end of a turn, the agents stop as at the time limit, until the person raises the limit. Zero means no limit.
     """
 
 

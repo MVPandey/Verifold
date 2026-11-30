@@ -1788,7 +1788,10 @@ class DiskLine(Record):
     folder: int | None = None
     """Your own folder. `None` until Verifold measured it."""
     lab: int = 0
-    """The folders of all agents, the clean copies for reruns, and the snapshots together."""
+    """
+    The folders of all agents, the clean copies for reruns, the snapshots, and in a folder without Git the repository
+    with the copy of the project's files, together.
+    """
     limit: int | None = None
     """The lab's disk limit in bytes. `None` means no limit."""
 

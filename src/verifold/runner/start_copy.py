@@ -31,7 +31,7 @@ from types import MappingProxyType
 from typing import Final
 
 from verifold.protocol.ids import CommitId
-from verifold.runner.git import AUTHOR, GitCut, GitError, commit_of, git
+from verifold.runner.git import AUTHOR, GitCut, GitError, commit_of, git, unlock
 
 START_REF: Final = 'refs/worktree/verifold/start'
 """
@@ -87,7 +87,9 @@ async def make_start_copy(project: Path, lab: Path) -> StartCopy:
     Copy the files of `project` as they are now, and return the copy. The lab's folder `lab` is not in it.
 
     The new copy replaces the copy that the project had before. Verifold checks the size of the files before it
-    writes anything, so a folder that is too large leaves no object in a repository.
+    writes anything, so a folder that is too large leaves no object in a repository. When the command that moves
+    `START_REF` to the new copy is cut, at its time limit, because the caller was cancelled, or by a signal, the lock
+    that Git left at the ref goes, so that it stops no later start.
 
     Raises:
         FolderTooLarge: The files and folders of the copy would be more than `MAX_COPY_FILES`, or their bytes more
@@ -155,7 +157,15 @@ async def make_start_copy(project: Path, lab: Path) -> StartCopy:
     commit = await git(
         *where, 'commit-tree', '--no-gpg-sign', tree, *parent, '-m', MESSAGE, cwd=source, env={**_NO_FETCH, **AUTHOR}
     )
-    await git(*where, 'update-ref', START_REF, commit, cwd=source)
+    # The ref is the worktree's own, so its lock is in the Git directory of the worktree that holds the project.
+    lock = await git(*where, 'rev-parse', '--path-format=absolute', '--git-path', f'{START_REF}.lock', cwd=source)
+    try:
+        await git(*where, 'update-ref', START_REF, commit, cwd=source)
+    except (GitCut, asyncio.CancelledError):
+        # With Git's lock left at the ref, no later start could move the ref. The thread removes it also when the
+        # caller cancels this call again.
+        await asyncio.to_thread(unlock, Path(lock), commit)
+        raise
     return await _copy(source, repository, lab, commit)
 
 

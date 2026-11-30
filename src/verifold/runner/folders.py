@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -41,6 +42,9 @@ What follows Git's error after `git worktree add` failed in a repository that la
 what makes the folder possible, as a fact, because an agent with the power to add agents reads it too. The
 command is the one that Verifold runs, so it fetches what the folder needs and no more, with any version of Git.
 """
+
+_PATTERN_CHARACTER = re.compile(r'[\\*?\[]')
+"""A character that has a meaning of its own in a pattern of `info/exclude`, which a backslash makes a plain one."""
 
 type _Made = int
 """
@@ -135,6 +139,10 @@ async def agent_folder(project: Path, agent_id: AgentId) -> Path:
     Verifold makes the folder itself, empty, holds it open, and Git fills it. Git checks the files out with the
     repository's and the person's own filters, and it fetches no object that the repository lacks.
 
+    The repository can still list a worktree at the folder's path whose folder is gone, as after the person deleted
+    the lab's folder. Git then forgets that one entry and makes the worktree anew. The entries of other worktrees
+    stay, and so do the branches of an earlier lab. A locked entry stays too, and Git names it in its error.
+
     When `git worktree add` fails by itself, it removes what it made, and Verifold removes nothing but the
     folder that this call made, when that folder is empty. When Git is cut, Verifold removes what this call
     made: the folder with what Git put there, the worktree's entry in the repository, and the branch when the
@@ -167,10 +175,13 @@ async def agent_folder(project: Path, agent_id: AgentId) -> Path:
     repository, branch = copy.repository, agent_branch(copy, agent_id)
     existing = await git('branch', '--list', branch, cwd=repository)
     names = (str(folder), branch) if existing else ('-b', branch, str(folder), copy.commit)
+    force = ('--force',) if await _has_gone_entry(repository, folder, branch) else ()
     with _made(folder) as made:
         try:
             no_fetch = {'GIT_NO_LAZY_FETCH': '1'}
-            await git('worktree', 'add', '--quiet', *names, cwd=repository, env=no_fetch, seconds=WORKTREE_SECONDS)
+            await git(
+                'worktree', 'add', '--quiet', *force, *names, cwd=repository, env=no_fetch, seconds=WORKTREE_SECONDS
+            )
         except BaseException as error:
             if isinstance(error, GitCut | asyncio.CancelledError):
                 # Git made the branch at the copy's commit, when the call named a new one.
@@ -309,6 +320,24 @@ async def _discard(repository: Path, folder: Path, made: _Made, branch: tuple[st
         _remove(folder, made, whole=True)
 
 
+async def _has_gone_entry(repository: Path, folder: Path, branch: str) -> bool:
+    """
+    Return whether the repository lists a worktree at the agent's folder, which the caller found gone.
+
+    Such an entry stays when the person deletes the lab's folder or the agent's folder, and Git refuses a new
+    worktree at its path. With `--force`, `git worktree add` forgets that one entry, unless it is locked, and
+    leaves the entries of all other worktrees. `--force` also lets Git check out a branch that another worktree
+    has. So the answer is no while another worktree has the agent's branch, and Git then refuses as before.
+    """
+    listed = await git('worktree', 'list', '--porcelain', '-z', cwd=repository, strip=False)
+    entries = tuple(tuple(record.split('\0')) for record in listed.split('\0\0') if record)
+    # Git lists each worktree by its path with no link in it.
+    here = f'worktree {await asyncio.to_thread(folder.resolve)}'
+    at_folder = tuple(entry for entry in entries if entry[0] == here)
+    has_branch = f'branch refs/heads/{branch}'
+    return bool(at_folder) and not any(has_branch in entry for entry in entries if entry not in at_folder)
+
+
 async def _partial_clone(repository: Path) -> bool:
     # Whether the repository names a remote for the objects that it lacks, as a partial clone does.
     try:
@@ -320,8 +349,18 @@ async def _partial_clone(repository: Path) -> bool:
 
 
 async def _exclude_lab_folder(project: Path) -> None:
-    exclude = Path(await git('rev-parse', '--path-format=absolute', '--git-path', 'info/exclude', cwd=project))
-    rule = f'/{LAB_FOLDER}/'
+    # A line in `info/exclude` that starts with a slash matches from the top of the repository. So the line for a
+    # project in a subfolder of the repository names that subfolder, with the characters of a pattern escaped.
+    found = await git(
+        'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude', '--show-prefix', cwd=project, strip=False
+    )
+    path, prefix = found.split('\n')[:2]
+    escaped = _PATTERN_CHARACTER.sub(r'\\\g<0>', prefix)
+    await asyncio.to_thread(_add_line, Path(path), f'/{escaped}{LAB_FOLDER}/')
+
+
+def _add_line(exclude: Path, rule: str) -> None:
+    # Add the line to the file of excluded paths, unless the file holds it already.
     lines = exclude.read_text().splitlines() if exclude.exists() else []
     if rule not in lines:
         exclude.parent.mkdir(parents=True, exist_ok=True)

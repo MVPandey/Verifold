@@ -86,6 +86,25 @@ async def test_a_git_project_gives_each_agent_a_worktree_on_its_own_branch(tmp_p
     assert await agent_folder(project, 'ada') == folder
 
 
+@pytest.mark.parametrize('subfolder', ['sub', 'ideas [old]*'])
+async def test_a_lab_in_a_subfolder_of_a_repository_stays_out_of_the_persons_git_status(
+    tmp_path: Path, subfolder: str
+) -> None:
+    repository = await committed_project(tmp_path / 'repository')
+    project = repository / subfolder
+    project.mkdir()
+    (project / 'notes.md').write_text('Notes.')
+    await git('add', '.', cwd=repository)
+    await git('-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '--quiet', '-m', 'Sub', cwd=repository)
+
+    folder = await agent_folder(project, 'ada')
+    (project / '.verifold' / 'record.jsonl').write_text('')
+
+    assert (folder / subfolder / 'notes.md').read_text() == 'Notes.'
+    # The line in `info/exclude` names the lab's folder in the subfolder, so Git shows nothing of it.
+    assert await git('status', '--porcelain', '--untracked-files=all', cwd=repository) == ''
+
+
 async def test_the_agents_branch_of_the_labs_copy_is_reused_and_a_branch_of_an_earlier_lab_is_not(
     tmp_path: Path,
 ) -> None:
@@ -108,6 +127,74 @@ async def test_the_agents_branch_of_the_labs_copy_is_reused_and_a_branch_of_an_e
     assert not (folder / 'earlier.txt').exists()
     exclude = Path(await git('rev-parse', '--path-format=absolute', '--git-path', 'info/exclude', cwd=project))
     assert exclude.read_text().count('/.verifold/') == 1
+
+
+async def listed_worktrees(project: Path) -> set[Path]:
+    """Return the folders of the worktrees that the project's repository lists, also the ones that are gone."""
+    listed = await git('worktree', 'list', '--porcelain', cwd=project)
+    return {Path(line.removeprefix('worktree ')) for line in listed.splitlines() if line.startswith('worktree ')}
+
+
+async def test_a_new_lab_starts_after_the_person_deleted_the_lab_folder_and_git_forgets_only_that_agents_entry(
+    tmp_path: Path,
+) -> None:
+    project = await committed_project(tmp_path / 'project')
+    first = await copied(project)
+    ada, bo = await agent_folder(project, 'ada'), await agent_folder(project, 'bo')
+    # A worktree of the person's own, whose folder the person deleted.
+    mine = tmp_path / 'mine'
+    await git('worktree', 'add', '--quiet', '-b', 'mine', str(mine), cwd=project)
+    shutil.rmtree(mine)
+    # The person deletes the lab's folder without Git, changes a file, and starts a new lab.
+    shutil.rmtree(project / '.verifold')
+    (project / 'data.csv').write_text('The second lab.')
+    second = await copied(project)
+
+    folder = await agent_folder(project, 'ada')
+
+    assert (folder, (folder / 'data.csv').read_text()) == (ada, 'The second lab.')
+    assert await git('branch', '--show-current', cwd=folder) == agent_branch(second, 'ada')
+    # Git still lists bo's folder of the first lab and the person's own worktree, and the first lab's branches stay.
+    assert await listed_worktrees(project) == {project.resolve(), ada.resolve(), bo.resolve(), mine.resolve()}
+    assert await commit_of(project, f'refs/heads/{agent_branch(first, "ada")}') == first.commit
+
+
+async def a_deleted_agent_folder(project: Path) -> tuple[StartCopy, Path]:
+    """Give ada a folder with a commit of her own, and delete the folder without Git. Return the copy and the folder."""
+    copy = await copied(project)
+    folder = await agent_folder(project, 'ada')
+    (folder / 'work.txt').write_text("Ada's work.")
+    await git('add', '.', cwd=folder)
+    await git('-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '--quiet', '-m', 'Work', cwd=folder)
+    shutil.rmtree(folder)
+    return copy, folder
+
+
+async def test_an_agents_folder_that_the_person_deleted_comes_back_on_its_branch(tmp_path: Path) -> None:
+    project = await committed_project(tmp_path / 'project')
+    copy, folder = await a_deleted_agent_folder(project)
+
+    assert await agent_folder(project, 'ada') == folder
+
+    assert (folder / 'work.txt').read_text() == "Ada's work."
+    assert await git('branch', '--show-current', cwd=folder) == agent_branch(copy, 'ada')
+
+
+async def test_a_deleted_agents_folder_whose_branch_another_worktree_has_stays_refused_as_git_refuses_it(
+    tmp_path: Path,
+) -> None:
+    project = await committed_project(tmp_path / 'project')
+    copy, folder = await a_deleted_agent_folder(project)
+    # The person checks ada's branch out in a worktree of their own.
+    other = tmp_path / 'other'
+    await git('worktree', 'add', '--quiet', '--force', str(other), agent_branch(copy, 'ada'), cwd=project)
+
+    with pytest.raises(GitError, match='missing but already registered worktree'):
+        await agent_folder(project, 'ada')
+
+    # Verifold leaves both entries as they are.
+    assert await listed_worktrees(project) == {project.resolve(), folder.resolve(), other.resolve()}
+    assert not folder.exists()
 
 
 @pytest.mark.parametrize(

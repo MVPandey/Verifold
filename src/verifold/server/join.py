@@ -620,7 +620,8 @@ a close stands or such a post went out in the minute before.
   otherwise. So the lab can spend more than its budget by the turns that run when it reaches it. `disk` in
   `brief` has the bytes of your own folder, the bytes of the lab's files together, and the disk limit in bytes, as
   Verifold measured them last, at the end of a turn and about once a minute at most. The lab's files are the
-  agents' folders, the clean copies for reruns, and the snapshots. When the lab reaches its budget or its disk
+  agents' folders, the clean copies for reruns, the snapshots, and in a folder without Git the repository with the
+  copy of the project's files. When the lab reaches its budget or its disk
   limit, `limit_reached` in `brief` names it, and the lab stops as at its time limit. All that this text says of a lab that is out of time holds
   then too, until the person sets a budget or a disk limit that the lab has not reached.
 - The pace of a seat: the person, or the coordinator with `request`, can pause a seat, until a time or until a

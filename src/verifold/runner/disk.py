@@ -1,11 +1,12 @@
 """
-What the lab's files take on disk: each agent's folder, the clean copies for reruns, and the snapshots.
+What the lab's files take on disk: each agent's folder, and the stores that every agent's work fills.
 
-Verifold measures at the end of a turn: the folder of the agent whose turn ended, and the two stores that every
-agent's work fills. The other folders keep their last measure. A turn that ends less than `MEASURE_EVERY` after the
-last measure adds its agent's folder to the next measure instead, so the stores are walked about once a minute at
-most. A new disk limit measures every folder at once. A measure counts the blocks that each file takes, counts a
-file with several names once, and follows no link.
+The stores are the clean copies for reruns, the snapshots, and in a folder without Git the repository of Verifold's
+own with the copy of the project's files, which holds the agents' commits. Verifold measures at the end of a turn:
+the folder of the agent whose turn ended, and the stores. The other folders keep their last measure. A turn that ends less than `MEASURE_EVERY` after the last measure adds its
+agent's folder to the next measure instead, so the stores are walked about once a minute at most. A new disk limit
+measures every folder at once. A measure counts the blocks that each file takes, counts a file with several names
+once, and follows no link.
 """
 
 import asyncio
@@ -20,6 +21,7 @@ from verifold.protocol.usage import DiskUse
 from verifold.runner.folders import LAB_FOLDER, agents_folder
 from verifold.runner.git import OWN_REPOSITORY
 from verifold.runner.reruns import RERUNS
+from verifold.runner.start_copy import PROJECT_REPOSITORY
 from verifold.server.lab import Lab
 
 MEASURE_EVERY = timedelta(seconds=60)
@@ -54,7 +56,7 @@ class DiskMeter:
 
     async def measure(self, agent_id: AgentId | None = None) -> DiskUse:
         """
-        Measure one agent's folder, or every agent's folder without `agent_id`, and both stores, and tell the lab.
+        Measure one agent's folder, or every agent's folder without `agent_id`, and the stores, and tell the lab.
 
         A measure of one folder also takes the folders of the turns that ended since the last measure. Return what
         the lab's files take now.
@@ -63,10 +65,16 @@ class DiskMeter:
             self._last = self._lab.now()
             agents = tuple(dict.fromkeys((*self._due, agent_id))) if agent_id else _agents(self._project)
             self._due = ()
-            folders, reruns, snapshots = await asyncio.to_thread(_measure, self._project, agents)
+            folders, reruns, snapshots, project = await asyncio.to_thread(_measure, self._project, agents)
             self._folders = {**self._folders, **folders}
-            total = sum(self._folders.values()) + reruns + snapshots
-            disk = DiskUse(at=self._lab.now(), folders=self._folders, reruns=reruns, snapshots=snapshots, total=total)
+            disk = DiskUse(
+                at=self._lab.now(),
+                folders=self._folders,
+                reruns=reruns,
+                snapshots=snapshots,
+                project_repository=project,
+                total=sum(self._folders.values()) + reruns + snapshots + project,
+            )
             await self._lab.measured(disk)
             return disk
 
@@ -79,10 +87,10 @@ def _agents(project: Path) -> tuple[AgentId, ...]:
         return ()
 
 
-def _measure(project: Path, agents: Iterable[AgentId]) -> tuple[dict[AgentId, int], int, int]:
+def _measure(project: Path, agents: Iterable[AgentId]) -> tuple[dict[AgentId, int], int, int, int]:
     lab = project / LAB_FOLDER
     folders = {agent: size(agents_folder(project) / agent) for agent in agents}
-    return folders, size(lab / RERUNS), size(lab / OWN_REPOSITORY)
+    return folders, size(lab / RERUNS), size(lab / OWN_REPOSITORY), size(lab / PROJECT_REPOSITORY)
 
 
 def size(path: Path) -> int:
