@@ -1277,9 +1277,11 @@ class Lab:
         await self._commit(lambda _, seq, at: BudgetSet(seq=seq, at=at, tokens=tokens, dollars=dollars, by=by, on=post))
         return True
 
-    async def report_limits(self, agent_id: AgentId, limits: SeatLimits) -> LimitsReported:
+    async def report_limits(self, agent_id: AgentId, limits: SeatLimits | None) -> LimitsReported:
         """
-        Record the usage limits of the provider behind an agent's seat, as its harness reported them.
+        Record the usage limits of the provider behind an agent's seat, as its harness reported them by itself.
+
+        `None` records that the seat's harness reports none.
 
         Raises:
             RejectedEvent: The agent is not in the lab, or Verifold does not run it.

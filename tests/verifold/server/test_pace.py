@@ -90,6 +90,28 @@ async def test_the_brief_says_what_holds_each_seat_and_the_seats_near_a_limit(le
     assert 'your_limits' not in dumped
 
 
+async def test_the_brief_says_that_a_seats_harness_reports_no_limits_and_shows_no_earlier_report(
+    led: Lab, record_file: RecordFile
+) -> None:
+    week = LimitWindow(label='weekly', used_percent=91, resets_at=led.now() + timedelta(days=3))
+    await led.report_limits('bo', SeatLimits(windows=(week,)))
+    await led.report_limits('bo', None)
+
+    mine = Member(led, 'bo').brief('')
+    coordinator = Member(led, 'ada').brief('')
+
+    assert (mine.your_limits, mine.your_limits_unreported) == (None, True)
+    assert (coordinator.your_limits_unreported, coordinator.seats_limits_unreported) == (False, 1)
+    # The earlier report is in the record, and it counts toward no seat near a limit.
+    assert coordinator.seats_near_limit == 0
+    assert coordinator.steering is not None
+    assert (coordinator.steering.seats_limits_unreported, coordinator.steering.seats_near_limit) == (1, 0)
+    assert Member(led, 'ada').steering().facts.seats_limits_unreported == 1
+    assert [entry.limits for entry in Lab.load(record_file).board.seat_limits] == [SeatLimits(windows=(week,)), None]
+    assert mine.model_dump(mode='json')['your_limits_unreported'] is True
+    assert 'your_limits_unreported' not in coordinator.model_dump(mode='json')
+
+
 async def test_a_seat_that_left_takes_no_report_of_its_limits(led: Lab) -> None:
     await led.leave('bo', 'person')
 

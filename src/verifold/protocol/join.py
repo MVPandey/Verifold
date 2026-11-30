@@ -1876,7 +1876,15 @@ class SteeringFacts(Sparse):
     whichever comes first. `None` without a budget, and while the last hour spent nothing.
     """
     seats_near_limit: int = 0
-    """How many seats have a window above 80 percent of their provider's usage limits, or a provider that refuses them."""
+    """
+    How many seats have a window above 80 percent of their provider's usage limits, or a provider that refuses them.
+    It counts only the seats whose harnesses reported their limits.
+    """
+    seats_limits_unreported: int = 0
+    """
+    How many seats have a harness that reports no usage limits of its provider. The board knows no limits of these
+    seats, so `seats_near_limit` cannot count them.
+    """
     reading_hours_ago: float | None = None
     """How many hours ago the lab's reading was posted. `None` while the lab has none."""
     round_hours_ago: float | None = None
@@ -2098,8 +2106,18 @@ class Brief(Record):
     percent that your account used and when it starts again, and the provider's status. Left out while your
     harness reported none. The windows are your account's, so seats of the same account show the same ones.
     """
+    your_limits_unreported: bool = Field(default=False, exclude_if=unset)
+    """
+    `True` when your harness reports no usage limits of your provider: the board knows none of yours, and
+    `your_limits` is left out. Left out otherwise.
+    """
     seats_near_limit: int = Field(default=0, exclude_if=_zero)
-    """How many seats of the lab, yours among them, have a window above 80 percent, or a provider that refuses them."""
+    """
+    How many seats of the lab, yours among them, have a window above 80 percent, or a provider that refuses them.
+    It counts only the seats whose harnesses reported their limits.
+    """
+    seats_limits_unreported: int = Field(default=0, exclude_if=_zero)
+    """How many seats of the lab, yours among them, have a harness that reports no usage limits of its provider."""
     your_pause: PauseLine | None = Field(default=None, exclude_if=unset)
     """
     The pause of your seat while one stands. You finish the turn that runs. Until the pause ends, only a post of

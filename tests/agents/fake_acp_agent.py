@@ -25,9 +25,7 @@ turn when the file is not there, and makes it. `FAKE_ACP_TURN_SECONDS` makes eac
 `FAKE_ACP_ANSWER_CANCEL` makes a cancel end a slow turn at once, with the turn's tokens and cost, as real adapters
 answer the prompt that they stop. Without it, a slow turn runs on after a cancel and never answers in time.
 `FAKE_ACP_LIMITS` names the percent of a 5-hour window that the account used. The agent then reports it in the
-`_meta` of its usage update under `fake/limits`, lists its command `/status`, and answers that command by itself, as
-the Codex adapter does: with a line "fake 5h limit: N% left (resets 23:59)" and no turn. `FAKE_ACP_STATUS_SECONDS`
-makes that answer take so long.
+`_meta` of its usage update under `fake/limits`, and lists a command `/status`, as the Codex adapter lists its own.
 """
 
 import asyncio
@@ -197,14 +195,6 @@ class FakeAgent(acp.Agent):
         self._note(event='prompt', text=text)
         used = os.environ.get('FAKE_ACP_LIMITS')
         if used and self._client:
-            if text == '/status':
-                await asyncio.sleep(float(os.environ.get('FAKE_ACP_STATUS_SECONDS', '0')))
-                line = f'**Model:** default  \n**fake 5h limit:** {100 - float(used):g}% left (resets 23:59)'
-                chunk = schema.AgentMessageChunk(
-                    session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text=line)
-                )
-                await self._client.session_update(session_id=session_id, update=chunk)
-                return schema.PromptResponse(stop_reason='end_turn')
             listed = schema.AvailableCommandsUpdate(
                 session_update='available_commands_update',
                 available_commands=[schema.AvailableCommand(name='status', description='Show the status.')],

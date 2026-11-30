@@ -29,6 +29,7 @@ def test_each_steering_fact_is_a_count_a_share_a_rate_or_an_age_of_the_record() 
     record.permission('p-7', 'cy')
     record.turn('ada', tokens=1_000).turn('bo', tokens=1_000)
     record.limits('cy', SeatLimits(windows=(LimitWindow(label='5-hour', used_percent=91),)))
+    record.limits('bo', None)
     board = record.board()
     now = board.turns[-1].at + timedelta(minutes=10)
 
@@ -46,6 +47,8 @@ def test_each_steering_fact_is_a_count_a_share_a_rate_or_an_age_of_the_record() 
         # 8,000 tokens are left at 2,000 an hour.
         budget_hours_left=4.0,
         seats_near_limit=1,
+        # The harness of bo reports no limits, so no window of bo counts.
+        seats_limits_unreported=1,
         reading_hours_ago=0.3,
         round_hours_ago=0.3,
         unowned_tasks=1,

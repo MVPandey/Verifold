@@ -318,6 +318,8 @@ class AgentView(Record):
     The usage limits of the provider behind the seat, as its harness reported them last, without a window whose
     reset time passed. `None` when its harness reported none.
     """
+    limits_unreported: bool = False
+    """Whether the seat's harness reports no usage limits of its provider, as the record says. `limits` is then `None`."""
     pause: PauseLine | None = None
     """The pause of the seat while one stands. Only a post of the person for it starts its next turn then."""
     cap: CapLine | None = None

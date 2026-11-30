@@ -422,6 +422,8 @@ export interface AgentView {
    * reset time passed. `null` when its harness reported none.
    */
   readonly limits: SeatLimits | null;
+  /** Whether the seat's harness reports no usage limits of its provider, as the record says. `limits` is then `null`. */
+  readonly limits_unreported: boolean;
   /** The pause of the seat while one stands. Only a post of the person for it starts its next turn then. */
   readonly pause: PauseLine | null;
   /** The lowest limit of tokens per hour that holds the seat, with this hour's tokens. The lab's limit is apart. */

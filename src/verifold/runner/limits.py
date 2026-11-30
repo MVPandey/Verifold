@@ -1,19 +1,18 @@
 """
 What a harness reports about its provider's usage limits, read as data, and when the record keeps a change.
 
-The harness's catalog entry says where the limits are: in the `_meta` of its ACP session updates, or in its answer to
-one of its own commands. The words and numbers are the harness's, so this reads them as data, and a value that does
-not fit is left out.
+The harness's catalog entry says where the harness reports the limits by itself: in the `_meta` of its ACP session
+updates. The words and numbers are the harness's, so this reads them as data, and a value that does not fit is left
+out.
 """
 
-import re
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 
 from pydantic import JsonValue
 
 from verifold.protocol.agents import one_line
-from verifold.protocol.usage import CommandLimits, LimitWindow, MetaLimits, SeatLimits
+from verifold.protocol.usage import LimitWindow, MetaLimits, SeatLimits
 
 MAX_WINDOWS = 8
 """The most windows that one report of a harness gives a seat."""
@@ -23,8 +22,6 @@ THRESHOLDS = (50, 80, 95)
 
 _SPANS = ((10_080, 'weekly'), (1_440, '1-day'))
 _HOUR = 60
-_MONTHS = ('jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec')
-_DAY_MONTH = re.compile(r'(\d{1,2})\s+([A-Za-z]{3})|([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})')
 _EARLIEST = datetime(2020, 1, 1, tzinfo=UTC)
 _LATEST = datetime(2100, 1, 1, tzinfo=UTC)
 _LABEL = 40
@@ -50,26 +47,6 @@ def from_meta(source: MetaLimits, meta: Mapping[str, JsonValue] | None) -> SeatL
     status = source.statuses.get(word) if isinstance(word, str) else None
     kept = _unique(windows)
     return SeatLimits(windows=kept, status=status) if kept or status else None
-
-
-def from_text(source: CommandLimits, text: str, now: datetime) -> SeatLimits | None:
-    """
-    Return the limits in a harness's answer to its command, or `None` when the answer holds no window.
-
-    `now` dates a clock time without a date: the next such time on this computer's clock.
-    """
-    windows: list[LimitWindow] = []
-    for match in re.finditer(source.line, text):
-        groups = match.groupdict()
-        name = groups.get('name')
-        used, left = _number(groups.get('used')), _number(groups.get('left'))
-        percent = used if used is not None else None if left is None else 100 - left
-        if not name or percent is None:
-            continue
-        resets = _clock(groups.get('time'), groups.get('date'), now)
-        windows.extend(_window(source.labels.get(name, name), percent, resets))
-    kept = _unique(windows)
-    return SeatLimits(windows=kept) if kept else None
 
 
 def merged(earlier: SeatLimits | None, later: SeatLimits) -> SeatLimits:
@@ -199,29 +176,3 @@ def _time(value: JsonValue) -> datetime | None:
     if found is None or found.tzinfo is None:
         return None
     return found if _EARLIEST <= found <= _LATEST else None
-
-
-def _clock(time: str | None, date: str | None, now: datetime) -> datetime | None:
-    # A clock time on this computer's clock, on its date, or else the next such time.
-    hours, _, minutes = (time or '').partition(':')
-    day = _day(date) if date else None
-    try:
-        local = now.astimezone().replace(hour=int(hours), minute=int(minutes), second=0, microsecond=0)
-        if not date:
-            return local if local > now else local + timedelta(days=1)
-        if day is None:
-            return None
-        dated = local.replace(month=day[0], day=day[1])
-        # A date without a year is the next one: a reset that lies more than a day back is in the next year.
-        return dated if dated >= now - timedelta(days=1) else dated.replace(year=dated.year + 1)
-    except ValueError:
-        return None
-
-
-def _day(date: str) -> tuple[int, int] | None:
-    match = _DAY_MONTH.search(date)
-    if match is None:
-        return None
-    day, month = (match[1], match[2]) if match[1] else (match[4], match[3])
-    name = month.lower()[:3]
-    return (_MONTHS.index(name) + 1, int(day)) if name in _MONTHS else None

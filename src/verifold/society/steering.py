@@ -26,7 +26,7 @@ from verifold.society.budget import budget_line
 from verifold.society.coordinator import joined_by, waiting_posts
 from verifold.society.ideas import new_ideas, without_branch, without_idea
 from verifold.society.lines import is_line_of_work
-from verifold.society.pace import seats_near_limit
+from verifold.society.pace import seats_limits_unreported, seats_near_limit
 from verifold.society.spare import seats_left, standing_grant
 from verifold.society.standing import standing
 from verifold.society.tasks import open_tasks
@@ -116,6 +116,7 @@ def steering_facts(board: Board, now: datetime) -> SteeringFacts:
         dollars_last_hour=round(dollars, 4),
         budget_hours_left=_hours_left(board, tokens, dollars),
         seats_near_limit=seats_near_limit(board, now),
+        seats_limits_unreported=seats_limits_unreported(board),
         reading_hours_ago=_hours(now - reading.at) if reading else None,
         round_hours_ago=_hours(now - rounds.at) if rounds else None,
         unowned_tasks=len(open_tasks(board, now)),

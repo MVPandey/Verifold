@@ -291,8 +291,8 @@ class RecordBuilder:
         self.events.append(BudgetSet(seq=seq, at=at, tokens=tokens))
         return self
 
-    def limits(self, agent_id: str, limits: SeatLimits) -> 'RecordBuilder':
-        """Add the usage limits that an agent's harness reported."""
+    def limits(self, agent_id: str, limits: SeatLimits | None) -> 'RecordBuilder':
+        """Add the usage limits that an agent's harness reported, or with `None` that it reports none."""
         seq, at = self._stamp()
         self.events.append(LimitsReported(seq=seq, at=at, agent=agent_id, limits=limits))
         return self
