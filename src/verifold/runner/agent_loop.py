@@ -95,7 +95,7 @@ from verifold.society.desk import interrupted, speaks_for_person
 from verifold.society.errors import RejectedEvent
 from verifold.society.grants import agent_waits
 from verifold.society.lifecycle import lab_state, pending_alarm
-from verifold.society.pace import Hold, hold
+from verifold.society.pace import Hold, hold, limits_unreported
 from verifold.society.reruns import RerunKey, kept_until, told_of
 from verifold.society.turns import before
 
@@ -128,11 +128,6 @@ class LoopSettings(Record):
     """
     Seconds that Verifold waits, after it cancels a turn, for the harness's answer to the prompt, which holds the
     tokens of the turn. The turn ends in the record when the answer comes or the wait ends.
-    """
-    limits_wait: float = Field(default=10, ge=0)
-    """
-    Seconds that Verifold waits at the end of a turn for a harness's answer to the command that reports its
-    provider's usage limits, for a harness whose catalog entry names one.
     """
 
 
@@ -244,7 +239,10 @@ class AgentLoop:
         """Whether the board's stop at an allowance's total held the agent's next turn, so its message says why."""
         kept = next((entry for entry in reversed(board.seat_limits) if entry.agent == setup.agent.id), None)
         self._kept: SeatLimits | None = kept.limits if kept else None
-        """The seat's usage limits as the record keeps them last."""
+        """
+        The seat's usage limits as the record keeps them last. `None` while the record keeps none, and while it says
+        that the seat's harness reports none.
+        """
 
     async def run(self) -> None:
         """Run the agent until it fails too often, or until the caller cancels the loop."""
@@ -278,6 +276,7 @@ class AgentLoop:
                 place = Place(folder=setup.folder, log=setup.log, lab=setup.lab, agent=setup.agent.id)
                 async with AgentSession.open(setup.harness, place, board, options, hooks) as session:
                     opened, loaded, resume = True, session.loaded, session.id
+                    await self._keep_unreported()
                     if back or (worked and not loaded):
                         message = back_message(
                             back or HARNESS_FAILED,
@@ -520,15 +519,17 @@ class AgentLoop:
             await self._keep(limits)
 
     async def _limits_at_end(self, session: AgentSession) -> None:
-        # At the end of a turn, the record keeps the limits when they changed by more than the noise of a report. A
-        # harness that answers a command with its limits gets it here, between two turns.
-        if self._left():
-            return
-        limits = await session.read_limits(self._lab.now(), self._settings.limits_wait)
-        if limits is not None and material(self._kept, limits):
-            await self._keep(limits)
+        # At the end of a turn, the record keeps the limits when they changed by more than the noise of a report.
+        if not self._left() and material(self._kept, session.limits):
+            await self._keep(session.limits)
 
-    async def _keep(self, limits: SeatLimits) -> None:
+    async def _keep_unreported(self) -> None:
+        # A harness whose entry names no place for its limits reports none. The record says so once, so that a report
+        # from an earlier run of the seat stands no more.
+        if self._setup.harness.limits is None and not limits_unreported(self._lab.board, self._setup.agent.id):
+            await self._keep(None)
+
+    async def _keep(self, limits: SeatLimits | None) -> None:
         # An agent that left the lab has no seat whose limits the record keeps.
         with suppress(RejectedEvent):
             await self._lab.report_limits(self._setup.agent.id, limits)

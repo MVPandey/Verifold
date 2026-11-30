@@ -18,6 +18,7 @@ from verifold.protocol.settings import (
     WhileYouDecide,
 )
 from verifold.protocol.spare import SeatChoice, SeatGrant
+from verifold.protocol.usage import MetaLimits
 from verifold.store.errors import SettingsChanged, SettingsInvalid, SettingsUnwritable
 from verifold.store.settings_file import (
     SettingsValues,
@@ -171,6 +172,38 @@ def test_a_harness_entry_without_a_command_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(SettingsInvalid, match=r'settings\.json'):
         load_settings(tmp_path / 'project', home=home)
+
+
+def test_a_harness_entry_that_names_a_command_for_its_limits_is_refused_with_what_to_change(tmp_path: Path) -> None:
+    home = tmp_path / 'home'
+    # The form of an earlier version: a command that Verifold sent to the harness to read its limits.
+    command: JsonValue = {'source': 'command', 'command': '/status', 'line': r'(?P<name>\w+): (?P<left>\d+)% left'}
+    write(
+        home / '.verifold', {'harnesses': {'codex': {'command': ['codex-acp'], 'family': 'openai', 'limits': command}}}
+    )
+
+    with pytest.raises(
+        SettingsInvalid,
+        match=r'(?s)settings\.json is not valid.*harnesses\.codex\.limits.*Verifold sends no command to a harness.*'
+        r'Remove `limits` from this harness',
+    ):
+        load_settings(tmp_path / 'project', home=home)
+
+
+@pytest.mark.parametrize(
+    'limits',
+    [{'source': 'meta', 'key': 'k', 'used': 'used'}, {'key': 'k', 'used': 'used'}],
+    ids=['with its source', 'without its source'],
+)
+def test_a_harness_entry_with_limits_in_meta_loads(tmp_path: Path, limits: dict[str, JsonValue]) -> None:
+    home = tmp_path / 'home'
+    write(
+        home / '.verifold', {'harnesses': {'codex': {'command': ['codex-acp'], 'family': 'openai', 'limits': limits}}}
+    )
+
+    loaded = load_settings(tmp_path / 'project', home=home).harnesses['codex'].limits
+
+    assert loaded == MetaLimits(key='k', used='used')
 
 
 PROJECT, ALL = SettingsLevel.PROJECT, SettingsLevel.ALL

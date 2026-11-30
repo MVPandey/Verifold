@@ -7,14 +7,13 @@ import pytest
 from acp import schema
 from pydantic import JsonValue
 
-from verifold.harnesses.catalog import CATALOG, CLAUDE_LIMITS, CODEX_LIMITS, catalog_with
+from verifold.harnesses.catalog import CATALOG, CLAUDE_LIMITS, catalog_with
 from verifold.protocol.settings import HarnessSettings
-from verifold.protocol.usage import CommandLimits, LimitWindow, MetaLimits, SeatLimits
-from verifold.runner.limits import MAX_WINDOWS, crossed, from_meta, from_text, material, merged
+from verifold.protocol.usage import LimitWindow, MetaLimits, SeatLimits
+from verifold.runner.limits import MAX_WINDOWS, crossed, from_meta, material, merged
 from verifold.runner.session import SessionHooks, _Client
 
 FIXTURES = Path(__file__).parent / 'fixtures'
-NOW = datetime(2026, 11, 19, 18, tzinfo=UTC)
 
 
 def _fixture(name: str) -> dict[str, JsonValue]:
@@ -63,57 +62,8 @@ async def test_a_captured_turn_of_each_adapter_reports_no_limits_in_its_updates(
         heard = await _heard(client, _updates(name))
 
         assert (heard, client.limits) == ([], None)
-    # The Codex adapter lists its command, so Verifold can ask it between two turns.
-    assert 'status' in client.commands
-
-
-def test_the_codex_entry_reads_the_windows_of_its_answer_to_status() -> None:
-    status = str(_fixture('codex-turn.json')['status'])
-
-    limits = from_text(CODEX_LIMITS, status, NOW)
-
-    local = NOW.astimezone()
-    assert limits == SeatLimits(
-        windows=(
-            LimitWindow(
-                label='weekly', used_percent=74, resets_at=local.replace(month=11, day=25, hour=21, minute=23, second=0)
-            ),
-        )
-    )
-
-
-def test_a_clock_time_without_a_date_is_the_next_one_and_a_date_in_the_past_is_next_year() -> None:
-    later = NOW.astimezone() + timedelta(hours=1)
-    earlier = NOW.astimezone() - timedelta(hours=1)
-    text = (
-        f'**codex 5h limit:** 38% left (resets {later:%H:%M})  \n'
-        f'**Weekly limit:** 90.5% left (resets {earlier:%H:%M})  \n'
-        '**codex 1d limit:** 10% left (resets 09:00 on 3 Jan)  \n'
-        '**codex 7d limit:** 10% left (resets 25:99)  \n'
-        '**Limits:** data not available yet'
-    )
-
-    limits = from_text(CODEX_LIMITS, text, NOW)
-
-    assert limits is not None
-    shown = {window.label: window for window in limits.windows}
-    assert set(shown) == {'5-hour', 'weekly', '1-day', '7-day'}
-    assert shown['5-hour'].used_percent == 62
-    assert shown['5-hour'].resets_at == later.replace(second=0, microsecond=0)
-    assert shown['weekly'].used_percent == pytest.approx(9.5)
-    assert shown['weekly'].resets_at == (earlier + timedelta(days=1)).replace(second=0, microsecond=0)
-    january = shown['1-day'].resets_at
-    assert january is not None
-    assert (january.year, january.month, january.day) == (2027, 1, 3)
-    assert shown['7-day'].resets_at is None
-
-
-def test_text_without_a_window_gives_no_limits() -> None:
-    assert from_text(CODEX_LIMITS, '**Limits:** data not available yet', NOW) is None
-    used = CommandLimits(command='/limits', line=r'(?P<name>\w+): (?P<used>\d+)% used(?: on (?P<date>\w+ \d+))?')
-    assert from_text(used, 'session: 12% used on Xyz 40', NOW) == SeatLimits(
-        windows=(LimitWindow(label='session', used_percent=12),)
-    )
+    # The Codex adapter passes on its limits only in the answer to a command, which Verifold does not send.
+    assert CATALOG['codex'].limits is None
 
 
 def test_a_harness_of_the_persons_settings_states_its_limits_as_data() -> None:
@@ -157,6 +107,7 @@ def test_a_harness_of_the_persons_settings_states_its_limits_as_data() -> None:
         {'utilization': 'much', 'rateLimitType': 'five_hour'},
         {'utilization': 0.5},
         {'utilization': 0.5, 'rateLimitType': 'five_hour', 'resetsAt': 10**20},
+        {'unifiedWindows': {'five_hour': {'utilization': [0.5]}}},
     ],
 )
 def test_a_value_that_does_not_fit_gives_no_window(value: JsonValue) -> None:

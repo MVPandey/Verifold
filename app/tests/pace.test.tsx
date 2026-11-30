@@ -17,6 +17,7 @@ import {
   pauseLine,
   pauseTold,
   seatLines,
+  UNREPORTED,
 } from '../src/model/pace.ts';
 import { LabPaceControls, SeatPaceControls } from '../src/ui/Pace.tsx';
 import { ProfileSheet } from '../src/ui/Profile.tsx';
@@ -140,6 +141,10 @@ describe('the pace and the usage limits of a seat', () => {
       '3M of its 10M tokens this hour',
     ]);
     assert.deepEqual(seatLines(agentView('agent-2'), NOW), []);
+    // A seat whose harness reports no usage limits says so, and shows no window of an earlier report.
+    assert.deepEqual(seatLines(agentView('agent-2', { limits_unreported: true }), NOW), [
+      UNREPORTED,
+    ]);
     const left = { at: NOW.toISOString(), agent: 'agent-1', by: 'person', reason: '' };
     assert.deepEqual(seatLines({ ...view, left }, NOW), []);
     assert.equal(nearLimit(LIMITS), false);
@@ -175,6 +180,7 @@ describe('the pace and the usage limits of a seat', () => {
         agentView('agent-1', { pause: PAUSED }),
         agentView('agent-2', { limits: near }),
         agentView('agent-3', { coordinator: true, cap: SHARE }),
+        agentView('agent-4', { limits_unreported: true }),
       ],
     });
 
@@ -187,6 +193,7 @@ describe('the pace and the usage limits of a seat', () => {
       html.includes(`<p class="f-pace near">91% of the 5-hour limit, resets ${clock(RESETS)}</p>`),
     );
     assert.ok(html.includes('<p class="f-pace">3M of its 10M tokens this hour</p>'));
+    assert.ok(html.includes(`<p class="f-pace">${UNREPORTED}</p>`));
     // The panel of the lab's time has the lab's limit and the coordinator's.
     assert.ok(html.includes('No limit of tokens per hour for the lab.'));
     assert.ok(html.includes('Tokens per hour for the coordinator'));
@@ -210,6 +217,8 @@ describe('the pace and the usage limits of a seat', () => {
     assert.ok(free.includes('Pause until'));
     assert.ok(!free.includes('>Remove limit</button>'));
     assert.ok(!free.includes('Pace and limits'));
+    const quiet = profile(agentView('agent-1', { limits_unreported: true }));
+    assert.ok(quiet.includes(`<dt>Pace and limits</dt><dd>${UNREPORTED}`));
     // The coordinator's share is the person's setting, which the panel of the lab's time changes.
     assert.ok(!profile(agentView('agent-1', { cap: SHARE })).includes('>Remove limit</button>'));
 

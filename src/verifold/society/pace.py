@@ -1,10 +1,12 @@
 """
 The pace of the lab: the seats' usage limits, the pauses of seats, and the limits of tokens for one hour.
 
-The usage limits are the ones that the seats' harnesses report of their providers. A limit of tokens counts the input and the output tokens of the turns that ended in the hour of the clock, in UTC,
-as the budget counts them. A turn reports what it spent when it ends, so a limit holds back the next turn and stops
-no turn that runs. A pause stops no turn that runs either: the seat finishes it, and no post but the person's starts
-another. The desk is the person's, so it takes no pause and no limit, and its turns count toward the lab's limit.
+The usage limits are the ones that the seats' harnesses report of their providers by themselves. For a seat whose
+harness reports none, the record says so, and the board knows no limits of it. A limit of tokens counts the input and
+the output tokens of the turns that ended in the hour of the clock, in UTC, as the budget counts them. A turn reports
+what it spent when it ends, so a limit holds back the next turn and stops no turn that runs. A pause stops no turn
+that runs either: the seat finishes it, and no post but the person's starts another. The desk is the person's, so it
+takes no pause and no limit, and its turns count toward the lab's limit.
 
 The board has one stop of its own: when the actions that an allowance allowed cost more than its total, the
 allowance's holder holds as a paused seat does, and a post of the person starts no turn of it either. Only the
@@ -67,13 +69,20 @@ def limits_of(board: Board, agent_id: AgentId, now: datetime) -> SeatLimits | No
     Return a seat's usage limits as its harness reported them last, or `None` when it reported none.
 
     A window whose reset time passed by `now` is left out: its count started again, and no report says how far.
+    `None` also when the record says that the seat's harness reports none, as `limits_unreported` says.
     """
-    reported = next((entry for entry in reversed(board.seat_limits) if entry.agent == agent_id), None)
-    if reported is None:
+    reported = _last_report(board, agent_id)
+    limits = reported.limits if reported else None
+    if limits is None:
         return None
-    limits = reported.limits
     windows = tuple(window for window in limits.windows if window.resets_at is None or window.resets_at > now)
     return limits.model_copy(update={'windows': windows}) if len(windows) != len(limits.windows) else limits
+
+
+def limits_unreported(board: Board, agent_id: AgentId) -> bool:
+    """Return whether the record's last report of a seat's limits says that the seat's harness reports none."""
+    reported = _last_report(board, agent_id)
+    return reported is not None and reported.limits is None
 
 
 def near_limit(limits: SeatLimits | None) -> bool:
@@ -85,11 +94,12 @@ def near_limit(limits: SeatLimits | None) -> bool:
 
 def seats_near_limit(board: Board, now: datetime) -> int:
     """Return how many seats in the lab are near their provider's limit now, as `near_limit` says."""
-    return sum(
-        near_limit(limits_of(board, joined.agent.id, now))
-        for joined in board.agents
-        if not joined.agent.checks and not board.gone(joined.agent.id)
-    )
+    return sum(near_limit(limits_of(board, agent_id, now)) for agent_id in _seats(board))
+
+
+def seats_limits_unreported(board: Board) -> int:
+    """Return how many seats in the lab have a harness that reports no usage limits, as `limits_unreported` says."""
+    return sum(limits_unreported(board, agent_id) for agent_id in _seats(board))
 
 
 def check_limits(board: Board, event: LimitsReported) -> None:
@@ -312,3 +322,14 @@ def _layers(
 def _lasts(entry: PaceSet, now: datetime) -> bool:
     move = entry.move
     return isinstance(move, PauseMove) and (move.until is None or move.until > now)
+
+
+def _last_report(board: Board, agent_id: AgentId) -> LimitsReported | None:
+    return next((entry for entry in reversed(board.seat_limits) if entry.agent == agent_id), None)
+
+
+def _seats(board: Board) -> tuple[AgentId, ...]:
+    # The seats of the lab now: its agents that did not leave, without the checkers of older records.
+    return tuple(
+        joined.agent.id for joined in board.agents if not joined.agent.checks and not board.gone(joined.agent.id)
+    )

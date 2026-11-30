@@ -344,7 +344,7 @@ A condition of the record on which an alarm rings, with the unit of its threshol
   it opened.
 - `budget_percent`: the lab spent the threshold's percent of its budget in tokens or of its budget in dollars.
 - `limit_percent`: a seat of the lab is at the threshold's percent of a window of its provider's usage limits, or
-  its provider refuses it.
+  its provider refuses it. A seat whose harness reports no limits never meets it.
 - `request_minutes`: a post that waits for the person's answer has waited the threshold's minutes.
 - `task_minutes`: an open task has had no owner for the threshold's minutes.
 - `action_hours`: while an allowance is in force, its seat has declared no action for the threshold's hours, since
@@ -682,16 +682,21 @@ class LimitReached(EventBase):
 
 class LimitsReported(EventBase):
     """
-    The usage limits of the provider behind an agent's seat, as its harness reported them.
+    The usage limits of the provider behind an agent's seat, as its harness reported them by itself.
 
     Verifold records them when they changed since the record's last report for the seat: at the end of a turn,
-    and at once during a turn when a window passes 50, 80, or 95 percent or the status changes. A harness that
-    reports no limits gives its seat no such event. No agent tool records this event.
+    and at once during a turn when a window passes 50, 80, or 95 percent or the status changes. No agent tool
+    records this event.
     """
 
     type: Literal['limits_reported'] = 'limits_reported'
     agent: AgentId
-    limits: SeatLimits
+    limits: SeatLimits | None = None
+    """
+    `None` says that the seat's harness reports no usage limits: its entry names no place for them. Verifold records
+    that when it starts such a harness and the record's last report for the seat says otherwise. A report from
+    before then is history, and no view shows it as the seat's limits.
+    """
 
 
 class PaceSet(EventBase):
