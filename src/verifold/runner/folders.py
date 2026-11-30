@@ -135,6 +135,10 @@ async def agent_folder(project: Path, agent_id: AgentId) -> Path:
     Verifold makes the folder itself, empty, holds it open, and Git fills it. Git checks the files out with the
     repository's and the person's own filters, and it fetches no object that the repository lacks.
 
+    The repository can still list a worktree at the folder's path whose folder is gone, as after the person deleted
+    the lab's folder. Git then forgets that one entry and makes the worktree anew. The entries of other worktrees
+    stay, and so do the branches of an earlier lab. A locked entry stays too, and Git names it in its error.
+
     When `git worktree add` fails by itself, it removes what it made, and Verifold removes nothing but the
     folder that this call made, when that folder is empty. When Git is cut, Verifold removes what this call
     made: the folder with what Git put there, the worktree's entry in the repository, and the branch when the
@@ -167,10 +171,13 @@ async def agent_folder(project: Path, agent_id: AgentId) -> Path:
     repository, branch = copy.repository, agent_branch(copy, agent_id)
     existing = await git('branch', '--list', branch, cwd=repository)
     names = (str(folder), branch) if existing else ('-b', branch, str(folder), copy.commit)
+    force = ('--force',) if await _gone_entry(repository, folder, branch) else ()
     with _made(folder) as made:
         try:
             no_fetch = {'GIT_NO_LAZY_FETCH': '1'}
-            await git('worktree', 'add', '--quiet', *names, cwd=repository, env=no_fetch, seconds=WORKTREE_SECONDS)
+            await git(
+                'worktree', 'add', '--quiet', *force, *names, cwd=repository, env=no_fetch, seconds=WORKTREE_SECONDS
+            )
         except BaseException as error:
             if isinstance(error, GitCut | asyncio.CancelledError):
                 # Git made the branch at the copy's commit, when the call named a new one.
@@ -307,6 +314,23 @@ async def _discard(repository: Path, folder: Path, made: _Made, branch: tuple[st
                     await git('update-ref', '-d', ref, commit, cwd=repository)
     finally:
         _remove(folder, made, whole=True)
+
+
+async def _gone_entry(repository: Path, folder: Path, branch: str) -> bool:
+    """
+    Return whether the repository lists a worktree at the agent's folder, which the caller found gone.
+
+    Such an entry stays when the person deletes the lab's folder or the agent's folder, and Git refuses a new
+    worktree at its path. With `--force`, `git worktree add` forgets that one entry, unless it is locked, and
+    leaves the entries of all other worktrees. `--force` also lets Git check out a branch that another worktree
+    has. So the answer is no while another worktree has the agent's branch, and Git then refuses as before.
+    """
+    listed = await git('worktree', 'list', '--porcelain', '-z', cwd=repository, strip=False)
+    entries = tuple(tuple(record.split('\0')) for record in listed.split('\0\0') if record)
+    here = folder.resolve()
+    at_folder = tuple(entry for entry in entries if Path(entry[0].removeprefix('worktree ')).resolve() == here)
+    has_branch = f'branch refs/heads/{branch}'
+    return bool(at_folder) and not any(has_branch in entry for entry in entries if entry not in at_folder)
 
 
 async def _partial_clone(repository: Path) -> bool:

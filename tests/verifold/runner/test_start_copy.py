@@ -212,9 +212,8 @@ async def test_a_new_copy_replaces_the_old_one_and_no_agent_starts_from_a_branch
     await commit_all(project)
     first = await make_start_copy(project, project / '.verifold')
     await agent_folder(project, 'ada')
-    # The person removes the first lab's folder and its worktrees, and changes the files.
+    # The person deletes the first lab's folder without Git, so Git still lists its worktrees, and changes the files.
     shutil.rmtree(project / '.verifold')
-    await git('worktree', 'prune', cwd=project)
     (project / 'data.csv').write_text('The second lab.')
 
     second = await make_start_copy(project, project / '.verifold')

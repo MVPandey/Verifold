@@ -67,6 +67,8 @@ In a Git project, the copy is a commit in your repository. Its parent is the com
 
 In a folder without Git, the copy is a commit in a repository of Verifold's own, `.verifold/project.git`, and each agent's folder is a worktree of that repository. Verifold makes no `.git` in your folder.
 
+When you delete `.verifold/` in a Git project, your repository keeps the agents' branches and still lists their worktrees. A new lab starts all the same. Its copy is a new commit, so its agents get new branches. Where the new lab makes an agent's folder at the path of a deleted one, Git forgets the old entry for that path and no other. `git worktree prune` removes the other entries, and `git branch -D` then deletes the branches that you do not want.
+
 A copy holds at most 50,000 files and folders and 2 GB, the same as a clean copy for a rerun: each snapshot of an agent's folder holds the copy, and a rerun copies a snapshot within that bound. Verifold measures the files before it writes anything. When your project holds more, the start fails, and the message says how large the files are. Name the large files in a `.gitignore`, and they are not in the copy.
 
 Each agent's first message says where its folder came from: the folder that Verifold copied, when it made the copy, and what the copy does not hold. A lab from an earlier build made each agent's folder from your last commit, or as an empty repository in a folder without Git. Those folders stay as they are. An agent that joins such a lab gets a copy of the files as they are at that moment.
