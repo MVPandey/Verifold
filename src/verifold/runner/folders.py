@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -41,6 +42,9 @@ What follows Git's error after `git worktree add` failed in a repository that la
 what makes the folder possible, as a fact, because an agent with the power to add agents reads it too. The
 command is the one that Verifold runs, so it fetches what the folder needs and no more, with any version of Git.
 """
+
+_PATTERN_CHARACTER = re.compile(r'[\\*?\[]')
+"""A character that has a meaning of its own in a pattern of `info/exclude`, which a backslash makes a plain one."""
 
 type _Made = int
 """
@@ -344,8 +348,14 @@ async def _partial_clone(repository: Path) -> bool:
 
 
 async def _exclude_lab_folder(project: Path) -> None:
-    exclude = Path(await git('rev-parse', '--path-format=absolute', '--git-path', 'info/exclude', cwd=project))
-    rule = f'/{LAB_FOLDER}/'
+    # A line in `info/exclude` that starts with a slash matches from the top of the repository. So the line for a
+    # project in a subfolder of the repository names that subfolder, with the characters of a pattern escaped.
+    found = await git(
+        'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude', '--show-prefix', cwd=project, strip=False
+    )
+    path, prefix = found.split('\n')[:2]
+    exclude, escaped = Path(path), _PATTERN_CHARACTER.sub(r'\\\g<0>', prefix)
+    rule = f'/{escaped}{LAB_FOLDER}/'
     lines = exclude.read_text().splitlines() if exclude.exists() else []
     if rule not in lines:
         exclude.parent.mkdir(parents=True, exist_ok=True)

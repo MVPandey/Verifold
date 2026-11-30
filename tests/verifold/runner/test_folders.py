@@ -86,6 +86,25 @@ async def test_a_git_project_gives_each_agent_a_worktree_on_its_own_branch(tmp_p
     assert await agent_folder(project, 'ada') == folder
 
 
+@pytest.mark.parametrize('subfolder', ['sub', 'ideas [old]*'])
+async def test_a_lab_in_a_subfolder_of_a_repository_stays_out_of_the_persons_git_status(
+    tmp_path: Path, subfolder: str
+) -> None:
+    repository = await committed_project(tmp_path / 'repository')
+    project = repository / subfolder
+    project.mkdir()
+    (project / 'notes.md').write_text('Notes.')
+    await git('add', '.', cwd=repository)
+    await git('-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '--quiet', '-m', 'Sub', cwd=repository)
+
+    folder = await agent_folder(project, 'ada')
+    (project / '.verifold' / 'record.jsonl').write_text('')
+
+    assert (folder / subfolder / 'notes.md').read_text() == 'Notes.'
+    # The line in `info/exclude` names the lab's folder in the subfolder, so Git shows nothing of it.
+    assert await git('status', '--porcelain', '--untracked-files=all', cwd=repository) == ''
+
+
 async def test_the_agents_branch_of_the_labs_copy_is_reused_and_a_branch_of_an_earlier_lab_is_not(
     tmp_path: Path,
 ) -> None:
