@@ -34,6 +34,10 @@ from verifold.store.settings_file import is_home, read_levels, settings_of
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 """Ctrl+C, a plain `kill`, and a closed terminal. Each one stops the lab in the same way."""
 
+STOPPING = 'Stopping the agents and the processes that they started.'
+STOPPING_READ = 'Stopping the server.'
+"""What the command says at the first stop signal: for a lab that runs, and for a lab that is open to read."""
+
 OPEN_SIGNAL = signal.SIGUSR1
 """What `verifold open` sends to the server. The server then prints the lab's link and opens it in the browser."""
 
@@ -299,19 +303,21 @@ def _details(choice: AgentChoice) -> list[str]:
     ]
 
 
-async def _until_stopped(serving: Coroutine[None, None, None], reopen: Callable[[], None] | None = None) -> None:
+async def _until_stopped(
+    serving: Coroutine[None, None, None], reopen: Callable[[], None] | None = None, *, stopping: str = STOPPING
+) -> None:
     """
     Serve until one of `STOP_SIGNALS` comes, and return once the agents, their processes, and the server have stopped.
 
     The harnesses run in their own process groups, so a signal to Verifold's group doesn't reach them. Each signal
     cancels the server instead, and the server stops the harnesses and the processes that they started. A signal that
-    this process ignores stays ignored, such as SIGHUP under `nohup`.
+    this process ignores stays ignored, such as SIGHUP under `nohup`. The command says `stopping` at the first signal.
     """
     task = asyncio.create_task(serving)
     loop = asyncio.get_running_loop()
     handled = [stop for stop in STOP_SIGNALS if signal.getsignal(stop) is not signal.SIG_IGN]
     for stop in handled:
-        loop.add_signal_handler(stop, _stop_once, task)
+        loop.add_signal_handler(stop, _stop_once, task, stopping)
     if reopen:
         loop.add_signal_handler(OPEN_SIGNAL, reopen)
     try:
@@ -325,17 +331,18 @@ async def _until_stopped(serving: Coroutine[None, None, None], reopen: Callable[
             loop.remove_signal_handler(OPEN_SIGNAL)
 
 
-def _stop_once(task: asyncio.Task[None]) -> None:
+def _stop_once(task: asyncio.Task[None], stopping: str) -> None:
     # A second Ctrl+C would cut the cleanup short and leave the agents' processes running.
     if not task.cancelling():
         task.cancel()
-        _say('Stopping the agents and the processes that they started.')
+        _say(stopping)
 
 
 def _read(*, open_browser: bool) -> None:
     """Serve this folder's lab to read until a stop signal comes. It starts no agent and writes nothing here."""
+    reading = serve_to_read(Path.cwd(), ready=partial(_open_to_read, open_browser=open_browser))
     try:
-        asyncio.run(_until_stopped(serve_to_read(Path.cwd(), ready=partial(_open_to_read, open_browser=open_browser))))
+        asyncio.run(_until_stopped(reading, stopping=STOPPING_READ))
     except KeyboardInterrupt:
         pass  # Ctrl+C came before the event loop took over the signal.
     except NoRecord as error:

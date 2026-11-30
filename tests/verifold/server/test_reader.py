@@ -9,6 +9,7 @@ acts must get the one refusal, and no process but Git's reads of a pinned file m
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -37,7 +38,7 @@ from verifold.protocol.join import PostRequest
 from verifold.server import read_api
 from verifold.server.activity import Activity
 from verifold.server.app_api import Host, app_api
-from verifold.server.errors import TempInLab
+from verifold.server.errors import TempInLab, TempUnusable
 from verifold.server.lab import Lab
 from verifold.server.read_api import authorize, read_routes
 from verifold.server.reader import (
@@ -386,14 +387,24 @@ def a_link(project: Path) -> None:
     (project / '.verifold' / 'record.jsonl').symlink_to(elsewhere)
 
 
-@pytest.mark.parametrize('leave', [no_folder, empty_folder, empty_record, only_a_cut_line, a_folder, a_link])
+@pytest.mark.parametrize(
+    ('leave', 'refusal'),
+    [
+        (no_folder, 'record.jsonl does not exist'),
+        (empty_folder, 'record.jsonl does not exist'),
+        (empty_record, 'holds no whole event yet'),
+        (only_a_cut_line, 'holds no whole event yet'),
+        (a_folder, 'record.jsonl is not a regular file'),
+        (a_link, 'record.jsonl is a link or a file that Verifold cannot read'),
+    ],
+)
 async def test_a_folder_without_a_lab_to_read_is_refused_and_nothing_is_made(
-    project: Path, leave: Callable[[Path], None]
+    project: Path, leave: Callable[[Path], None], refusal: str
 ) -> None:
     leave(project)
     before = folder_state(project)
 
-    with pytest.raises(NoRecord):
+    with pytest.raises(NoRecord, match=refusal):
         await serve_to_read(project)
 
     assert folder_state(project) == before
@@ -434,6 +445,24 @@ async def test_a_temporary_folder_inside_the_lab_is_refused_before_anything_is_m
     before = folder_state(project)
 
     with pytest.raises(TempInLab, match='TMPDIR'):
+        await serve_to_read(project)
+
+    assert folder_state(project) == before
+    assert on_disk.result
+
+
+@pytest.mark.parametrize('file', [False, True])
+async def test_a_temporary_folder_that_cannot_hold_the_git_directory_is_refused_with_its_reason(
+    project: Path, on_disk: LabOnDisk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, file: bool
+) -> None:
+    # TMPDIR names a folder that does not exist, or a file.
+    temporary = tmp_path / 'temporary'
+    if file:
+        temporary.write_text('')
+    monkeypatch.setenv('TMPDIR', str(temporary))
+    before = folder_state(project)
+
+    with pytest.raises(TempUnusable, match=f'temporary folder {re.escape(str(temporary))}: .*TMPDIR'):
         await serve_to_read(project)
 
     assert folder_state(project) == before

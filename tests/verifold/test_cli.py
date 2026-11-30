@@ -1465,6 +1465,24 @@ def test_read_refuses_a_folder_without_a_lab_or_with_a_record_that_does_not_add_
     assert folder_state(tmp_path) == before
 
 
+def test_read_says_why_it_cannot_use_the_temporary_folder_and_makes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / 'project'
+    (project / '.verifold').mkdir(parents=True)
+    (project / '.verifold' / 'record.jsonl').write_text(
+        '{"type": "lab_opened", "seq": 1, "at": "2026-11-28T12:00:00Z", "question": "Does it hold?"}\n'
+    )
+    monkeypatch.chdir(project)
+    monkeypatch.setenv('TMPDIR', str(tmp_path / 'gone'))
+    before = folder_state(project)
+
+    with pytest.raises(SystemExit, match=r'^verifold: `verifold read` cannot make its Git directory in the temporary'):
+        main(['read'])
+
+    assert folder_state(project) == before
+
+
 TRIPWIRES = """
 import os, sys
 from verifold import app, cli
@@ -1543,6 +1561,23 @@ async def test_read_in_a_process_of_its_own_starts_nothing_writes_nothing_and_st
     assert (sent.status_code, decided.status_code) == (403, 403)
     assert sent.json()['detail'] == OPEN_TO_READ
     assert folder_state(project) == before
+
+
+@pytest.mark.usefixtures('project', 'default_sigint')
+def test_read_stops_on_ctrl_c_without_a_word_about_agents_that_it_never_started(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def serve_to_read(*_: object, **__: object) -> None:
+        os.kill(os.getpid(), signal.SIGINT)
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr('verifold.cli.serve_to_read', serve_to_read)
+
+    main(['read'])
+
+    out = capsys.readouterr().out
+    assert 'agents' not in out
+    assert out.splitlines() == ['Stopping the server.', 'Stopped. `verifold read` wrote nothing in this folder.']
 
 
 @pytest.mark.usefixtures('project')
