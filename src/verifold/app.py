@@ -1126,10 +1126,10 @@ async def serve(
         # A record that does not add up to a lab ends the command here, before the server takes a port.
         resumed = Lab.load(record, stops=stop) if events else None
         # The files give this computer's harnesses at every start. A lab follows the settings in its record, so the
-        # files' other settings matter only for a lab that starts now.
-        files = load_settings(project)
-        catalog = catalog_with(files.harnesses, catalog)
-        opening = recorded_settings(events) or files.lab_settings()
+        # files' other settings matter only for a lab that starts now, and a project's file makes those only stricter.
+        levels = read_levels(project)
+        catalog = catalog_with(settings_of(levels).harnesses, catalog)
+        opening = recorded_settings(events) or lab_settings(levels, home=is_home(project))[0]
         if opening.jobs.at_exit is AtExit.STOP:
             # This process holds the record, so no other server runs the lab, and every marked process is a leftover.
             leftovers = await asyncio.to_thread(sweep, project)

@@ -7,6 +7,8 @@ the lab starts. So a project's file makes a new lab stricter, never looser:
 
 - It can turn auto mode off, shorten the time limit, lower the budget in tokens and in dollars, the disk limit, and
   the coordinator's tokens per hour, and leave the record of findings out.
+- It can make the job settings stricter. They say what happens to the processes that agents left running, and
+  `ONLY_STRICTER_SETTINGS` gives the order of their values.
 - Each of its seats gives only a harness, a count, a model, and an effort.
 - Its number of reviewer seats, the minutes that a new post hides its votes, and the leases of reruns and tasks are
   not used, because no direction of those numbers is the stricter one.
@@ -22,7 +24,15 @@ from typing import Literal
 
 from verifold.protocol.agents import MAX_AGENTS, AgentChoice
 from verifold.protocol.app import StartChoices
-from verifold.protocol.settings import DEFAULT_SPARE_SEATS, Settings, SettingsFile, SettingsLevel, SetupDefaults
+from verifold.protocol.settings import (
+    DEFAULT_SPARE_SEATS,
+    AtExit,
+    AtTimeLimit,
+    Settings,
+    SettingsFile,
+    SettingsLevel,
+    SetupDefaults,
+)
 from verifold.protocol.spare import MAX_SEAT_CHOICES, SeatChoice, SeatGrant
 from verifold.store.settings_file import SettingsValues, findings_record, has_setting, settings_of
 
@@ -57,6 +67,10 @@ ONLY_LOWER = (
     "Did not use {what} from this project's settings file, because it is higher than yours for all projects: a new "
     'lab takes only a lower one from a project.'
 )
+ONLY_STRICTER = (
+    "Did not use {what} from this project's settings file, because it lets them run longer than yours for all "
+    'projects: a new lab takes only a stricter one from a project.'
+)
 """The lines that say what a new lab leaves out of the saved choices and of a project's settings file."""
 
 ONLY_YOURS_SETTINGS = (
@@ -70,6 +84,24 @@ ONLY_LOWER_SETTINGS = (
     ('pace', 'coordinator_tokens_per_hour', "the coordinator's tokens per hour"),
 )
 """The lab settings that a new lab takes only from the person's own file, and the ones that a project's file only lowers."""
+
+ONLY_STRICTER_SETTINGS = (
+    (
+        'jobs',
+        'at_time_limit',
+        "the choice for the agents' processes at the time limit",
+        (AtTimeLimit.STOP, AtTimeLimit.PAUSE, AtTimeLimit.FINISH),
+    ),
+    ('jobs', 'at_exit', "the choice for the agents' processes when Verifold exits", (AtExit.STOP, AtExit.KEEP)),
+)
+"""
+The job settings that a project's file only makes stricter, each with its values from the strictest to the loosest.
+
+They say what happens to the processes that agents started and left running, and the stricter value lets those
+processes run for less time. At the time limit, `stop` ends them, `pause` holds them until the lab gets more time
+and keeps them for that, and `finish` lets them run until they end. When Verifold exits, `stop` ends them, and
+`keep` leaves them running.
+"""
 
 type DeskSource = Literal['marked', 'saved', 'first', 'none']
 """
@@ -137,7 +169,8 @@ def lab_settings(values: Mapping[SettingsLevel, SettingsValues], *, home: bool) 
     Return the settings that a new lab records by the files with `values`, and a line for each that it left out.
 
     A project's file can lower the disk limit and the coordinator's tokens per hour, where zero means no limit and
-    counts as the highest. The lab does not take its number of reviewer seats, its minutes that a new post hides its
+    counts as the highest. It can make the job settings stricter, in the order of `ONLY_STRICTER_SETTINGS`. The lab
+    does not take its number of reviewer seats, its minutes that a new post hides its
     votes, or its leases of reruns and tasks: zero turns each of those off, so no number is the stricter one. The lab
     has the person's own number for each, or Verifold's default.
     """
@@ -157,6 +190,11 @@ def lab_settings(values: Mapping[SettingsLevel, SettingsValues], *, home: bool) 
         if has_setting(project, f'{section}.{name}') and own and not (theirs and theirs <= own):
             settings = _with_value(settings, mine, section, name)
             notes.append(ONLY_LOWER.format(what=what))
+    for section, name, what, order in ONLY_STRICTER_SETTINGS:
+        theirs, own = getattr(getattr(settings, section), name), getattr(getattr(mine, section), name)
+        if has_setting(project, f'{section}.{name}') and order.index(theirs) > order.index(own):
+            settings = _with_value(settings, mine, section, name)
+            notes.append(ONLY_STRICTER.format(what=what))
     return settings, tuple(notes)
 
 
