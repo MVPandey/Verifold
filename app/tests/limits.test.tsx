@@ -61,6 +61,7 @@ describe('the limits of a lab', () => {
       folders: {},
       reruns: 0,
       snapshots: 0,
+      project_repository: 0,
       total: 13 * 1024 ** 3,
     };
     assert.equal(diskLine(labView()), 'Files: not measured yet. Limit: 100 GB.');

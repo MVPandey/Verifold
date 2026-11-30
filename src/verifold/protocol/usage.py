@@ -30,6 +30,11 @@ class DiskUse(Record):
     """The clean copies for reruns."""
     snapshots: int = Field(default=0, ge=0)
     """Verifold's own Git directory, which holds the snapshots of the agents' folders."""
+    project_repository: int = Field(default=0, ge=0)
+    """
+    Verifold's own repository for a folder without Git, which holds the copy of the project's files and the agents'
+    commits. A Git project has none, because the project's repository holds them.
+    """
     total: int = Field(default=0, ge=0)
     """All of them together."""
 

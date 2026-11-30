@@ -322,6 +322,8 @@ export interface DiskUse {
   readonly reruns: number;
   /** The snapshots of the agents' folders. */
   readonly snapshots: number;
+  /** In a folder without Git, Verifold's own repository with the copy of the project's files and the agents' commits. */
+  readonly project_repository: number;
   readonly total: number;
 }
 

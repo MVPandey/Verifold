@@ -3,6 +3,8 @@ from pathlib import Path
 
 from verifold.protocol.settings import DiskSettings
 from verifold.runner.disk import DiskMeter, size
+from verifold.runner.folders import agent_folder
+from verifold.runner.git import git
 from verifold.server.lab import Lab
 
 
@@ -51,6 +53,25 @@ async def test_a_measure_of_one_agent_keeps_the_others_and_the_lab_hears_every_m
     assert second.folders['ada'] > first.folders['ada']
     assert second.total == sum(second.folders.values()) + second.reruns + second.snapshots
     assert lab.disk == second
+
+
+async def test_in_a_folder_without_git_a_measure_counts_the_repository_with_the_copy_and_the_agents_commits(
+    lab: Lab, tmp_path: Path
+) -> None:
+    project = tmp_path / 'project'
+    project.mkdir()
+    (project / 'data.bin').write_bytes(os.urandom(300_000))
+    folder = await agent_folder(project, 'ada')
+    (folder / 'work.bin').write_bytes(os.urandom(200_000))
+    await git('add', '.', cwd=folder)
+    await git('-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '--quiet', '-m', 'Work', cwd=folder)
+    repository = project / '.verifold' / 'project.git'
+
+    measured = await DiskMeter(project, lab).measure()
+
+    # The repository holds the copy of the project's files and ada's commit, which no other part of the measure holds.
+    assert measured.project_repository == size(repository) > 500_000
+    assert measured.total == sum(measured.folders.values()) + measured.reruns + measured.snapshots + size(repository)
 
 
 async def test_a_measure_above_the_disk_limit_stops_the_lab(lab: Lab, tmp_path: Path) -> None:
