@@ -162,8 +162,9 @@ async def make_start_copy(project: Path, lab: Path) -> StartCopy:
     try:
         await git(*where, 'update-ref', START_REF, commit, cwd=source)
     except (GitCut, asyncio.CancelledError):
-        # With Git's lock left at the ref, no later start could move the ref.
-        unlock(Path(lock), commit)
+        # With Git's lock left at the ref, no later start could move the ref. The thread removes it also when the
+        # caller cancels this call again.
+        await asyncio.to_thread(unlock, Path(lock), commit)
         raise
     return await _copy(source, repository, lab, commit)
 
