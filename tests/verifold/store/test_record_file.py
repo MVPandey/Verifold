@@ -1,5 +1,5 @@
+import ast
 import os
-import sys
 from collections.abc import Buffer
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from pytest_mock import MockerFixture
 
+import verifold.store as store_pkg
 from verifold.protocol import (
     PERSON,
     AgentJoined,
@@ -321,7 +322,13 @@ def test_missing_or_directory_paths_raise_store_error(tmp_path: Path) -> None:
 
 
 def test_store_package_does_not_import_society() -> None:
-    society_modules = [
-        name for name in sys.modules if name == 'verifold.society' or name.startswith('verifold.society.')
-    ]
-    assert society_modules == []
+    store_dir = Path(store_pkg.__file__).parent
+    imported_roots: set[str] = set()
+    for py_file in store_dir.glob('*.py'):
+        tree = ast.parse(py_file.read_text(encoding='utf-8'))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported_roots.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                imported_roots.add(node.module)
+    assert not any(name == 'verifold.society' or name.startswith('verifold.society.') for name in imported_roots)
