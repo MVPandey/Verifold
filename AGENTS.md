@@ -37,15 +37,36 @@ This branch starts from a clean Python skeleton so every module earns its place 
 
 Follow a four-step loop across development:
 
-1. **Plan.** Write a short slice plan in `.local/agents/plans/` before coding. State the collaborative capability the slice unlocks, which `main` module (if any) to adapt, and what stays out (`ponytail` ladder).
-2. **Build.** Implement the smallest end-to-end Python (`>= 3.13`) slice that works, with mirrored unit and integration tests under `tests/verifold/`.
+1. **Plan.** Write a short slice plan in `.local/agents/plans/` before coding. State what the slice does from first principles, the assumptions it makes, which `main` module (if any) to adapt, what stays out (`ponytail` ladder), and the concrete acceptance criteria, functional tests, and pass gates for the PR.
+2. **Build.** Implement the smallest end-to-end Python (`>= 3.13`) slice that works, with mirrored unit tests and end-to-end functional tests under `tests/verifold/`. Every PR must clear its stated acceptance criteria and pass gates before merge.
 3. **Review (every 2 to 3 PRs, never more than 3 PRs without a gate).** Pause feature work after at most three PRs and run a dedicated review agent against the `python` skill (`~/.claude/skills/python/SKILL.md` and `references/REVIEW-CHECKLIST.md`) and `ponytail-review` (`.agents/skills/ponytail-review/SKILL.md`). Check five criteria:
    - **No reinventing the wheel.** Replace custom helpers with Python 3.13 stdlib, native Git commands, or OS sandboxing primitives.
-   - **Full SDK use.** Use built-in capabilities of `pydantic` v2 (`BaseModel`, `model_validate`, `model_dump`, discriminated unions), `mcp`, `agent-client-protocol`, and `fastapi` (`lifespan`, native validation) instead of custom wrappers or middleware workarounds.
+   - **Full SDK use.** Use built-in capabilities of `pydantic` v2 (`BaseModel`, `TypeAdapter`, `model_validate`, `model_dump`, discriminated unions), `mcp`, `agent-client-protocol`, and `fastapi` (`lifespan`, native validation) instead of custom wrappers or middleware workarounds.
    - **No unnecessary definitions.** Delete single-caller wrappers, pass-through layers, and speculative abstractions. Keep one responsibility per file (around 200 lines max).
    - **Strict typing and immutability.** Annotate every parameter and return value. Use built-in generics (`list`, `dict`, `tuple`), `X | None`, `type Alias = ...`, `Final`, and `@dataclass(frozen=True, slots=True)` with `dataclasses.replace` for domain values. Ruff bans `typing.Any` and `ty check` enforces type safety.
-   - **Focused scope and meaningful tests.** Keep coverage at 95% or higher through behavioral, invariant, and error-path tests (`@pytest.mark.parametrize`, `pytest-mock`, fake ACP harnesses, injected short timings). Delete tautological or brittle tests that add lines without catching real bugs.
+   - **Focused scope and meaningful tests.** Keep coverage at 95% or higher through end-to-end functional, invariant, and error-path tests (`@pytest.mark.parametrize`, `pytest-mock`, fake ACP harnesses, injected short timings). Delete tautological or brittle tests that add lines without catching real bugs.
 4. **Reduce.** Land the deletions and simplifications from that review in a dedicated `refactor:` or `test:` PR before starting the next feature slice.
+
+## PR acceptance criteria, functional tests, and gates
+
+No PR merges on unit tests and lint alone. Every PR plan and implementation must satisfy three release gates:
+
+1. **Observable acceptance criteria.** List the exact user-facing or agent-facing behaviors the PR unlocks and what remains out of scope.
+2. **End-to-end functional tests.** Include functional tests that exercise the slice across real component boundaries (for example: crash recovery on a real JSONL file in `tmp_path`, multi-agent state transitions and lease expiry across a full event sequence, or a real MCP client calling the server over an in-memory or local transport), not only isolated unit checks.
+3. **Hard pass gates.** Every PR must pass `make validate` (`uv lock --check`, `ruff check --no-fix`, `ruff format --check`, `ty check`, and `pytest` at 95%+ coverage), keep domain packages (`protocol/`, `society/`) free of I/O imports, and keep the combined MCP instructions, tool schemas, and initial `brief` strictly under 3,000 tokens once `server/` exists.
+
+## Subagent delegation and assumption vetting
+
+When a coordinating agent delegates planning, coding, or review work to a subagent, enforce a two-way alignment check so subagents never drift into out-of-scope ceremony:
+
+1. **Subagent first-principles restatement.** Before writing code (or at the top of its response), every subagent must state in plain words:
+   - What its assigned task is trying to accomplish from first principles.
+   - What concrete assumptions it is making about data, boundaries, and behavior, and what it assumes is out of scope.
+2. **Coordinator vetting.** Before accepting a plan, letting implementation proceed, or merging a subagent's work, the coordinating agent must vet those stated assumptions against:
+   - **Core Verifold themes:** societal cohesion, parallel creative exploration, direct Git and artifact composition, CLI/chat-native control, and the sub-3,000-token protocol budget. Reject any drift toward verification-only framing, courtroom/voting bureaucracy, UI-driven protocol fields, or custom harness logic.
+   - **Slice scope and simplicity:** confirm the subagent stays strictly inside the current PR's acceptance criteria and uses stdlib and installed SDKs before custom code (`ponytail` ladder).
+
+If any assumption conflicts with these themes or widens scope, re-brief or correct the subagent before integrating its changes.
 
 ## Required skills
 
