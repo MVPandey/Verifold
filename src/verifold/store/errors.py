@@ -1,0 +1,24 @@
+"""Exceptions raised by durable storage adapters."""
+
+__all__ = (
+    'CorruptRecord',
+    'RecordClosed',
+    'RecordLocked',
+    'StoreError',
+)
+
+
+class StoreError(Exception):
+    """Base exception for storage operations."""
+
+
+class RecordLocked(StoreError):
+    """Raised when another writer holds an exclusive lock on the record file."""
+
+
+class CorruptRecord(StoreError):
+    """Raised when a complete JSONL line fails event schema validation."""
+
+
+class RecordClosed(StoreError):
+    """Raised when reading or appending through a closed RecordFile."""
