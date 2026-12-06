@@ -1,4 +1,4 @@
-# The Git hooks. .githooks/ holds the scripts that Git runs, and they run these commands.
+# Git hooks run through .githooks/.
 pre-commit:
   commands:
     check-lockfile:
@@ -18,11 +18,6 @@ pre-commit:
       run: uv run ty check
       glob: "*.py"
       priority: 4
-    app:
-      # root limits this command to commits that change app/, and runs it there.
-      run: npm run validate
-      root: app/
-      priority: 5
 
 pre-push:
   commands:

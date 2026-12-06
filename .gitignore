@@ -26,7 +26,7 @@ coverage.xml
 
 .DS_Store
 
-# The built app that `make app` writes, and the app's local dependencies and test build
-/src/verifold/web/
-/app/node_modules/
-/app/.test-build/
+# Local artifacts and mockups
+/video/
+/UX-mockup/
+/.verifold.md

@@ -3,13 +3,11 @@ on:
   push:
   pull_request:
   merge_group:
-  # Weekly, so that a new advisory shows even in a week without pushes.
   schedule:
     - cron: '31 8 * * 1'
 permissions:
   contents: read
 jobs:
-  # `make validate` in three jobs that run at the same time. Each job runs one of its targets.
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -24,7 +22,6 @@ jobs:
       - run: make lint
   test:
     runs-on: ubuntu-latest
-    # The suite takes three to five minutes on a hosted runner, so the limit leaves room.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -35,34 +32,18 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: make test
-  app:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-      - run: npm --prefix app ci
-      - run: make validate-app
   validate:
-    # The branch rules require a check with this name. It passes only when the three jobs of `make validate` passed.
-    needs: [lint, test, app]
+    # Branch protection requires a check with this name.
+    needs: [lint, test]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - run: test "$LINT" = success && test "$TEST" = success && test "$APP" = success
+      - run: test "$LINT" = success && test "$TEST" = success
         env:
           LINT: ${{ needs.lint.result }}
           TEST: ${{ needs.test.result }}
-          APP: ${{ needs.app.result }}
   package:
-    # uvx builds a wheel from a fresh clone. This job does the same, and checks that the wheel has the app and runs.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -70,17 +51,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: app/package-lock.json
       - run: uv build --wheel
-      - run: unzip -l dist/*.whl | grep -F verifold/web/index.html
       - run: uvx --from dist/*.whl verifold --version
       - run: uvx --from dist/*.whl verifold-ai --version
   audit:
-    # Known advisories in the locked dependencies: the app's npm packages, and the Python package's dependencies.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -88,12 +62,5 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: 24
-      # The script fails on an advisory of high or critical severity, as `npm audit --audit-level=high` does, and
-      # holds the short list of advisories that are exempt, each with its reason.
-      - run: node --test .github/scripts/audit-app.test.mjs
-      - run: node .github/scripts/audit-app.mjs
       - run: uv export --frozen --no-dev --no-emit-project --output-file requirements.txt
       - run: uvx pip-audit@2.10.1 --requirement requirements.txt --disable-pip --strict
