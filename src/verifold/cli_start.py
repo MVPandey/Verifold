@@ -7,6 +7,7 @@ import os
 import secrets
 import shutil
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -71,24 +72,26 @@ def _resolve_seats(args: argparse.Namespace, board: Board, settings: LabSettings
     return runner.parse_seat_assignments(spec, custom=custom, existing_ids=existing, angle_overrides=overrides)
 
 
+def _launch_detached_daemon(cmd: Sequence[str], project_dir: Path, log_path: Path) -> subprocess.Popen[bytes]:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open('ab') as log_file:
+        log_path.chmod(0o600)
+        return subprocess.Popen(
+            cmd,
+            cwd=project_dir,
+            stdin=subprocess.DEVNULL,
+            stdout=log_file,
+            stderr=log_file,
+            start_new_session=True,
+        )
+
+
 async def _spawn_detached(
     project_dir: Path, server_path: Path, record_path: Path, raw_argv: Sequence[str], *, as_json: bool
 ) -> int:
     cmd = [sys.executable, '-m', 'verifold', *[a for a in raw_argv if a != '--detach'], '--daemon-child']
-    await asyncio.to_thread(server_path.parent.mkdir, parents=True, exist_ok=True)
     log_path = server_path.parent / 'daemon.log'
-    log_fd = await asyncio.to_thread(os.open, log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=project_dir,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=log_fd,
-            stderr=log_fd,
-            start_new_session=True,
-        )
-    finally:
-        os.close(log_fd)
+    proc = await asyncio.to_thread(_launch_detached_daemon, cmd, project_dir, log_path)
 
     deadline = time.monotonic() + 10.0
     while time.monotonic() < deadline:
@@ -100,7 +103,7 @@ async def _spawn_detached(
                 print(f'Started Verifold daemon pid {info.pid} (port {info.port}, seq={board.seq})')
                 print(f'Seats: {", ".join(s.id for s in board.seats if s.active)}')
             return 0
-        if proc.returncode is not None:
+        if proc.poll() is not None:
             tail = (await asyncio.to_thread(log_path.read_text, 'utf-8', 'replace'))[-400:].strip()
             raise ServerError(f'Detached daemon exited prematurely ({proc.returncode}): {tail}')
         await asyncio.sleep(0.02)

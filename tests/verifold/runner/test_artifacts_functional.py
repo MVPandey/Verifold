@@ -1,3 +1,5 @@
+import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -137,7 +139,10 @@ async def test_multi_commit_diff_and_safe_apply_guards(tmp_path: Path) -> None:
         await resolve_target_commit(ws, board, '../..')
 
 
-async def test_subdirectory_linked_worktree_plain_folder_dirty_and_rename_guards(tmp_path: Path) -> None:
+async def test_subdirectory_linked_worktree_plain_folder_dirty_and_rename_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # 1. Subdirectory of a Git repo + linked worktree sandbox common_dir & hooks/config protection.
     repo = tmp_path / 'mono'
     sub = repo / 'packages' / 'app'
@@ -159,10 +164,13 @@ async def test_subdirectory_linked_worktree_plain_folder_dirty_and_rename_guards
     await run_git('worktree', 'add', '-b', 'linked-br', str(linked), 'main', cwd=repo)
     linked_ws = await GitWorkspace.open_or_init(linked)
     assert linked_ws.common_dir == (repo / '.git').resolve()
-    sb_cmd = wrap_sandbox_command(('echo', 'ok'), worktree=seat_wt, common_dir=linked_ws.common_dir, enabled=True)
-    if sb_cmd[0] == 'sandbox-exec':
-        assert str(linked_ws.common_dir / 'hooks') in sb_cmd[2]
-        assert str(linked_ws.common_dir / 'config') in sb_cmd[2]
+    with monkeypatch.context() as mp:
+        mp.setattr(sys, 'platform', 'darwin')
+        mp.setattr(shutil, 'which', lambda _bin: '/usr/bin/sandbox-exec')
+        sb_cmd = wrap_sandbox_command(('echo', 'ok'), worktree=seat_wt, common_dir=linked_ws.common_dir, enabled=True)
+    assert sb_cmd[0] == 'sandbox-exec'
+    assert str(linked_ws.common_dir / 'hooks') in sb_cmd[2]
+    assert str(linked_ws.common_dir / 'config') in sb_cmd[2]
 
     # Dirty rename (`git mv`) in subdirectory blocks apply_artifact cleanly; clean apply from subdir succeeds!
     await run_git('mv', 'packages/app/mod.py', 'packages/app/renamed.py', cwd=repo)
