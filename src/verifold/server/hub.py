@@ -13,7 +13,7 @@ from pydantic import TypeAdapter, ValidationError
 from verifold.protocol.events import Event, MapUpdated, NotesUpdated, Posted, TaskClaimed
 from verifold.protocol.ids import AuthorId, CommitId, PostId, RelativePath, SeatId, SectionKey
 from verifold.protocol.posts import Post
-from verifold.server.drafts import CheckDraft, PostDraft, resolve_post_thread
+from verifold.server.drafts import CheckDraft, PostDraft, prepare_commit_input, resolve_post_thread
 from verifold.server.errors import ServerError
 from verifold.society import Board, admit, apply, fold
 from verifold.society.errors import AdmissionRefused
@@ -26,7 +26,7 @@ __all__ = (
 )
 
 type Clock = Callable[[], datetime]
-type PinCommit = Callable[[PostId, CommitId, Sequence[RelativePath]], Awaitable[None]]
+type PinCommit = Callable[[PostId, str, Sequence[RelativePath]], Awaitable[CommitId]]
 
 _POST_ADAPTER: Final[TypeAdapter[Post]] = TypeAdapter(Post)
 
@@ -111,7 +111,7 @@ class LabHub(TokenVerifier):
                 matched = seat_id
         return AccessToken(token=token, client_id=matched, scopes=[]) if matched is not None else None
 
-    async def commit[E: Event](self, build: Callable[[Board, int, datetime], E]) -> E:
+    async def commit[E: Event](self, build: Callable[[Board, int, datetime], E], *, raw_commit: str | None = None) -> E:
         """Build, admit, persist, and fold one event atomically under cancellation shielding."""
         async with self._lock:
             at = self.now()
@@ -123,7 +123,9 @@ class LabHub(TokenVerifier):
                 raise ServerError(f'Invalid input: {messages}') from error
             admit(self._board, event)
             if isinstance(event, Posted) and event.post.commit is not None and self._pin_commit is not None:
-                await self._pin_commit(event.post.id, event.post.commit, event.post.files)
+                full = await self._pin_commit(event.post.id, raw_commit or event.post.commit, event.post.files)
+                if full != event.post.commit:
+                    event = event.model_copy(update={'post': event.post.model_copy(update={'commit': full})})
             write_task = asyncio.create_task(asyncio.to_thread(self._record.append, event))
             try:
                 await asyncio.shield(write_task)
@@ -138,22 +140,26 @@ class LabHub(TokenVerifier):
 
     async def record_post(self, author: AuthorId, draft: PostDraft) -> Posted:
         """Resolve thread/title rules and append a `Posted` event."""
+        schema_sha, raw_sha = prepare_commit_input(draft.commit, allow_prefix=self._pin_commit is not None)
 
         def build(board: Board, seq: int, at: datetime) -> Posted:
             fields = {k: v for k, v in asdict(draft).items() if k not in {'title', 'thread'}}
+            fields['commit'] = schema_sha
             payload = {**fields, 'id': f'p-{seq}', 'thread': resolve_post_thread(board, seq, draft), 'author': author}
             return Posted(seq=seq, at=at, post=_POST_ADAPTER.validate_python(payload), title=draft.title)
 
-        return await self.commit(build)
+        return await self.commit(build, raw_commit=raw_sha)
 
     async def record_check(self, author: AuthorId, draft: CheckDraft) -> Posted:
         """Append a `Check` post in `draft.target`'s thread."""
+        schema_sha, raw_sha = prepare_commit_input(draft.commit, allow_prefix=self._pin_commit is not None)
 
         def build(board: Board, seq: int, at: datetime) -> Posted:
             entry = board.post_entry(draft.target)
             if entry is None:
                 raise AdmissionRefused(f'Unknown target post {draft.target}.')
             fields = {k: v for k, v in asdict(draft).items() if k != 'target'}
+            fields['commit'] = schema_sha
             post = _POST_ADAPTER.validate_python(
                 {
                     'kind': 'check',
@@ -166,7 +172,7 @@ class LabHub(TokenVerifier):
             )
             return Posted(seq=seq, at=at, post=post)
 
-        return await self.commit(build)
+        return await self.commit(build, raw_commit=raw_sha)
 
     async def claim_task(self, agent: SeatId, task: PostId, *, release: bool = False) -> TaskClaimed:
         """Claim, renew, or release `task` for `agent`."""

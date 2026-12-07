@@ -240,6 +240,38 @@ def test_cli_offline_error_paths(
     assert 'No standing proposal or result' in capsys.readouterr().err
 
 
+def test_legacy_v011_record_surfaces_clear_error_and_auto_archives_on_new_question(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    home_dir = tmp_path / 'home'
+    _write_home_settings(home_dir, ask_human=False)
+    monkeypatch.setenv('HOME', str(home_dir))
+
+    project = tmp_path / 'legacy_proj'
+    (project / '.verifold').mkdir(parents=True)
+    legacy_lines = (
+        '{"seq":1,"at":"2026-12-04T06:14:56Z","type":"lab_opened","version":1,"question":"Old v0.11 lab"}\n'
+        '{"seq":2,"at":"2026-12-04T06:14:56Z","type":"settings_set","settings":{"version":1}}\n'
+    )
+    (project / '.verifold' / 'record.jsonl').write_text(legacy_lines, encoding='utf-8')
+
+    # Read-only status and resume-without-question give actionable migration messages.
+    assert main(['-C', str(project), 'status']) == 1
+    assert 'Legacy pre-0.12 record' in capsys.readouterr().err
+    assert main(['-C', str(project), 'start']) == 1
+    assert 'Legacy pre-0.12 record' in capsys.readouterr().err
+
+    # Starting a new question automatically rotates the legacy v0.11 record into .verifold/archive/!
+    code = main(['-C', str(project), 'New v0.12 question', '--seats', 'claude-code:1', '--stop-when-idle'])
+    captured = capsys.readouterr()
+    assert code == 0, captured.err
+    archives = list((project / '.verifold' / 'archive').glob('*.jsonl'))
+    assert len(archives) == 1
+    assert archives[0].read_text(encoding='utf-8') == legacy_lines
+
+
 def test_skill_command_and_normalize_argv(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

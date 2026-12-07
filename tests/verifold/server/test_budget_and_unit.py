@@ -51,6 +51,9 @@ async def test_static_and_scale_token_budget_gates(tmp_path: Path) -> None:
     assert tool_names == ['brief', 'thread', 'post', 'check', 'claim', 'map', 'notes']
     for tool in tools:
         assert tool.output_schema is None
+        if tool.name in {'post', 'check'}:
+            assert tool.input_schema['properties']['text']['maxLength'] == 280
+    assert ';' not in INSTRUCTIONS
 
     serialized_tools = json.dumps([tool.model_dump(exclude_none=True) for tool in tools])
     static_chars = len(INSTRUCTIONS) + len(serialized_tools)

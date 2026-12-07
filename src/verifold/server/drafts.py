@@ -1,9 +1,10 @@
 """Boundary value bundles and thread resolution for publishing board posts."""
 
+import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import Final, Literal
 
-from verifold.protocol.ids import CommitId, PostId, RelativePath
+from verifold.protocol.ids import PostId
 from verifold.protocol.posts import CheckMethod, CheckOutcome
 from verifold.society import Board
 from verifold.society.errors import AdmissionRefused
@@ -12,10 +13,24 @@ __all__ = (
     'AgentPostKind',
     'CheckDraft',
     'PostDraft',
+    'prepare_commit_input',
     'resolve_post_thread',
 )
 
 type AgentPostKind = Literal['plan', 'result', 'ruled_out', 'ask', 'task', 'objection', 'proposal', 'message']
+_HEX_PREFIX_RE: Final = re.compile(r'^[0-9a-f]{7,64}$')
+_PLACEHOLDER_COMMIT: Final = '0' * 40
+
+
+def prepare_commit_input(raw: str | None, *, allow_prefix: bool) -> tuple[str | None, str | None]:
+    """Return `(schema_commit, pinner_commit)`, normalizing short hex prefixes when a pinner is active."""
+    if raw is None:
+        return None, None
+    clean = raw.strip().lower()
+    if allow_prefix and _HEX_PREFIX_RE.match(clean):
+        schema_val = clean if len(clean) in {40, 64} else _PLACEHOLDER_COMMIT
+        return schema_val, clean
+    return raw, raw
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,8 +58,8 @@ class CheckDraft:
     outcome: CheckOutcome
     text: str
     body: str = ''
-    commit: CommitId | None = None
-    files: tuple[RelativePath, ...] = ()
+    commit: str | None = None
+    files: tuple[str, ...] = ()
 
 
 def resolve_post_thread(board: Board, seq: int, draft: PostDraft) -> str:
