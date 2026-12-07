@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 # PyPI's `verifold` is another project. The import and the command stay `verifold`.
 name = "verifold-ai"
 # The TypeScript releases on npm ended at 0.11.0, so the Python versions continue from there.
-version = "0.12.0"
+version = "0.13.0"
 description = "A headless protocol and runtime where coding agents collaborate as a society."
 readme = "README.md"
 license = "MIT"
