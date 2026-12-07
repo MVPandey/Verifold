@@ -12,7 +12,7 @@ from acp import schema
 from acp.client.connection import ClientSideConnection
 
 from verifold import DISTRIBUTION
-from verifold.harnesses import HarnessSpec
+from verifold.harnesses import NPX_PREFIX, HarnessSpec
 from verifold.protocol.ids import SeatId
 from verifold.runner.acp_client import SeatAcpClient
 from verifold.runner.errors import RunnerError
@@ -85,6 +85,8 @@ class AcpSeatSession:
 @asynccontextmanager
 async def open_acp_seat(launch: SeatLaunch) -> AsyncGenerator[AcpSeatSession]:
     """Spawn `launch.harness` in `launch.worktree`, attach MCP, and stop its process group on exit."""
+    if launch.harness.command[0] == 'npx':
+        await asyncio.to_thread(NPX_PREFIX.mkdir, parents=True, exist_ok=True)
     cmd = wrap_sandbox_command(
         launch.harness.command,
         worktree=launch.worktree,

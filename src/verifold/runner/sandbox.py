@@ -6,7 +6,6 @@ import sys
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Final
 
 from verifold.protocol.ids import SeatId
 from verifold.runner.errors import RunnerError
@@ -16,34 +15,10 @@ __all__ = (
     'wrap_sandbox_command',
 )
 
-_PASSTHROUGH_KEYS: Final = (
-    'PATH',
-    'HOME',
-    'USER',
-    'LOGNAME',
-    'SHELL',
-    'LANG',
-    'LC_ALL',
-    'TMPDIR',
-    'TEMP',
-    'TMP',
-    'XDG_CONFIG_HOME',
-    'XDG_DATA_HOME',
-    'XDG_CACHE_HOME',
-    'SSL_CERT_FILE',
-    'SSL_CERT_DIR',
-    'NODE_EXTRA_CA_CERTS',
-    'ANTHROPIC_API_KEY',
-    'OPENAI_API_KEY',
-    'GEMINI_API_KEY',
-    'GOOGLE_API_KEY',
-    'VIRTUAL_ENV',
-)
-
 
 def seat_environment(seat: SeatId) -> dict[str, str]:
-    """Build the environment passed to one ACP harness subprocess."""
-    env = {key: val for key, val in os.environ.items() if key in _PASSTHROUGH_KEYS}
+    """Build the environment passed to one ACP harness subprocess without inherited `GIT_*` hooks."""
+    env = {key: val for key, val in os.environ.items() if not key.startswith('GIT_')}
     env.update(
         {
             'GIT_TERMINAL_PROMPT': '0',
