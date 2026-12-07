@@ -10,17 +10,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import AnyHttpUrl
 
-from verifold.protocol import (
-    CheckMethod,
-    CheckOutcome,
-    CommitId,
-    PostId,
-    RelativePath,
-    SeatId,
-    SectionKey,
-    ThreadId,
-    VerifoldError,
-)
+from verifold.protocol import CheckMethod, CheckOutcome, SeatId, VerifoldError
 from verifold.server.drafts import AgentPostKind, CheckDraft, PostDraft
 from verifold.server.errors import ServerError, UnauthorizedSeat
 from verifold.server.hub import LabHub
@@ -79,7 +69,7 @@ def create_mcp_server(hub: LabHub) -> MCPServer:
             return format_brief(hub.board, caller, hub.now(), since=since)
 
     @server.tool(description='List threads (`id=None`) or read posts in one thread.', structured_output=False)
-    async def thread(id: ThreadId | None = None, since: int = 0, *, full: bool = False) -> str:
+    async def thread(id: str | None = None, since: int = 0, *, full: bool = False) -> str:
         """List threads or read posts in thread `id` after `since` (`full=True` includes bodies)."""
         with _tool_boundary():
             _caller_seat()
@@ -93,12 +83,12 @@ def create_mcp_server(hub: LabHub) -> MCPServer:
         text: str,
         *,
         body: str = '',
-        thread: ThreadId | None = None,
+        thread: str | None = None,
         title: str | None = None,
-        reply_to: PostId | None = None,
-        builds_on: tuple[PostId, ...] = (),
-        commit: CommitId | None = None,
-        files: tuple[RelativePath, ...] = (),
+        reply_to: str | None = None,
+        builds_on: tuple[str, ...] = (),
+        commit: str | None = None,
+        files: tuple[str, ...] = (),
         concede: bool = False,
     ) -> str:
         """Record a typed post on the board."""
@@ -121,14 +111,14 @@ def create_mcp_server(hub: LabHub) -> MCPServer:
 
     @server.tool(description='Record a peer `rerun`, `challenge`, or `code_read` check.', structured_output=False)
     async def check(
-        target: PostId,
+        target: str,
         method: CheckMethod,
         outcome: CheckOutcome,
         text: str,
         *,
         body: str = '',
-        commit: CommitId | None = None,
-        files: tuple[RelativePath, ...] = (),
+        commit: str | None = None,
+        files: tuple[str, ...] = (),
     ) -> str:
         """Record an empirical or code-read check on `target`."""
         with _tool_boundary():
@@ -146,7 +136,7 @@ def create_mcp_server(hub: LabHub) -> MCPServer:
             return f'Recorded {event.post.id} in {event.post.thread} at seq={event.seq}.'
 
     @server.tool(description='Claim, renew, or release (`release=True`) a task lease.', structured_output=False)
-    async def claim(task: PostId, *, release: bool = False) -> str:
+    async def claim(task: str, *, release: bool = False) -> str:
         """Claim, renew, or release `task` for the calling seat."""
         with _tool_boundary():
             caller = _caller_seat()
@@ -159,7 +149,7 @@ def create_mcp_server(hub: LabHub) -> MCPServer:
         structured_output=False,
     )
     async def map(
-        section: SectionKey | None = None,
+        section: str | None = None,
         content: str | None = None,
         rev: int | None = None,
     ) -> str:

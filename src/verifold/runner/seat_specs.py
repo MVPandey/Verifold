@@ -34,13 +34,32 @@ class SeatAssignment:
     harness: HarnessSpec
     model: str = 'default'
     starting_angle: str = ''
-    is_steward: bool = False
 
 
 def _seat_prefix(harness_name: str) -> str:
     base = harness_name.removesuffix('-code').lower()
     cleaned = _SLUG_RE.sub('-', base).strip('-')
     return cleaned or 'seat'
+
+
+def _split_part(part: str) -> tuple[str, str, int]:
+    if '/' not in part:
+        harness_name, sep, raw_count = part.partition(':')
+        model_part = ''
+    else:
+        harness_name, _, rest = part.partition('/')
+        left, c_sep, right = rest.rpartition(':')
+        if c_sep and (not right or right.lstrip('-').isdigit()):
+            model_part, sep, raw_count = left, c_sep, right
+        else:
+            model_part, sep, raw_count = rest, '', ''
+
+    count = 1
+    if sep:
+        if not raw_count.isdigit() or int(raw_count) < 1 or int(raw_count) > _MAX_SEATS_PER_GROUP:
+            raise RunnerError(f'Invalid seat count in {part!r}. Expected 1..{_MAX_SEATS_PER_GROUP}.')
+        count = int(raw_count)
+    return harness_name.strip(), model_part.strip() or 'default', count
 
 
 def default_seat_spec(custom: Mapping[str, HarnessSpec] | None = None) -> str:
@@ -60,6 +79,7 @@ def parse_seat_assignments(
     custom: Mapping[str, HarnessSpec] | None = None,
     existing_ids: Sequence[str] = (),
     angle_overrides: Mapping[str, str] | None = None,
+    default_angle: str = '',
 ) -> tuple[SeatAssignment, ...]:
     """Parse `harness[/model][:count],...` into distinct `SeatAssignment` entries."""
     taken = set(existing_ids)
@@ -72,15 +92,8 @@ def parse_seat_assignments(
         raise RunnerError('Seat specification must not be empty.')
 
     for part in parts:
-        head, sep, raw_count = part.partition(':')
-        count = 1
-        if sep:
-            if not raw_count.isdigit() or int(raw_count) < 1 or int(raw_count) > _MAX_SEATS_PER_GROUP:
-                raise RunnerError(f'Invalid seat count in {part!r}. Expected 1..{_MAX_SEATS_PER_GROUP}.')
-            count = int(raw_count)
-        harness_name, _, model_part = head.partition('/')
-        harness = resolve_harness(harness_name.strip(), custom=custom)
-        model = model_part.strip() or 'default'
+        harness_name, model, count = _split_part(part)
+        harness = resolve_harness(harness_name, custom=custom)
         prefix = _seat_prefix(harness.name)
 
         for _ in range(count):
@@ -91,14 +104,11 @@ def parse_seat_assignments(
             seat_id = f'{prefix}-{idx}'
             taken.add(seat_id)
             pos = len(items)
-            angle = overrides.get(seat_id) or overrides.get(str(pos + 1)) or _DEFAULT_ANGLES[pos % len(_DEFAULT_ANGLES)]
-            items.append(
-                SeatAssignment(
-                    seat=seat_id,
-                    harness=harness,
-                    model=model,
-                    starting_angle=angle,
-                    is_steward=(pos == 0 and not existing_ids),
-                )
+            angle = (
+                overrides.get(seat_id)
+                or overrides.get(str(pos + 1))
+                or default_angle
+                or _DEFAULT_ANGLES[pos % len(_DEFAULT_ANGLES)]
             )
+            items.append(SeatAssignment(seat=seat_id, harness=harness, model=model, starting_angle=angle))
     return tuple(items)

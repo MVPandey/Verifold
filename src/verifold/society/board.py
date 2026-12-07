@@ -32,7 +32,6 @@ class Seat:
     model: str
     family: str
     starting_angle: str = ''
-    is_steward: bool = False
     active: bool = True
     left_reason: str = ''
     left_seq: int = 0

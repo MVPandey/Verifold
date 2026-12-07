@@ -14,6 +14,7 @@ from verifold.runner.errors import GitLabError
 __all__ = (
     'GIT_AUTHOR_ENV',
     'run_git',
+    'run_git_bytes',
 )
 
 _SAFE_GIT_FLAGS: Final = (
@@ -55,13 +56,14 @@ def _git_env(extra_env: Mapping[str, str] | None) -> dict[str, str]:
     return env
 
 
-async def run_git(
+async def run_git_bytes(
     *args: str,
     cwd: Path,
     extra_env: Mapping[str, str] | None = None,
+    stdin_bytes: bytes | None = None,
     timeout: float = 120.0,
-) -> str:
-    """Run `git` with hooks/network off and return decoded stdout, raising `GitLabError` on failure."""
+) -> bytes:
+    """Run `git` with hooks/network off and return raw stdout bytes, raising `GitLabError` on failure."""
     try:
         proc = await asyncio.create_subprocess_exec(
             'git',
@@ -69,7 +71,7 @@ async def run_git(
             *args,
             cwd=cwd,
             env=_git_env(extra_env),
-            stdin=DEVNULL,
+            stdin=PIPE if stdin_bytes is not None else DEVNULL,
             stdout=PIPE,
             stderr=PIPE,
             start_new_session=True,
@@ -79,7 +81,7 @@ async def run_git(
 
     try:
         async with asyncio.timeout(timeout):
-            stdout, stderr = await proc.communicate()
+            stdout, stderr = await proc.communicate(stdin_bytes)
     except TimeoutError as error:
         with suppress(ProcessLookupError, PermissionError):
             os.killpg(proc.pid, signal.SIGKILL)
@@ -94,4 +96,15 @@ async def run_git(
     if proc.returncode != 0:
         detail = stderr.decode('utf-8', errors='replace').strip() or f'exit status {proc.returncode}'
         raise GitLabError(f'git {" ".join(args[:2])} failed: {detail}')
-    return stdout.decode('utf-8', errors='replace')
+    return stdout
+
+
+async def run_git(
+    *args: str,
+    cwd: Path,
+    extra_env: Mapping[str, str] | None = None,
+    timeout: float = 120.0,
+) -> str:
+    """Run `git` with hooks/network off and return UTF-8 decoded stdout."""
+    raw = await run_git_bytes(*args, cwd=cwd, extra_env=extra_env, timeout=timeout)
+    return raw.decode('utf-8', errors='replace')

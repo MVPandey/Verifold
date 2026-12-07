@@ -7,7 +7,9 @@ import pytest
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import TextContent
+from pydantic import ValidationError
 
+from verifold.cli_watch import format_event_line
 from verifold.protocol import (
     PERSON,
     AgentJoined,
@@ -39,7 +41,6 @@ from verifold.server import (
     SteerRequest,
     build_status_snapshot,
     create_daemon_app,
-    format_event_line,
     format_status,
 )
 from verifold.society import fold, milestone_since
@@ -154,9 +155,16 @@ async def test_control_and_mcp_token_isolation_wait_milestones_and_steering(tmp_
                 assert closed.state == 'closed'
                 assert controller.stopped is True
 
-                # Error translation: invalid post reply_to returns HTTP 400 -> ServerError.
+                # Error translation: invalid post reply_to or closing already-closed lab returns HTTP 400 -> ServerError.
                 with pytest.raises(ServerError, match='Daemon refused request'):
                     await asyncio.to_thread(ctrl.say, SayRequest(text='Bad reply', reply_to='p-999'))
+                with pytest.raises(ServerError, match='Cannot close lab'):
+                    await asyncio.to_thread(ctrl.close, CloseRequest(mode='close'))
+
+    with pytest.raises(ValidationError, match='at least one'):
+        SteerRequest()
+    with pytest.raises(ValidationError, match='Cannot set both'):
+        SteerRequest(add_minutes=5, set_minutes=10)
 
     # Unreachable daemon raises ServerError cleanly.
     dead_ctrl = ControlClient(1, CONTROL_TOK)

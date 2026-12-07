@@ -95,6 +95,10 @@ class LabHub(TokenVerifier):
             raise ServerError('Seat bearer token must not be empty.')
         self._tokens[seat] = token
 
+    def revoke_seat_token(self, seat: SeatId) -> None:
+        """Revoke any active bearer token registered for `seat`."""
+        self._tokens.pop(seat, None)
+
     @override
     async def verify_token(self, token: str) -> AccessToken | None:
         """Verify `token` in constant time per registered seat."""

@@ -29,8 +29,8 @@ class ServerInfo(Record):
 
 
 def _reject_symlink(path: Path) -> None:
-    if path.is_symlink():
-        raise StoreError(f'Refusing to use symlinked server file {path}.')
+    if path.parent.is_symlink() or path.is_symlink():
+        raise StoreError(f'Refusing to use symlinked server path {path}.')
 
 
 def write_server_file(path: Path, info: ServerInfo) -> None:
@@ -57,13 +57,13 @@ def write_server_file(path: Path, info: ServerInfo) -> None:
 def remove_server_file(path: Path) -> None:
     """Remove `path` if present without raising when already absent."""
     with suppress(OSError):
-        if not path.is_symlink():
+        if not path.parent.is_symlink() and not path.is_symlink():
             path.unlink(missing_ok=True)
 
 
 def running_server(path: Path) -> ServerInfo | None:
     """Return `ServerInfo` when `path` names a live daemon process with matching `create_time`."""
-    if path.is_symlink() or not path.is_file():
+    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
         return None
     try:
         info = ServerInfo.model_validate_json(path.read_bytes())

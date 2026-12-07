@@ -36,8 +36,8 @@ class LabSettings(_ProjectSettings):
 
 
 def _read_bytes_safe(path: Path) -> bytes | None:
-    if path.is_symlink():
-        raise StoreError(f'Refusing to read symlinked settings file {path}.')
+    if path.parent.is_symlink() or path.is_symlink():
+        raise StoreError(f'Refusing to read symlinked settings path {path}.')
     if not path.is_file():
         return None
     try:
@@ -46,8 +46,14 @@ def _read_bytes_safe(path: Path) -> bytes | None:
         raise StoreError(f'Cannot read settings file {path}: {error}') from error
 
 
+def _clamp_limit[N: (int, float)](global_val: N | None, project_val: N | None) -> N | None:
+    if global_val is not None and project_val is not None:
+        return min(global_val, project_val)
+    return project_val if project_val is not None else global_val
+
+
 def load_settings(project_dir: Path, *, home_dir: Path | None = None) -> LabSettings:
-    """Load global settings from `home_dir` and overlay non-executable project settings."""
+    """Load global settings from `home_dir` and safely merge untrusted project settings."""
     resolved_home = home_dir if home_dir is not None else Path.home()
     global_path = resolved_home / '.verifold' / 'settings.json'
     project_path = project_dir / '.verifold' / 'settings.json'
@@ -66,7 +72,13 @@ def load_settings(project_dir: Path, *, home_dir: Path | None = None) -> LabSett
             raise StoreError(
                 f'Invalid project settings {project_path} (custom harnesses belong in ~/.verifold/settings.json): {error}'
             ) from error
-        updates = {field: getattr(overlay, field) for field in overlay.model_fields_set}
-        base = base.model_copy(update=updates)
+        base = LabSettings(
+            seats=base.seats if base.seats is not None else overlay.seats,
+            minutes=_clamp_limit(base.minutes, overlay.minutes),
+            budget_dollars=_clamp_limit(base.budget_dollars, overlay.budget_dollars),
+            budget_tokens=_clamp_limit(base.budget_tokens, overlay.budget_tokens),
+            lease_minutes=_clamp_limit(base.lease_minutes, overlay.lease_minutes),
+            harnesses=base.harnesses,
+        )
 
     return base

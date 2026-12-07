@@ -3,7 +3,7 @@
 from verifold.runner.acp_seat import AcpSeatSession, SeatLaunch, TurnOutcome, open_acp_seat
 from verifold.runner.artifacts import ApplyOptions, apply_artifact, diff_artifact, resolve_target_commit
 from verifold.runner.errors import GitLabError, RunnerError
-from verifold.runner.git_cmd import GIT_AUTHOR_ENV, run_git
+from verifold.runner.git_cmd import GIT_AUTHOR_ENV, run_git, run_git_bytes
 from verifold.runner.http_host import serve_localhost
 from verifold.runner.sandbox import seat_environment, wrap_sandbox_command
 from verifold.runner.seat_specs import SeatAssignment, default_seat_spec, parse_seat_assignments
@@ -31,6 +31,7 @@ __all__ = (
     'parse_seat_assignments',
     'resolve_target_commit',
     'run_git',
+    'run_git_bytes',
     'seat_environment',
     'serve_localhost',
     'wrap_sandbox_command',

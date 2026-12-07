@@ -70,7 +70,6 @@ def apply(board: Board, event: Event) -> Board:
                 model=event.model,
                 family=event.family,
                 starting_angle=event.starting_angle,
-                is_steward=event.is_steward,
             )
             seats = (
                 tuple(seat if item.id == seat.id else item for item in base.seats)

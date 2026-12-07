@@ -6,6 +6,7 @@ import psutil
 import pytest
 
 from verifold.store import (
+    RecordFile,
     ServerInfo,
     StoreError,
     load_settings,
@@ -103,6 +104,22 @@ def test_two_level_settings_merge_and_project_harness_restriction(tmp_path: Path
     assert merged.lease_minutes == 15
     assert 'custom-acp' in merged.harness_map()
 
+    # Untrusted project settings CANNOT raise or erase (`null`) global spend/time limits or override global seats!
+    (project_dir / '.verifold' / 'settings.json').write_text(
+        json.dumps(
+            {
+                'seats': 'codex:16',
+                'minutes': 999,
+                'budget_dollars': None,
+            }
+        ),
+        encoding='utf-8',
+    )
+    clamped = load_settings(project_dir, home_dir=home_dir)
+    assert clamped.seats == 'custom-acp:2'
+    assert clamped.minutes == 45
+    assert clamped.budget_dollars == pytest.approx(15.0)
+
     # Project settings defining executable `harnesses` is rejected!
     (project_dir / '.verifold' / 'settings.json').write_text(
         json.dumps(
@@ -122,3 +139,14 @@ def test_two_level_settings_merge_and_project_harness_restriction(tmp_path: Path
     )
     with pytest.raises(StoreError, match=r'custom harnesses belong in ~/\.verifold/settings\.json'):
         load_settings(project_dir, home_dir=home_dir)
+
+    # Symlinked `.verifold` directory is rejected across settings, server_file, and RecordFile!
+    sym_proj = tmp_path / 'sym_project'
+    sym_proj.mkdir()
+    outside = tmp_path / 'outside_lab'
+    outside.mkdir()
+    (sym_proj / '.verifold').symlink_to(outside, target_is_directory=True)
+    with pytest.raises(StoreError, match='symlinked'):
+        load_settings(sym_proj, home_dir=home_dir)
+    with pytest.raises(StoreError, match='symlinked'), RecordFile(sym_proj / '.verifold' / 'record.jsonl'):
+        pass

@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 import verifold.protocol as protocol_pkg
+import verifold.society as society_pkg
 from verifold.protocol import (
     EVENT_ADAPTER,
     PERSON,
@@ -46,7 +47,6 @@ START = datetime(2026, 12, 6, 20, 0, tzinfo=UTC)
             model='opus',
             family='anthropic',
             starting_angle='Low-rank kernel approximation',
-            is_steward=True,
         ),
         Posted(
             seq=3,
@@ -129,9 +129,8 @@ def test_event_validation_rejects_invalid_inputs(bad_event: dict[str, object]) -
         EVENT_ADAPTER.validate_python(bad_event)
 
 
-def test_protocol_package_performs_no_io_imports() -> None:
-    forbidden = (
-        'verifold.society',
+def test_domain_packages_perform_no_io_or_adapter_imports() -> None:
+    io_and_adapters = (
         'verifold.store',
         'verifold.server',
         'verifold.runner',
@@ -144,17 +143,22 @@ def test_protocol_package_performs_no_io_imports() -> None:
         'mcp',
         'os',
         'pathlib',
+        'psutil',
         'socket',
         'sqlite3',
         'subprocess',
         'uvicorn',
     )
-    protocol_dir = Path(protocol_pkg.__file__).parent
-    for py_file in protocol_dir.glob('*.py'):
-        tree = ast.parse(py_file.read_text(encoding='utf-8'))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    assert not alias.name.startswith(forbidden)
-            elif isinstance(node, ast.ImportFrom) and node.module is not None:
-                assert not node.module.startswith(forbidden)
+    checks = (
+        (Path(protocol_pkg.__file__).parent, ('verifold.society', *io_and_adapters)),
+        (Path(society_pkg.__file__).parent, io_and_adapters),
+    )
+    for pkg_dir, forbidden in checks:
+        for py_file in pkg_dir.glob('*.py'):
+            tree = ast.parse(py_file.read_text(encoding='utf-8'))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        assert not alias.name.startswith(forbidden)
+                elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                    assert not node.module.startswith(forbidden)

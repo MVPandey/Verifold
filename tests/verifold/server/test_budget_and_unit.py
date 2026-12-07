@@ -54,7 +54,7 @@ async def test_static_and_scale_token_budget_gates(tmp_path: Path) -> None:
 
     serialized_tools = json.dumps([tool.model_dump(exclude_none=True) for tool in tools])
     static_chars = len(INSTRUCTIONS) + len(serialized_tools)
-    assert static_chars <= 7_500
+    assert static_chars <= 5_000
 
     events: list[Event] = [
         LabOpened(
@@ -135,12 +135,13 @@ async def test_static_and_scale_token_budget_gates(tmp_path: Path) -> None:
     now = T0 + timedelta(seconds=seq + 10)
     brief_text = format_brief(scale_board, 'seat-1', now, since=0)
     assert len(brief_text) <= 4_000
-    assert static_chars + len(brief_text) <= 11_500
+    assert static_chars + len(brief_text) <= 9_000
     assert ';' not in brief_text
     assert '(+920 chars, call notes())' in brief_text
 
     delta_brief = format_brief(scale_board, 'seat-1', now, since=10)
     assert 'Recent posts (newest 8,' in delta_brief
+    assert static_chars + len(delta_brief) <= 9_800
 
 
 async def test_hub_disk_failure_cancellation_shield_and_clock_clamping(
@@ -200,6 +201,10 @@ async def test_hub_token_and_boundary_validation_errors(tmp_path: Path) -> None:
 
         hub = LabHub(record, tokens={'claude-1': 'valid-secret'})
         assert await hub.verify_token('') is None
+        assert await hub.verify_token('valid-secret') is not None
+        hub.revoke_seat_token('claude-1')
+        assert await hub.verify_token('valid-secret') is None
+        hub.set_seat_token('claude-1', 'valid-secret')
 
         await hub.commit(lambda _b, seq, at: LabOpened(seq=seq, at=at, question='Validation checks'))
         await hub.commit(

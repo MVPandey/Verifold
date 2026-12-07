@@ -9,7 +9,7 @@ from typing import Final
 
 from verifold.protocol.ids import CommitId
 from verifold.runner.errors import GitLabError
-from verifold.runner.git_cmd import run_git
+from verifold.runner.git_cmd import run_git, run_git_bytes
 from verifold.runner.workspace import START_REF, GitWorkspace
 from verifold.society import Board, is_standing, standings
 
@@ -21,6 +21,7 @@ __all__ = (
 )
 
 _POST_ID_RE = re.compile(r'^p-[1-9][0-9]*$')
+_SAFE_SEAT_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,62}$')
 _PORCELAIN_HEADER: Final = 3
 
 
@@ -56,9 +57,17 @@ async def resolve_target_commit(
                 )
         return entry.post.commit
 
-    seat_wt = workspace.lab_dir / 'seats' / target
-    if (seat_wt / '.git').exists():
-        return (await run_git('rev-parse', 'HEAD', cwd=seat_wt)).strip()
+    if _SAFE_SEAT_RE.match(target) and target != 'person':
+        try:
+            return (
+                await run_git(
+                    'rev-parse', '--verify', f'refs/heads/verifold/{target}^{{commit}}', cwd=workspace.repo_dir
+                )
+            ).strip()
+        except GitLabError:
+            seat_wt = workspace.lab_dir / 'seats' / target
+            if board.seat(target) is not None and (seat_wt / '.git').exists():
+                return (await run_git('rev-parse', 'HEAD', cwd=seat_wt)).strip()
 
     try:
         return (await run_git('rev-parse', '--verify', f'{target}^{{commit}}', cwd=workspace.repo_dir)).strip()
@@ -89,11 +98,51 @@ async def diff_artifact(
     return await run_git('diff', *flags, base, commit, *tail, cwd=workspace.repo_dir)
 
 
-async def _ensure_clean_paths(project_dir: Path, affected: Sequence[str]) -> None:
+def _parse_porcelain_z(status_out: str) -> list[str]:
+    tokens = status_out.split('\x00')
+    dirty: list[str] = []
+    idx = 0
+    while idx < len(tokens):
+        entry = tokens[idx]
+        idx += 1
+        if len(entry) <= _PORCELAIN_HEADER:
+            continue
+        dirty.append(entry[_PORCELAIN_HEADER:])
+        if entry[0] in {'R', 'C'} or entry[1] in {'R', 'C'}:
+            if idx < len(tokens) and tokens[idx]:
+                dirty.append(tokens[idx])
+            idx += 1
+    return dirty
+
+
+async def _ensure_clean_paths(workspace: GitWorkspace, base: str, affected: Sequence[str]) -> None:
     if not affected:
         return
-    status_out = await run_git('status', '--porcelain=v1', '-z', '--', *affected, cwd=project_dir)
-    dirty = [entry[_PORCELAIN_HEADER:] for entry in status_out.split('\x00') if len(entry) > _PORCELAIN_HEADER]
+    if workspace.is_git_project:
+        status_out = await run_git('status', '--porcelain=v1', '-z', '--', *affected, cwd=workspace.work_root)
+        dirty = _parse_porcelain_z(status_out)
+    else:
+        with tempfile.TemporaryDirectory(prefix='verifold-clean-') as tmp:
+            env = {
+                'GIT_INDEX_FILE': str(Path(tmp) / 'index'),
+                'GIT_DIR': str(workspace.repo_dir),
+                'GIT_WORK_TREE': str(workspace.work_root),
+            }
+            await run_git('read-tree', base, cwd=workspace.work_root, extra_env=env)
+            changed = await run_git(
+                'diff', '--name-only', '-z', '--', *affected, cwd=workspace.work_root, extra_env=env
+            )
+            untracked = await run_git(
+                'ls-files',
+                '--others',
+                '--exclude-standard',
+                '-z',
+                '--',
+                *affected,
+                cwd=workspace.work_root,
+                extra_env=env,
+            )
+            dirty = [p for p in (*changed.split('\x00'), *untracked.split('\x00')) if p]
     if dirty:
         joined = ', '.join(dirty[:8])
         raise GitLabError(f'Refusing to overwrite local changes in: {joined}. Commit or stash them first.')
@@ -105,7 +154,7 @@ async def apply_artifact(
     target: str,
     options: ApplyOptions | None = None,
 ) -> str:
-    """Safely land `target` onto a new `--branch` or into `workspace.project_dir`."""
+    """Safely land `target` onto a new `--branch` or into `workspace.work_root`."""
     opts = options or ApplyOptions()
     commit = await resolve_target_commit(workspace, board, target, require_standing=not opts.allow_disputed)
 
@@ -122,17 +171,15 @@ async def apply_artifact(
     if not affected:
         return f'No file changes between {base[:12]} and {commit[:12]}.'
 
-    if workspace.is_git_project:
-        await _ensure_clean_paths(workspace.project_dir, affected)
-
-    patch_text = await run_git('diff', '--binary', '--full-index', base, commit, *tail, cwd=workspace.repo_dir)
-    with tempfile.NamedTemporaryFile('w', suffix='.patch', encoding='utf-8', delete=True) as patch_file:
-        patch_file.write(patch_text)
-        patch_file.flush()
-        patch_arg = patch_file.name
-        await run_git('apply', '--check', patch_arg, cwd=workspace.project_dir)
-        if opts.check_only:
-            return f'Check passed for {len(affected)} file(s) from {commit[:12]}.'
-        await run_git('apply', patch_arg, cwd=workspace.project_dir)
-
+    await _ensure_clean_paths(workspace, base, affected)
+    patch_bytes = await run_git_bytes('diff', '--binary', '--full-index', base, commit, *tail, cwd=workspace.repo_dir)
+    apply_env = (
+        None
+        if workspace.is_git_project
+        else {'GIT_DIR': str(workspace.repo_dir), 'GIT_WORK_TREE': str(workspace.work_root)}
+    )
+    await run_git_bytes('apply', '--check', '-', cwd=workspace.work_root, extra_env=apply_env, stdin_bytes=patch_bytes)
+    if opts.check_only:
+        return f'Check passed for {len(affected)} file(s) from {commit[:12]}.'
+    await run_git_bytes('apply', '-', cwd=workspace.work_root, extra_env=apply_env, stdin_bytes=patch_bytes)
     return f'Applied {len(affected)} file(s) from {commit[:12]}: {", ".join(affected[:6])}.'

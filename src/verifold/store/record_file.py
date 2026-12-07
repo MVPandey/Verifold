@@ -1,5 +1,6 @@
 """Single-writer JSONL event store and lock-free reader."""
 
+import asyncio
 import fcntl
 import os
 from contextlib import suppress
@@ -34,6 +35,8 @@ def _parse_complete_lines(path: Path, raw: bytes) -> tuple[Event, ...]:
 
 def read_events(path: Path) -> tuple[Event, ...]:
     """Read all complete events from `path` without taking a lock or mutating the file."""
+    if path.parent.is_symlink() or path.is_symlink():
+        raise StoreError(f'Refusing to read symlinked record path {path}.')
     try:
         raw = path.read_bytes()
     except OSError as error:
@@ -51,6 +54,8 @@ class RecordFile:
 
     def __enter__(self) -> Self:
         """Open and lock the record file, truncating any torn trailing line left by a crash."""
+        if self.path.parent.is_symlink() or self.path.is_symlink():
+            raise StoreError(f'Refusing to open symlinked record path {self.path}.')
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             file = self.path.open('a+b', buffering=0)
@@ -88,6 +93,19 @@ class RecordFile:
         if self._file is not None:
             self._file.close()
             self._file = None
+
+    async def __aenter__(self) -> Self:
+        """Open and lock `self.path` on a worker thread."""
+        return await asyncio.to_thread(self.__enter__)
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Close `self.path` and release its lock on a worker thread."""
+        await asyncio.to_thread(self.__exit__, exc_type, exc_value, traceback)
 
     def read(self) -> tuple[Event, ...]:
         """Validate and return all committed events currently stored in the open file."""

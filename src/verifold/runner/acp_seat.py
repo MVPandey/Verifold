@@ -33,7 +33,7 @@ class SeatLaunch:
     seat: SeatId
     harness: HarnessSpec
     worktree: Path
-    repo_dir: Path
+    common_dir: Path
     mcp_url: str
     bearer_token: str
     sandbox: bool = False
@@ -66,13 +66,13 @@ class AcpSeatSession:
             async with asyncio.timeout(timeout):
                 response = await self._conn.prompt(session_id=self.session_id, prompt=[acp.text_block(prompt_text)])
         except TimeoutError:
-            with suppress(Exception):
+            with suppress(acp.RequestError, OSError, TimeoutError):
                 async with asyncio.timeout(2.0):
                     await self._conn.cancel(session_id=self.session_id)
             delta_cost = max(0.0, self._client.latest_cost - cost_before)
             return TurnOutcome(tokens=0, cost_dollars=delta_cost, stop_reason='turn_timeout')
         except asyncio.CancelledError:
-            with suppress(Exception):
+            with suppress(acp.RequestError, OSError, TimeoutError):
                 async with asyncio.timeout(1.0):
                     await self._conn.cancel(session_id=self.session_id)
             raise
@@ -88,7 +88,7 @@ async def open_acp_seat(launch: SeatLaunch) -> AsyncGenerator[AcpSeatSession]:
     cmd = wrap_sandbox_command(
         launch.harness.command,
         worktree=launch.worktree,
-        repo_dir=launch.repo_dir,
+        common_dir=launch.common_dir,
         enabled=launch.sandbox,
     )
     client = SeatAcpClient(allow_permissions=launch.allow_permissions)
@@ -102,31 +102,38 @@ async def open_acp_seat(launch: SeatLaunch) -> AsyncGenerator[AcpSeatSession]:
             transport_kwargs={'shutdown_timeout': 1.0},
             use_unstable_protocol=True,
         ) as (conn, _proc):
-            async with asyncio.timeout(launch.startup_timeout):
-                await conn.initialize(
-                    protocol_version=acp.PROTOCOL_VERSION,
-                    client_capabilities=schema.ClientCapabilities(
-                        fs=schema.FileSystemCapabilities(read_text_file=False, write_text_file=False),
-                        terminal=False,
-                    ),
-                    client_info=schema.Implementation(name='verifold', version=version(DISTRIBUTION)),
-                )
-                opened = await conn.new_session(
-                    cwd=str(launch.worktree),
-                    mcp_servers=[
-                        schema.HttpMcpServer(
-                            type='http',
-                            name='verifold',
-                            url=launch.mcp_url,
-                            headers=[schema.HttpHeader(name='Authorization', value=f'Bearer {launch.bearer_token}')],
-                        )
-                    ],
-                )
-                auto_mode = launch.harness.auto_mode
-                if auto_mode and opened.modes is not None:
-                    available = {mode.id for mode in opened.modes.available_modes}
-                    if auto_mode in available and opened.modes.current_mode_id != auto_mode:
-                        await conn.set_session_mode(session_id=opened.session_id, mode_id=auto_mode)
+            try:
+                async with asyncio.timeout(launch.startup_timeout):
+                    await conn.initialize(
+                        protocol_version=acp.PROTOCOL_VERSION,
+                        client_capabilities=schema.ClientCapabilities(
+                            fs=schema.FileSystemCapabilities(read_text_file=False, write_text_file=False),
+                            terminal=False,
+                        ),
+                        client_info=schema.Implementation(name='verifold', version=version(DISTRIBUTION)),
+                    )
+                    opened = await conn.new_session(
+                        cwd=str(launch.worktree),
+                        mcp_servers=[
+                            schema.HttpMcpServer(
+                                type='http',
+                                name='verifold',
+                                url=launch.mcp_url,
+                                headers=[
+                                    schema.HttpHeader(name='Authorization', value=f'Bearer {launch.bearer_token}')
+                                ],
+                            )
+                        ],
+                    )
+                    auto_mode = launch.harness.auto_mode
+                    if auto_mode and opened.modes is not None:
+                        available = {mode.id for mode in opened.modes.available_modes}
+                        if auto_mode in available and opened.modes.current_mode_id != auto_mode:
+                            await conn.set_session_mode(session_id=opened.session_id, mode_id=auto_mode)
+            except TimeoutError as error:
+                raise RunnerError(
+                    f'Timed out starting harness {launch.harness.name} for {launch.seat} after {launch.startup_timeout:g}s.'
+                ) from error
             yield AcpSeatSession(conn, opened.session_id, client)
     except OSError as error:
         raise RunnerError(f'Failed to start harness {launch.harness.name} for {launch.seat}: {error}') from error

@@ -11,8 +11,10 @@ from verifold.runner import (
     diff_artifact,
     resolve_target_commit,
     run_git,
+    wrap_sandbox_command,
 )
 from verifold.server import LabHub, PostDraft
+from verifold.society import Board
 from verifold.store import RecordFile
 
 
@@ -127,3 +129,67 @@ async def test_multi_commit_diff_and_safe_apply_guards(tmp_path: Path) -> None:
     assert (project / 'src' / 'part2.py').read_text(encoding='utf-8') == 'PART2 = 20\n'
     assert (project / 'src' / 'core.py').read_text(encoding='utf-8') == 'BASE = 2\nTOTAL = 30\n'
     assert (project / 'NOTES.md').read_text(encoding='utf-8') == 'Unrelated local scratch note\n'
+
+    # 5. Removed seat worktree still resolves via refs/heads/verifold/claude-1, while `../..` traversal is rejected!
+    await ws.remove_seat_worktree('claude-1')
+    assert await resolve_target_commit(ws, board, 'claude-1') == c3_sha
+    with pytest.raises(GitLabError, match='Cannot resolve target'):
+        await resolve_target_commit(ws, board, '../..')
+
+
+async def test_subdirectory_linked_worktree_plain_folder_dirty_and_rename_guards(tmp_path: Path) -> None:
+    # 1. Subdirectory of a Git repo + linked worktree sandbox common_dir & hooks/config protection.
+    repo = tmp_path / 'mono'
+    sub = repo / 'packages' / 'app'
+    sub.mkdir(parents=True)
+    await run_git('init', '-b', 'main', cwd=repo)
+    (sub / 'mod.py').write_text('V = 1\n', encoding='utf-8')
+    await run_git('add', 'packages/app/mod.py', cwd=repo)
+    await run_git('commit', '-m', 'Init mono', cwd=repo)
+
+    sub_ws = await GitWorkspace.open_or_init(sub)
+    assert sub_ws.work_root == repo.resolve()
+    seat_wt = await sub_ws.ensure_seat_worktree('claude-1')
+    (seat_wt / 'packages' / 'app' / 'mod.py').write_text('V = 99\n', encoding='utf-8')
+    await run_git('add', 'packages/app/mod.py', cwd=seat_wt)
+    await run_git('commit', '-m', 'Update mod in sub', cwd=seat_wt)
+
+    # Linked worktree has `.git` as a file; wrap_sandbox_command uses common_dir and denies hooks + config!
+    linked = tmp_path / 'linked_wt'
+    await run_git('worktree', 'add', '-b', 'linked-br', str(linked), 'main', cwd=repo)
+    linked_ws = await GitWorkspace.open_or_init(linked)
+    assert linked_ws.common_dir == (repo / '.git').resolve()
+    sb_cmd = wrap_sandbox_command(('echo', 'ok'), worktree=seat_wt, common_dir=linked_ws.common_dir, enabled=True)
+    if sb_cmd[0] == 'sandbox-exec':
+        assert str(linked_ws.common_dir / 'hooks') in sb_cmd[2]
+        assert str(linked_ws.common_dir / 'config') in sb_cmd[2]
+
+    # Dirty rename (`git mv`) in subdirectory blocks apply_artifact cleanly; clean apply from subdir succeeds!
+    await run_git('mv', 'packages/app/mod.py', 'packages/app/renamed.py', cwd=repo)
+    with pytest.raises(GitLabError, match=r'Refusing to overwrite local changes in: .*mod\.py'):
+        await apply_artifact(sub_ws, Board(), 'claude-1')
+    await run_git('mv', 'packages/app/renamed.py', 'packages/app/mod.py', cwd=repo)
+
+    applied = await apply_artifact(sub_ws, Board(), 'claude-1')
+    assert 'Applied 1 file(s)' in applied
+    assert (sub / 'mod.py').read_text(encoding='utf-8') == 'V = 99\n'
+
+    # 2. Plain non-Git folder detects user edits made after `start` and refuses overwrite!
+    plain = tmp_path / 'plain_dir'
+    plain.mkdir()
+    (plain / 'data.txt').write_text('v1\n', encoding='utf-8')
+    plain_ws = await GitWorkspace.open_or_init(plain)
+    p_wt = await plain_ws.ensure_seat_worktree('codex-1')
+    (p_wt / 'data.txt').write_text('agent_v2\n', encoding='utf-8')
+    (p_wt / 'added.txt').write_text('agent_new\n', encoding='utf-8')
+    await run_git('add', 'data.txt', 'added.txt', cwd=p_wt)
+    await run_git('commit', '-m', 'Agent update', cwd=p_wt)
+
+    (plain / 'added.txt').write_text('user_conflicting_file\n', encoding='utf-8')
+    with pytest.raises(GitLabError, match=r'Refusing to overwrite local changes in: added\.txt'):
+        await apply_artifact(plain_ws, Board(), 'codex-1')
+
+    (plain / 'added.txt').unlink()
+    await apply_artifact(plain_ws, Board(), 'codex-1')
+    assert (plain / 'data.txt').read_text(encoding='utf-8') == 'agent_v2\n'
+    assert (plain / 'added.txt').read_text(encoding='utf-8') == 'agent_new\n'

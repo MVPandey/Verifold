@@ -1,6 +1,7 @@
 """Pure budget stop conditions and event-driven doorbell wakeup prompts."""
 
 from datetime import datetime
+from typing import Final
 
 from verifold.protocol.ids import SeatId
 from verifold.society.board import Board
@@ -9,6 +10,8 @@ __all__ = (
     'budget_stop_reason',
     'wakeup_prompt',
 )
+
+_MAX_QUESTION_PREVIEW: Final = 400
 
 
 def budget_stop_reason(board: Board, now: datetime) -> str | None:
@@ -33,9 +36,13 @@ def wakeup_prompt(board: Board, seat_id: SeatId, last_seen_seq: int) -> str | No
         return None
 
     if last_seen_seq == 0:
+        compact_q = ' '.join(board.question.split())
+        question_head = (
+            compact_q if len(compact_q) <= _MAX_QUESTION_PREVIEW else compact_q[: _MAX_QUESTION_PREVIEW - 3] + '...'
+        )
         angle = f'Starting angle: {seat.starting_angle}\n' if seat.starting_angle else ''
         return (
-            f'Lab question: {board.question}\n'
+            f'Lab question: {question_head}\n'
             f'{angle}'
             'Call `brief(since=0)` on the `verifold` MCP server, explore your angle in this Git worktree, '
             'commit working artifacts, and post concise plans, results, or ruled-out dead ends.'

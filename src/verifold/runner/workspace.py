@@ -24,8 +24,7 @@ PIN_REF_PREFIX: Final = 'refs/verifold/pins'
 def _ensure_exclude_line(exclude_file: Path, pattern: str) -> None:
     exclude_file.parent.mkdir(parents=True, exist_ok=True)
     existing = exclude_file.read_text(encoding='utf-8') if exclude_file.exists() else ''
-    lines = existing.splitlines()
-    if pattern in lines:
+    if pattern in existing.splitlines():
         return
     prefix = '' if not existing or existing.endswith('\n') else '\n'
     with exclude_file.open('a', encoding='utf-8') as handle:
@@ -47,15 +46,12 @@ async def _snapshot_tree(
     parent_commit: str | None,
 ) -> CommitId:
     with tempfile.TemporaryDirectory(prefix='verifold-index-') as tmp:
-        index_path = str(Path(tmp) / 'index')
-        env: dict[str, str] = {'GIT_INDEX_FILE': index_path}
+        env: dict[str, str] = {'GIT_INDEX_FILE': str(Path(tmp) / 'index')}
         if git_dir is not None:
             env['GIT_DIR'] = str(git_dir)
             env['GIT_WORK_TREE'] = str(work_tree)
-
         if parent_commit is not None:
             await run_git('read-tree', parent_commit, cwd=work_tree, extra_env=env)
-
         await run_git('add', '-A', '--', '.', cwd=work_tree, extra_env=env)
         tree_sha = (await run_git('write-tree', cwd=work_tree, extra_env=env)).strip()
         parents = ('-p', parent_commit) if parent_commit is not None else ()
@@ -79,14 +75,23 @@ class GitWorkspace:
     project_dir: Path
     lab_dir: Path
     repo_dir: Path
+    common_dir: Path
     start_commit: CommitId
     is_git_project: bool
+
+    @property
+    def work_root(self) -> Path:
+        """Return the root working directory corresponding to trees in `repo_dir`."""
+        return self.repo_dir if self.is_git_project else self.project_dir
 
     @classmethod
     async def open_or_init(cls, project_dir: Path, lab_dir: Path | None = None) -> 'GitWorkspace':
         """Create or reopen the lab workspace without modifying the user's index or HEAD."""
         resolved_project = project_dir.resolve()
-        resolved_lab = (lab_dir if lab_dir is not None else resolved_project / '.verifold').resolve()
+        raw_lab = lab_dir if lab_dir is not None else resolved_project / '.verifold'
+        if raw_lab.is_symlink():
+            raise GitLabError(f'Refusing to use symlinked lab directory {raw_lab}.')
+        resolved_lab = raw_lab.resolve()
         resolved_lab.mkdir(parents=True, exist_ok=True)
 
         try:
@@ -101,7 +106,6 @@ class GitWorkspace:
             is_git = False
 
         rel_lab = resolved_lab.relative_to(git_root).as_posix() if resolved_lab.is_relative_to(git_root) else ''
-
         if not is_git and not (common_dir / 'HEAD').exists():
             await run_git('init', '--bare', str(common_dir), cwd=resolved_lab)
         if rel_lab:
@@ -124,6 +128,7 @@ class GitWorkspace:
             project_dir=resolved_project,
             lab_dir=resolved_lab,
             repo_dir=repo_dir,
+            common_dir=common_dir,
             start_commit=start_sha,
             is_git_project=is_git,
         )
@@ -136,19 +141,12 @@ class GitWorkspace:
         seat_dir.parent.mkdir(parents=True, exist_ok=True)
         await run_git('worktree', 'prune', cwd=self.repo_dir)
         await run_git(
-            'worktree',
-            'add',
-            '--force',
-            '-B',
-            f'verifold/{seat}',
-            str(seat_dir),
-            START_REF,
-            cwd=self.repo_dir,
+            'worktree', 'add', '--force', '-B', f'verifold/{seat}', str(seat_dir), START_REF, cwd=self.repo_dir
         )
         return seat_dir
 
     async def remove_seat_worktree(self, seat: SeatId) -> None:
-        """Remove `seat`'s worktree checkout while keeping its commits in the shared object store."""
+        """Remove `seat`'s worktree checkout while keeping its branch and commits in `repo_dir`."""
         seat_dir = self.lab_dir / 'seats' / seat
         if not seat_dir.exists():
             return

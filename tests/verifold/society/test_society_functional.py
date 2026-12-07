@@ -67,7 +67,6 @@ def test_four_seat_two_family_collaborative_society_lifecycle() -> None:
             model='opus',
             family='anthropic',
             starting_angle='Cache-line padded head/tail pointers',
-            is_steward=True,
         ),
         AgentJoined(
             seq=3,

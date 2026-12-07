@@ -1,4 +1,4 @@
-"""Clean seat environment variables and optional OS write-confinement wrapper."""
+"""Clean seat environment variables and OS write-confinement wrapper."""
 
 import os
 import shutil
@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Final
 
 from verifold.protocol.ids import SeatId
+from verifold.runner.errors import RunnerError
 
 __all__ = (
     'seat_environment',
@@ -42,7 +43,7 @@ _PASSTHROUGH_KEYS: Final = (
 
 def seat_environment(seat: SeatId) -> dict[str, str]:
     """Build the environment passed to one ACP harness subprocess."""
-    env = {key: val for key, val in os.environ.items() if key in _PASSTHROUGH_KEYS or key.startswith('FAKE_ACP_')}
+    env = {key: val for key, val in os.environ.items() if key in _PASSTHROUGH_KEYS}
     env.update(
         {
             'GIT_TERMINAL_PROMPT': '0',
@@ -64,29 +65,35 @@ def wrap_sandbox_command(
     command: Sequence[str],
     *,
     worktree: Path,
-    repo_dir: Path,
+    common_dir: Path,
     enabled: bool = False,
 ) -> tuple[str, ...]:
-    """Wrap `command` in an OS write-confinement sandbox when `enabled=True` and supported."""
+    """Wrap `command` in an OS write-confinement sandbox when `enabled=True`."""
     if not enabled:
         return tuple(command)
 
     if sys.platform == 'darwin' and shutil.which('sandbox-exec') is not None:
-        git_meta = repo_dir / '.git' if (repo_dir / '.git').is_dir() else repo_dir
+        home = Path.home()
         writable = [
             worktree,
-            git_meta,
+            common_dir,
             Path(tempfile.gettempdir()),
             Path('/private/tmp'),
-            Path.home() / '.verifold',
-            Path.home() / '.claude',
-            Path.home() / '.codex',
-            Path.home() / '.gemini',
-            Path.home() / '.npm',
-            Path.home() / '.cache',
+            home / '.verifold',
+            home / '.claude',
+            home / '.codex',
+            home / '.gemini',
+            home / '.npm',
+            home / '.cache',
         ]
         subpaths = ' '.join(f'(subpath "{_seatbelt_escape(item)}")' for item in writable)
-        profile = f'(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") {subpaths})'
+        hooks_path = _seatbelt_escape(common_dir / 'hooks')
+        config_path = _seatbelt_escape(common_dir / 'config')
+        profile = (
+            f'(version 1)(allow default)(deny file-write*)'
+            f'(allow file-write* (literal "/dev/null") {subpaths})'
+            f'(deny file-write* (subpath "{hooks_path}") (literal "{config_path}"))'
+        )
         return ('sandbox-exec', '-p', profile, *command)
 
-    return tuple(command)
+    raise RunnerError(f'OS write sandbox is not available on {sys.platform}. Omit --sandbox or run inside a container.')

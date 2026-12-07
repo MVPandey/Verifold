@@ -1,24 +1,10 @@
-"""Human-scannable and JSON-serializable formatters for CLI `status` and `watch`."""
+"""Human-scannable and JSON-serializable formatters for CLI `status`."""
 
 from datetime import datetime
-from typing import assert_never
 
-from verifold.protocol.events import (
-    AgentJoined,
-    AgentLeft,
-    Event,
-    LabClosed,
-    LabOpened,
-    LabUpdated,
-    MapUpdated,
-    NotesUpdated,
-    Posted,
-    TaskClaimed,
-    TurnEnded,
-    TurnStarted,
-)
 from verifold.protocol.ids import PostId
-from verifold.protocol.posts import Check, Record, Result
+from verifold.protocol.posts import Record, Result
+from verifold.server.views import clip
 from verifold.society import (
     Board,
     LabState,
@@ -36,14 +22,8 @@ from verifold.society import (
 __all__ = (
     'StatusSnapshot',
     'build_status_snapshot',
-    'format_event_line',
     'format_status',
 )
-
-
-def _short(text: str, limit: int = 72) -> str:
-    compact = ' '.join(text.split())
-    return compact if len(compact) <= limit else compact[: limit - 3] + '...'
 
 
 class StatusSnapshot(Record):
@@ -122,13 +102,13 @@ def _append_findings_and_tasks(
         lines.extend(
             f'  [{p.entry.post.id}] proposal by {p.entry.post.author} ({p.standing})'
             + (f' commit={p.entry.post.commit[:12]}' if p.entry.post.commit else '')
-            + f': {_short(p.entry.post.text, 56)}'
+            + f': {clip(p.entry.post.text, 56)}'
             for p in props[:4]
         )
         lines.extend(
             f'  [{r.post.id}] result by {r.post.author} ({resolved[r.post.id]})'
             + (f' commit={r.post.commit[:12]}' if r.post.commit else '')
-            + f': {_short(r.post.text, 56)}'
+            + f': {clip(r.post.text, 56)}'
             for r in standing_res[:4]
         )
 
@@ -137,7 +117,7 @@ def _append_findings_and_tasks(
         lines.extend(
             f'  [{o.entry.post.id}] ({o.status}'
             + (f' by {o.by}' if o.by else '')
-            + f') {o.entry.post.author}: {_short(o.entry.post.text, 56)}'
+            + f') {o.entry.post.author}: {clip(o.entry.post.text, 56)}'
             for o in obs[-4:]
         )
 
@@ -147,7 +127,7 @@ def _append_findings_and_tasks(
         lines.extend(
             f'  [{t.entry.post.id}] {t.entry.post.thread} '
             + (f'(claimed by {t.holder})' if t.status == 'claimed' else '(open)')
-            + f': {_short(t.entry.post.text, 56)}'
+            + f': {clip(t.entry.post.text, 56)}'
             for t in active_tasks[:4]
         )
         if board.sections:
@@ -178,12 +158,12 @@ def format_status(
 
     lines = [
         f'Lab: {board.state} | {daemon} | seq={board.seq}{mins_left} | {spend} ({tokens}){woke}',
-        f'Question: {_short(board.question, 100)}',
+        f'Question: {clip(board.question, 100)}',
     ]
     if asks := unanswered_asks(board):
         lines.append(f'Needs you ({len(asks)} unanswered ask):')
         lines.extend(
-            f'  [{a.post.id}] {a.post.thread} {a.post.author}: {_short(a.post.text, 64)} -> verifold say "..." --to {a.post.id}'
+            f'  [{a.post.id}] {a.post.thread} {a.post.author}: {clip(a.post.text, 64)} -> verifold say "..." --to {a.post.id}'
             for a in asks[:3]
         )
     if fronts := active_fronts(board, resolved):
@@ -192,7 +172,7 @@ def format_status(
             seat_obj = board.seat(front.seat)
             busy = ' *running*' if seat_obj is not None and seat_obj.in_turn else ''
             tag = f'[{front.plan_id}] ' if front.plan_id else ''
-            lines.append(f'  {front.seat} ({front.family}){busy}: {tag}{_short(front.headline, 64)}')
+            lines.append(f'  {front.seat} ({front.family}){busy}: {tag}{clip(front.headline, 64)}')
 
     _append_findings_and_tasks(lines, board, now, resolved)
     health = swarm_health(board, now)
@@ -201,39 +181,3 @@ def format_status(
         f'{health.cross_seat_builds} cross-seat builds | {health.open_tasks} open tasks'
     )
     return '\n'.join(lines)
-
-
-def format_event_line(event: Event) -> str:
-    """Format one committed event as a single-line `verifold watch` entry."""
-    prefix = f'[{event.at.strftime("%H:%M:%S")} #{event.seq}]'
-    match event:
-        case LabOpened():
-            detail = f'opened     {_short(event.question, 76)}'
-        case LabClosed():
-            prop = f' proposal={event.proposal}' if event.proposal else ''
-            detail = f'closed     by {event.by}{prop} {_short(event.summary, 56)}'.rstrip()
-        case LabUpdated():
-            detail = f'limits     updated by {event.by}'
-        case AgentJoined():
-            detail = f'joined     {event.agent} ({event.harness}/{event.model}, {event.family})'
-        case AgentLeft():
-            detail = f'left       {event.agent} {_short(event.reason, 56)}'.rstrip()
-        case Posted():
-            post = event.post
-            sha = f' commit={post.commit[:12]}' if post.commit else ''
-            extra = f' ({post.method}={post.outcome})' if isinstance(post, Check) else ''
-            detail = f'{post.kind:<10} {post.author} [{post.id} in {post.thread}]{extra}{sha}: {_short(post.text, 60)}'
-        case TaskClaimed():
-            verb = 'released' if event.released else 'claimed'
-            detail = f'claim      {event.agent} {verb} [{event.task}]'
-        case MapUpdated():
-            detail = f'map        {event.author} updated {event.section}@r{event.rev}'
-        case NotesUpdated():
-            detail = f'notes      {event.agent} saved notes ({len(event.content)} chars)'
-        case TurnStarted():
-            detail = f'turn+      {event.agent} started turn'
-        case TurnEnded():
-            detail = f'turn-      {event.agent} ended ({event.tokens} tok, ${event.cost_dollars:.2f})'
-        case _:
-            assert_never(event)
-    return f'{prefix} {detail}'

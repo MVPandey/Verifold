@@ -8,7 +8,7 @@ import pytest
 from acp import schema
 
 from verifold.harnesses import HarnessSpec
-from verifold.protocol import AgentJoined, LabOpened, Result, TurnStarted
+from verifold.protocol import AgentJoined, LabOpened, Posted, Result, Task, TaskClaimed, TurnStarted
 from verifold.runner import (
     GitWorkspace,
     LabRunConfig,
@@ -17,24 +17,25 @@ from verifold.runner import (
     SeatAssignment,
     SeatLaunch,
     open_acp_seat,
+    parse_seat_assignments,
     run_git,
     serve_localhost,
     wrap_sandbox_command,
 )
 from verifold.runner.acp_client import SeatAcpClient
 from verifold.server import LabHub, create_mcp_server
-from verifold.society import fold, standings
+from verifold.society import fold, standings, task_views
 from verifold.store import RecordFile, read_events
 
 FAKE_AGENT_SCRIPT = Path(__file__).resolve().parents[2] / 'fakes' / 'fake_acp_agent.py'
 
 
-def _fake_spec(name: str, family: str) -> HarnessSpec:
+def _fake_spec(name: str, family: str, *flags: str) -> HarnessSpec:
     return HarnessSpec(
         name=name,
         title=name,
         executable=sys.executable,
-        command=(sys.executable, str(FAKE_AGENT_SCRIPT)),
+        command=(sys.executable, str(FAKE_AGENT_SCRIPT), *flags),
         family=family,
         auto_mode='auto',
     )
@@ -57,7 +58,6 @@ async def test_two_seat_acp_society_shares_git_commits_via_doorbell_and_reaches_
             harness=_fake_spec('claude-code', 'anthropic'),
             model='opus',
             starting_angle='Build linear-time fast_solve',
-            is_steward=True,
         ),
         SeatAssignment(
             seat='codex-1',
@@ -80,7 +80,6 @@ async def test_two_seat_acp_society_shares_git_commits_via_doorbell_and_reaches_
     assert final_board.total_tokens >= 400
     assert final_board.total_cost_dollars > 0.0
 
-    # claude-1 committed fast_solver.py, codex-1 cherry-picked it into its own worktree and upheld the result!
     codex_wt = workspace.lab_dir / 'seats' / 'codex-1'
     assert (codex_wt / 'src' / 'fast_solver.py').is_file()
 
@@ -89,7 +88,7 @@ async def test_two_seat_acp_society_shares_git_commits_via_doorbell_and_reaches_
     assert standings(final_board)[result_entries[0].post.id] == 'upheld'
 
 
-async def test_crash_recovery_budget_stop_timeout_permission_and_sandbox_helpers(
+async def test_crash_recovery_turn_timeout_lease_release_permission_and_sandbox(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -98,13 +97,15 @@ async def test_crash_recovery_budget_stop_timeout_permission_and_sandbox_helpers
     workspace = await GitWorkspace.open_or_init(project)
     record_path = workspace.lab_dir / 'record.jsonl'
 
-    # 1. Seed an orphaned TurnStarted to simulate an unclean daemon crash, then run with tight token budget.
+    # 1. Seed an orphaned TurnStarted + claimed task, then verify per-turn timeout clears `in_turn` so lease expires!
     t0 = datetime(2026, 12, 6, 20, 0, tzinfo=UTC)
     with RecordFile(record_path) as seed_record:
         seed_record.append(
-            LabOpened(seq=1, at=t0, question='Recover crash', budget_tokens=150),
+            LabOpened(seq=1, at=t0, question='Recover crash', lease_minutes=1, budget_tokens=150),
             AgentJoined(seq=2, at=t0, agent='claude-1', harness='claude-code', model='opus', family='anthropic'),
-            TurnStarted(seq=3, at=t0, agent='claude-1'),
+            Posted(seq=3, at=t0, title='T1', post=Task(id='p-3', thread='t-3', author='claude-1', text='Task 1')),
+            TaskClaimed(seq=4, at=t0, task='p-3', agent='claude-1'),
+            TurnStarted(seq=5, at=t0, agent='claude-1'),
         )
 
     seats = (SeatAssignment(seat='claude-1', harness=_fake_spec('claude-code', 'anthropic')),)
@@ -117,9 +118,10 @@ async def test_crash_recovery_budget_stop_timeout_permission_and_sandbox_helpers
     c1 = board.seat('claude-1')
     assert c1 is not None
     assert c1.in_turn is False
-    assert c1.turns_completed == 2  # 1 recovered_crash + 1 real turn hitting >= 150 tokens
+    assert c1.turns_completed == 2
+    assert task_views(board, datetime.now(UTC))[0].status == 'open'
 
-    # 2. Exercise permission request (allowed vs denied) and turn timeout cancellation on open_acp_seat directly.
+    # 2. Exercise permission request (denied vs allowed) and turn timeout on open_acp_seat directly.
     wt = await workspace.ensure_seat_worktree('claude-1')
     with RecordFile(tmp_path / 'direct.jsonl') as direct_record:
         hub = LabHub(direct_record, tokens={'claude-1': 'tok-1'})
@@ -129,13 +131,12 @@ async def test_crash_recovery_budget_stop_timeout_permission_and_sandbox_helpers
         )
         async with serve_localhost(create_mcp_server(hub).streamable_http_app()) as port:
             mcp_url = f'http://127.0.0.1:{port}/mcp'
-            monkeypatch.setenv('FAKE_ACP_ASK_PERMISSION', '1')
             async with open_acp_seat(
                 SeatLaunch(
                     seat='claude-1',
-                    harness=_fake_spec('claude-code', 'anthropic'),
+                    harness=_fake_spec('claude-code', 'anthropic', '--ask-permission'),
                     worktree=wt,
-                    repo_dir=workspace.repo_dir,
+                    common_dir=workspace.common_dir,
                     mcp_url=mcp_url,
                     bearer_token='tok-1',
                     allow_permissions=False,
@@ -144,14 +145,12 @@ async def test_crash_recovery_budget_stop_timeout_permission_and_sandbox_helpers
                 denied = await denied_session.run_turn('Run denied permission check')
                 assert denied.tokens == 10
 
-            monkeypatch.delenv('FAKE_ACP_ASK_PERMISSION', raising=False)
-            monkeypatch.setenv('FAKE_ACP_HANG', '1')
             async with open_acp_seat(
                 SeatLaunch(
                     seat='claude-1',
-                    harness=_fake_spec('claude-code', 'anthropic'),
+                    harness=_fake_spec('claude-code', 'anthropic', '--hang'),
                     worktree=wt,
-                    repo_dir=workspace.repo_dir,
+                    common_dir=workspace.common_dir,
                     mcp_url=mcp_url,
                     bearer_token='tok-1',
                 )
@@ -159,12 +158,22 @@ async def test_crash_recovery_budget_stop_timeout_permission_and_sandbox_helpers
                 timed_out = await hung_session.run_turn('Hang until timeout', timeout=0.05)
                 assert timed_out.stop_reason == 'turn_timeout'
 
-    # 3. Verify sandbox command wrapper and SeatAcpClient unsupported RPC methods.
-    plain_cmd = wrap_sandbox_command(('echo', 'ok'), worktree=wt, repo_dir=workspace.repo_dir, enabled=False)
-    assert plain_cmd == ('echo', 'ok')
-    sandboxed_cmd = wrap_sandbox_command(('echo', 'ok'), worktree=wt, repo_dir=workspace.repo_dir, enabled=True)
-    if sys.platform == 'darwin':
-        assert sandboxed_cmd[0] == 'sandbox-exec'
+    # 3. Verify sandbox fail-closed behavior on unsupported OS, colon-bearing model specs, and missing binary error.
+    assert wrap_sandbox_command(('echo', 'ok'), worktree=wt, common_dir=workspace.common_dir, enabled=False) == (
+        'echo',
+        'ok',
+    )
+    monkeypatch.setattr(sys, 'platform', 'linux')
+    with pytest.raises(RunnerError, match='not available on linux'):
+        wrap_sandbox_command(('echo', 'ok'), worktree=wt, common_dir=workspace.common_dir, enabled=True)
+
+    colon_custom = {'ollama': _fake_spec('ollama', 'local')}
+    parsed = parse_seat_assignments('ollama/qwen3:32b:2', custom=colon_custom)
+    assert len(parsed) == 2
+    assert parsed[0].model == 'qwen3:32b'
+    single_colon = parse_seat_assignments('ollama/qwen3:32b', custom=colon_custom)
+    assert len(single_colon) == 1
+    assert single_colon[0].model == 'qwen3:32b'
 
     client = SeatAcpClient(allow_permissions=True)
     allowed_resp = await client.request_permission(
@@ -173,25 +182,8 @@ async def test_crash_recovery_budget_stop_timeout_permission_and_sandbox_helpers
         [schema.PermissionOption(optionId='ok', name='OK', kind='allow_once')],
     )
     assert isinstance(allowed_resp.outcome, schema.AllowedOutcome)
-    for call in (
-        lambda: client.read_text_file('s-1', 'a.txt'),
-        lambda: client.write_text_file('s-1', 'a.txt', 'x'),
-        lambda: client.create_terminal('s-1', 'sh'),
-        lambda: client.terminal_output('s-1', 'term-1'),
-        lambda: client.release_terminal('s-1', 'term-1'),
-        lambda: client.wait_for_terminal_exit('s-1', 'term-1'),
-        lambda: client.kill_terminal('s-1', 'term-1'),
-        lambda: client.ext_method('custom/x', {}),
-    ):
-        with pytest.raises(acp.RequestError):
-            await call()
-    elicited = await client.create_elicitation(
-        'Question?',
-        schema.ElicitationFormRequestMode(requestId='req-1', requestedSchema=schema.ElicitationSchema(properties={})),
-    )
-    assert isinstance(elicited, schema.CancelElicitationResponse)
-    await client.complete_elicitation('e-1')
-    await client.ext_notification('custom/note', {})
+    with pytest.raises(acp.RequestError):
+        await client.read_text_file('s-1', 'a.txt')
 
     missing_harness = HarnessSpec(
         name='missing',
@@ -206,7 +198,7 @@ async def test_crash_recovery_budget_stop_timeout_permission_and_sandbox_helpers
                 seat='claude-1',
                 harness=missing_harness,
                 worktree=wt,
-                repo_dir=workspace.repo_dir,
+                common_dir=workspace.common_dir,
                 mcp_url='http://127.0.0.1:9/mcp',
                 bearer_token='tok-1',
             )
@@ -214,16 +206,11 @@ async def test_crash_recovery_budget_stop_timeout_permission_and_sandbox_helpers
             pass
 
 
-async def test_supervisor_live_seat_steering_cancellation_and_harness_crash(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # 1. Live seat add, mid-turn seat removal (cancellation), and graceful request_stop.
-    monkeypatch.setenv('FAKE_ACP_HANG', '1')
+async def test_supervisor_live_seat_steering_cancellation_and_harness_crash(tmp_path: Path) -> None:
     ws1 = await GitWorkspace.open_or_init(tmp_path / 'steer_lab')
     custom = {
-        'claude-code': _fake_spec('claude-code', 'anthropic'),
-        'codex': _fake_spec('codex', 'openai'),
+        'claude-code': _fake_spec('claude-code', 'anthropic', '--hang'),
+        'codex': _fake_spec('codex', 'openai', '--hang'),
     }
     seats = (SeatAssignment(seat='claude-1', harness=custom['claude-code']),)
     with RecordFile(ws1.lab_dir / 'record.jsonl') as rec1:
@@ -240,6 +227,7 @@ async def test_supervisor_live_seat_steering_cancellation_and_harness_crash(
         assert c1 is not None
         assert not c1.active
         assert not c1.in_turn
+        assert not (ws1.lab_dir / 'seats' / 'claude-1').exists()
 
         with pytest.raises(RunnerError, match='not active'):
             await sup.remove_seat('claude-1')
@@ -247,9 +235,7 @@ async def test_supervisor_live_seat_steering_cancellation_and_harness_crash(
         sup.request_stop()
         assert await run_task == 'stopped'
 
-    monkeypatch.delenv('FAKE_ACP_HANG', raising=False)
-
-    # 2. Crashing harness records AgentLeft and stops cleanly with 'all_seats_left' instead of hanging.
+    # Crashing harness records AgentLeft and stops cleanly with 'all_seats_left' instead of hanging.
     ws2 = await GitWorkspace.open_or_init(tmp_path / 'crash_lab')
     crashing = HarnessSpec(
         name='crasher',

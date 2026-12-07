@@ -48,7 +48,6 @@ def _sample_20_event_trace() -> tuple[Event, ...]:
             model='opus',
             family='anthropic',
             starting_angle='Hopcroft-Karp with cache-friendly CSR layout',
-            is_steward=True,
         ),
         AgentJoined(
             seq=3,

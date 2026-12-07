@@ -85,7 +85,6 @@ class AgentJoined(_EventBase):
     model: OneLine
     family: OneLine
     starting_angle: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ''
-    is_steward: bool = False
 
 
 class AgentLeft(_EventBase):

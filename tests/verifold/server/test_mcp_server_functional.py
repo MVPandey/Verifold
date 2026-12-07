@@ -1,17 +1,15 @@
 import asyncio
-import socket
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import override
 
 import httpx2
-import uvicorn
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import CallToolResult, TextContent
 
 from verifold.protocol import AgentJoined, LabOpened
+from verifold.runner import serve_localhost
 from verifold.server import LabHub, create_mcp_server
 from verifold.society import fold, standings
 from verifold.store import RecordFile, read_events
@@ -20,34 +18,10 @@ SHA_SOLVER = 'e' * 40
 SHA_CHALLENGE = 'f' * 40
 
 
-class _ReadyServer(uvicorn.Server):
-    def __init__(self, config: uvicorn.Config) -> None:
-        super().__init__(config)
-        self.ready = asyncio.Event()
-
-    @override
-    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
-        await super().startup(sockets=sockets)
-        self.ready.set()
-
-
 @asynccontextmanager
 async def _running_http_mcp(hub: LabHub) -> AsyncGenerator[str]:
-    app = create_mcp_server(hub).streamable_http_app()
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.bind(('127.0.0.1', 0))
-    port = sock.getsockname()[1]
-    server = _ReadyServer(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='error', lifespan='on'))
-    serve_task = asyncio.create_task(server.serve(sockets=[sock]))
-    try:
-        async with asyncio.timeout(5):
-            await server.ready.wait()
+    async with serve_localhost(create_mcp_server(hub).streamable_http_app()) as port:
         yield f'http://127.0.0.1:{port}/mcp'
-    finally:
-        server.should_exit = True
-        async with asyncio.timeout(5):
-            await serve_task
-        sock.close()
 
 
 @asynccontextmanager
@@ -88,7 +62,6 @@ async def test_multi_client_http_mcp_auth_races_claims_and_restart_replay(tmp_pa
                 model='opus',
                 family='anthropic',
                 starting_angle='SELL-C-sigma sliced layout',
-                is_steward=True,
             )
         )
         await hub.commit(

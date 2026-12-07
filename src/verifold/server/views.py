@@ -20,6 +20,7 @@ from verifold.society import (
 )
 
 __all__ = (
+    'clip',
     'format_brief',
     'format_map',
     'format_thread',
@@ -29,7 +30,8 @@ __all__ = (
 MAX_NOTES_PREVIEW: Final = 280
 
 
-def _clip(text: str, limit: int = 72) -> str:
+def clip(text: str, limit: int = 72) -> str:
+    """Collapse whitespace in `text` and truncate with `...` at `limit` characters."""
     compact = ' '.join(text.split())
     return compact if len(compact) <= limit else compact[: limit - 3] + '...'
 
@@ -44,7 +46,7 @@ def _post_summary_line(entry: PostEntry, standing: Standing, *, full_sha: bool =
     if post.commit is not None:
         sha = post.commit if full_sha else post.commit[:12]
         parts.append(f'commit={sha}')
-    return ' '.join(parts) + f': {_clip(post.text, 80)}'
+    return ' '.join(parts) + f': {clip(post.text, 80)}'
 
 
 def _append_capped(lines: list[str], heading: str, items: Sequence[str], limit: int) -> None:
@@ -61,11 +63,11 @@ def format_brief(board: Board, caller: SeatId, now: datetime, *, since: int = 0)
     resolved = standings(board)
     lines = [
         f'Lab seq={board.seq} state={board.state} lease={board.lease_minutes}m caller={caller}',
-        f'Question: {_clip(board.question, 200)}',
+        f'Question: {clip(board.question, 200)}',
     ]
 
     fronts = [
-        f'  - {f.seat} ({f.family}): {_clip(f.headline, 60)}' + (f' [{f.plan_id}]' if f.plan_id else '')
+        f'  - {f.seat} ({f.family}): {clip(f.headline, 60)}' + (f' [{f.plan_id}]' if f.plan_id else '')
         for f in active_fronts(board, resolved)
     ]
     _append_capped(lines, 'Active fronts:', fronts, 8)
@@ -73,7 +75,7 @@ def format_brief(board: Board, caller: SeatId, now: datetime, *, since: int = 0)
     proposals = [
         f'  - [{p.entry.post.id}] {p.entry.post.author} ({p.standing})'
         + (f' commit={p.entry.post.commit[:12]}' if p.entry.post.commit else '')
-        + f': {_clip(p.entry.post.text, 56)}'
+        + f': {clip(p.entry.post.text, 56)}'
         for p in active_proposals(board, resolved)
     ]
     _append_capped(lines, 'Proposals:', proposals, 4)
@@ -81,7 +83,7 @@ def format_brief(board: Board, caller: SeatId, now: datetime, *, since: int = 0)
     results = [
         f'  - [{e.post.id}] {e.post.thread} {e.post.author} ({resolved[e.post.id]})'
         + (f' commit={e.post.commit[:12]}' if e.post.commit else '')
-        + f': {_clip(e.post.text, 56)}'
+        + f': {clip(e.post.text, 56)}'
         for e in reversed(board.posts)
         if isinstance(e.post, Result) and is_standing(resolved[e.post.id])
     ]
@@ -90,7 +92,7 @@ def format_brief(board: Board, caller: SeatId, now: datetime, *, since: int = 0)
     obstacles = [
         f'  - [{o.entry.post.id}] ({o.status}'
         + (f' by {o.by}' if o.by else '')
-        + f') {o.entry.post.author}: {_clip(o.entry.post.text, 56)}'
+        + f') {o.entry.post.author}: {clip(o.entry.post.text, 56)}'
         for o in reversed(obstacle_views(board, resolved))
     ]
     _append_capped(lines, 'Ruled-out dead ends:', obstacles, 6)
@@ -102,7 +104,7 @@ def format_brief(board: Board, caller: SeatId, now: datetime, *, since: int = 0)
             if t.status == 'claimed' and t.lease is not None
             else '(open)'
         )
-        + f': {_clip(t.entry.post.text, 56)}'
+        + f': {clip(t.entry.post.text, 56)}'
         for t in task_views(board, now, resolved)
         if t.status in {'open', 'claimed'}
     ]
@@ -115,7 +117,7 @@ def format_brief(board: Board, caller: SeatId, now: datetime, *, since: int = 0)
     seat = board.seat(caller)
     if seat is not None and seat.notes:
         compact_notes = ' '.join(seat.notes.split())
-        preview = _clip(compact_notes, MAX_NOTES_PREVIEW)
+        preview = clip(compact_notes, MAX_NOTES_PREVIEW)
         extra = (
             f' (+{len(compact_notes) - MAX_NOTES_PREVIEW} chars, call notes())'
             if len(compact_notes) > MAX_NOTES_PREVIEW
@@ -181,7 +183,7 @@ def format_map(board: Board, section: SectionKey | None = None) -> str:
         if not board.sections:
             return 'Map is empty. Create a section with map(section=..., content=..., rev=0).'
         return '\n'.join(
-            f'{item.key} (rev {item.rev}, by {item.author}, seq={item.updated_seq}): {_clip(item.content, 80)}'
+            f'{item.key} (rev {item.rev}, by {item.author}, seq={item.updated_seq}): {clip(item.content, 80)}'
             for item in board.sections
         )
     found = board.section(section)

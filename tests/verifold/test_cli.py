@@ -8,9 +8,40 @@ import pytest
 
 from verifold import DISTRIBUTION
 from verifold.cli import main
-from verifold.runner import run_git
+from verifold.runner import PIN_REF_PREFIX, run_git
 
 FAKE_AGENT_SCRIPT = Path(__file__).resolve().parents[1] / 'fakes' / 'fake_acp_agent.py'
+
+
+def _write_home_settings(home_dir: Path, *, ask_human: bool) -> None:
+    (home_dir / '.verifold').mkdir(parents=True, exist_ok=True)
+    claude_cmd = [sys.executable, str(FAKE_AGENT_SCRIPT), *(('--ask-human',) if ask_human else ())]
+    (home_dir / '.verifold' / 'settings.json').write_text(
+        json.dumps(
+            {
+                'seats': 'claude-code:1,codex:1',
+                'harnesses': [
+                    {
+                        'name': 'claude-code',
+                        'title': 'Claude Code',
+                        'executable': sys.executable,
+                        'command': claude_cmd,
+                        'family': 'anthropic',
+                        'auto_mode': 'auto',
+                    },
+                    {
+                        'name': 'codex',
+                        'title': 'Codex',
+                        'executable': sys.executable,
+                        'command': [sys.executable, str(FAKE_AGENT_SCRIPT)],
+                        'family': 'openai',
+                        'auto_mode': 'auto',
+                    },
+                ],
+            }
+        ),
+        encoding='utf-8',
+    )
 
 
 def test_version_matches_package(capsys: pytest.CaptureFixture[str]) -> None:
@@ -32,35 +63,8 @@ async def test_cli_detached_and_foreground_full_lifecycle(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     home_dir = tmp_path / 'home'
-    (home_dir / '.verifold').mkdir(parents=True)
-    (home_dir / '.verifold' / 'settings.json').write_text(
-        json.dumps(
-            {
-                'seats': 'claude-code:1,codex:1',
-                'harnesses': [
-                    {
-                        'name': 'claude-code',
-                        'title': 'Claude Code',
-                        'executable': sys.executable,
-                        'command': [sys.executable, str(FAKE_AGENT_SCRIPT)],
-                        'family': 'anthropic',
-                        'auto_mode': 'auto',
-                    },
-                    {
-                        'name': 'codex',
-                        'title': 'Codex',
-                        'executable': sys.executable,
-                        'command': [sys.executable, str(FAKE_AGENT_SCRIPT)],
-                        'family': 'openai',
-                        'auto_mode': 'auto',
-                    },
-                ],
-            }
-        ),
-        encoding='utf-8',
-    )
+    _write_home_settings(home_dir, ask_human=True)
     monkeypatch.setenv('HOME', str(home_dir))
-    monkeypatch.setenv('FAKE_ACP_ASK_HUMAN', '1')
 
     project = tmp_path / 'cli_project'
     project.mkdir()
@@ -89,7 +93,7 @@ async def test_cli_detached_and_foreground_full_lifecycle(
         assert snap['woke_on'] == 'ask'
         ask_id = snap['unanswered_asks'][0].split()[0]
 
-        # 3. Answer the Ask via `verifold say --to <ask_id>`, inspect `thread`, `map`, `watch --no-follow`, and `steer`.
+        # 3. Answer the Ask via `verifold say --to <ask_id>`, inspect `thread`, `map`, `watch`, and `steer`.
         code, out, err = await asyncio.to_thread(run_cli, 'say', 'Optimize for batch=64', '--to', ask_id)
         assert code == 0, err
         assert 'Posted p-' in out
@@ -145,9 +149,11 @@ async def test_cli_detached_and_foreground_full_lifecycle(
     assert code == 0, err
     assert (project / 'src' / 'fast_solver.py').is_file()
 
-    # Resume the open lab without passing a question or --seats (`_resolve_seats` resume path)!
-    code, out, err = await asyncio.to_thread(run_cli, 'start', '--stop-when-idle')
+    # Resume the open lab without passing a question or --seats (`_resolve_seats` resume path -> quiescent)!
+    _write_home_settings(home_dir, ask_human=False)
+    code, out, err = await asyncio.to_thread(run_cli, 'start', '--minutes', '25', '--stop-when-idle')
     assert code == 0, err
+    assert 'Lab stopped (quiescent)' in out
 
     # Trying to start a new question while open fails cleanly.
     code, _out, err = await asyncio.to_thread(run_cli, 'start', 'Should fail while open')
@@ -163,8 +169,15 @@ async def test_cli_detached_and_foreground_full_lifecycle(
     assert code == 0, err
     assert 'closed' in out
 
-    # 6. Starting a fresh question after close archives the old record.jsonl and runs to quiescence!
-    monkeypatch.delenv('FAKE_ACP_ASK_HUMAN', raising=False)
+    # Invalid flag on a closed lab fails BEFORE archiving record.jsonl!
+    code, _out, err = await asyncio.to_thread(run_cli, 'start', 'Bad seats', '--seats', 'no-such-harness:1')
+    assert code == 1
+    assert 'Unknown harness' in err
+    assert (project / '.verifold' / 'record.jsonl').is_file()
+    assert not (project / '.verifold' / 'archive').exists()
+
+    # 6. Starting a fresh question after close archives the old record.jsonl, clears stale pins, and runs to quiescence!
+    await run_git('update-ref', f'{PIN_REF_PREFIX}/p-999', 'HEAD', cwd=project)
     code, out, err = await asyncio.to_thread(
         run_cli,
         'start',
@@ -179,6 +192,8 @@ async def test_cli_detached_and_foreground_full_lifecycle(
     assert 'Lab stopped (quiescent)' in out
     archives = list((project / '.verifold' / 'archive').glob('*.jsonl'))
     assert len(archives) == 1
+    pins = (await run_git('for-each-ref', '--format=%(refname)', PIN_REF_PREFIX, cwd=project)).splitlines()
+    assert f'{PIN_REF_PREFIX}/p-999' not in pins
 
 
 async def test_module_entrypoint() -> None:
@@ -211,6 +226,9 @@ def test_cli_offline_error_paths(
 
     assert main(['-C', str(empty_dir), 'close']) == 1
     assert 'Cannot close lab' in capsys.readouterr().err
+
+    assert main(['-C', str(empty_dir), 'steer']) == 1
+    assert 'at least one' in capsys.readouterr().err
 
     assert main(['-C', str(empty_dir), 'start', 'Bad angle', '--angle', 'missing-equals']) == 1
     assert 'Invalid --angle' in capsys.readouterr().err

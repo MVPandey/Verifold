@@ -8,14 +8,16 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from verifold.cli_commands import (
     run_apply_or_diff,
     run_close_or_stop,
     run_say_or_steer,
-    run_watch,
 )
 from verifold.cli_parser import build_parser
 from verifold.cli_start import load_board_if_exists, run_start
+from verifold.cli_watch import run_watch
 from verifold.protocol import VerifoldError
 from verifold.server import (
     ControlClient,
@@ -81,7 +83,7 @@ async def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser, r
         case 'status':
             code = await asyncio.to_thread(_run_status, args, project_dir)
         case 'thread' | 'map':
-            code = _run_read_view(args, project_dir)
+            code = await asyncio.to_thread(_run_read_view, args, project_dir)
         case 'watch':
             code = await run_watch(
                 project_dir / '.verifold' / 'record.jsonl',
@@ -97,11 +99,8 @@ async def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             code = await run_close_or_stop(args, project_dir, mode='close')
         case 'say' | 'steer':
             code = await run_say_or_steer(args, project_dir)
-        case 'diff' | 'apply':
+        case _:
             code = await run_apply_or_diff(args, project_dir)
-        case other:
-            parser.error(f'Unknown command {other!r}.')
-            code = 2
     return code
 
 
@@ -112,7 +111,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(actual_argv)
     try:
         return asyncio.run(_dispatch(args, parser, actual_argv))
-    except (VerifoldError, ValueError) as error:
+    except (VerifoldError, ValidationError, ValueError) as error:
         print(f'verifold: {error}', file=sys.stderr)
         return 1
     except KeyboardInterrupt:

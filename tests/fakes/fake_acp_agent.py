@@ -1,9 +1,9 @@
 """Deterministic fake ACP agent subprocess for end-to-end runner and CLI tests."""
 
 import asyncio
-import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import NoReturn, override
 
@@ -39,7 +39,8 @@ def _unsupported(method: str) -> NoReturn:
 class FakeSocietyAgent(acp.Agent):
     """Fake ACP agent that collaborates through real Git commits and MCP board tools."""
 
-    def __init__(self) -> None:
+    def __init__(self, flags: set[str]) -> None:
+        self._flags = flags
         self._client: acp.Client | None = None
         self._cwd = Path.cwd()
         self._seat = ''
@@ -194,11 +195,11 @@ class FakeSocietyAgent(acp.Agent):
         **_: object,
     ) -> schema.PromptResponse:
         self._turn += 1
-        if os.environ.get('FAKE_ACP_HANG') == '1':
+        if '--hang' in self._flags:
             await self._cancelled.wait()
             return schema.PromptResponse(stop_reason='cancelled')
 
-        if self._client is not None and os.environ.get('FAKE_ACP_ASK_PERMISSION') == '1' and self._turn == 1:
+        if self._client is not None and '--ask-permission' in self._flags and self._turn == 1:
             perm = await self._client.request_permission(
                 session_id=session_id,
                 tool_call=schema.ToolCallUpdate(toolCallId='tc-1', kind='execute', title='git commit'),
@@ -239,28 +240,29 @@ class FakeSocietyAgent(acp.Agent):
             target_file = self._cwd / 'src' / 'fast_solver.py'
             target_file.parent.mkdir(parents=True, exist_ok=True)
             target_file.write_text(f'# {header}\ndef fast_solve(x: int) -> int:\n    return x * 2\n', encoding='utf-8')
-            _git('add', 'src/fast_solver.py', cwd=self._cwd)
-            _git('commit', '-m', 'Implement fast_solve', cwd=self._cwd)
-            sha = _git('rev-parse', 'HEAD', cwd=self._cwd)
-            await self._mcp(
-                'post',
-                {
-                    'kind': 'result',
-                    'title': 'Fast solver implementation',
-                    'text': 'Implemented linear-time fast_solve',
-                    'commit': sha,
-                    'files': ['src/fast_solver.py'],
-                },
-            )
-            if os.environ.get('FAKE_ACP_ASK_HUMAN') == '1':
+            if _git('status', '--porcelain', '--', 'src/fast_solver.py', cwd=self._cwd):
+                _git('add', 'src/fast_solver.py', cwd=self._cwd)
+                _git('commit', '-m', 'Implement fast_solve', cwd=self._cwd)
+                sha = _git('rev-parse', 'HEAD', cwd=self._cwd)
                 await self._mcp(
                     'post',
                     {
-                        'kind': 'ask',
-                        'title': 'Target latency question',
-                        'text': 'Should we optimize for batch=1 or batch=64?',
+                        'kind': 'result',
+                        'title': 'Fast solver implementation',
+                        'text': 'Implemented linear-time fast_solve',
+                        'commit': sha,
+                        'files': ['src/fast_solver.py'],
                     },
                 )
+                if '--ask-human' in self._flags:
+                    await self._mcp(
+                        'post',
+                        {
+                            'kind': 'ask',
+                            'title': 'Target latency question',
+                            'text': 'Should we optimize for batch=1 or batch=64?',
+                        },
+                    )
             return
 
         if self._seat == 'codex-1':
@@ -293,4 +295,4 @@ class FakeSocietyAgent(acp.Agent):
 
 
 if __name__ == '__main__':
-    asyncio.run(acp.run_agent(FakeSocietyAgent(), use_unstable_protocol=True))
+    asyncio.run(acp.run_agent(FakeSocietyAgent(set(sys.argv[1:])), use_unstable_protocol=True))
