@@ -16,6 +16,7 @@ from verifold.cli_commands import (
     run_map_write,
     run_say_or_steer,
 )
+from verifold.cli_doctor import run_doctor
 from verifold.cli_parser import build_parser, normalize_argv
 from verifold.cli_runs_config import run_config, run_runs
 from verifold.cli_skill import run_skill
@@ -85,6 +86,7 @@ _SYNC_COMMANDS: dict[str, Callable[[argparse.Namespace, Path], int]] = {
     'runs': run_runs,
     'list': run_runs,
     'config': run_config,
+    'doctor': run_doctor,
     'skill': lambda args, _proj: run_skill(args),
 }
 

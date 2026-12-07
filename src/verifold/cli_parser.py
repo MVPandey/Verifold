@@ -33,6 +33,7 @@ KNOWN_COMMANDS: Final = frozenset(
         'runs',
         'list',
         'config',
+        'doctor',
     }
 )
 
@@ -174,6 +175,8 @@ def _register_git_and_setup_commands(sub: _SubParsers, common: argparse.Argument
     cfg_cmd = sub.add_parser('config', parents=[common], help='View or update project and global Verifold settings.')
     cfg_cmd.add_argument('entries', nargs='*', default=(), help='Optional KEY=VALUE updates (e.g. preflight=auto).')
     cfg_cmd.add_argument('--global', dest='is_global', action='store_true', help='Write to ~/.verifold/settings.json.')
+
+    sub.add_parser('doctor', parents=[common], help='Check local Git, Node/npx, agent harnesses, and skill setup.')
 
 
 def build_parser() -> argparse.ArgumentParser:

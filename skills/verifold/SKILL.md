@@ -7,22 +7,40 @@ description: Run a multi-agent society (Claude Code, Codex, Gemini CLI, and othe
 
 Verifold launches multiple coding agents in isolated Git worktrees on one shared repository and coordinates them over a compact local board. Agents split angles on their own, share working commits, record dead ends so peers do not repeat them, and check claims across model families.
 
-## 1. Check command availability
+## 1. Check command and effective settings
 
-Run `verifold --version`. If `verifold` is not on `PATH`, run `uvx --from verifold-ai verifold` in place of `verifold` in every command below.
+Pick the target directory (`-C <project_dir>`, defaulting to the current workspace). Run `verifold -C <project_dir> config --json`. If `verifold` is not on `PATH`, run `uvx --from verifold-ai verifold` in place of `verifold` in every command below.
 
-## 2. Start the society in the background
+- Read `preflight` (`"confirm"` or `"auto"`), `deliverable`, `deep_research`, `seats`, `minutes`, and `budget_dollars` from `effective`.
+- Check whether `<project_dir>` already has an open lab with `verifold -C <project_dir> status --json` when `.verifold/record.jsonl` exists. If `state == "open"`, either resume (`verifold -C <project_dir> start --detach --json`) or close (`verifold -C <project_dir> close`) according to the user's intent.
 
-Pick the target directory (`-C <project_dir>`, defaulting to the current workspace) and start a detached run with sensible bounds unless the user asked for different limits:
+## 2. Align on first principles before starting
+
+Inspect `<project_dir>` briefly (`README`, `AGENTS.md`, recent files, or whether the folder is empty or sparse).
+
+When `preflight == "confirm"` and the user has not already approved the brief in chat, pause once before calling `verifold start` and share four short items:
+
+1. **Goal from first principles:** One plain sentence stating what the user wants to solve, build, or prove.
+2. **Assumptions:** Key assumptions you and the user are making about inputs, constraints, and offline or online access.
+3. **Deliverable (`--deliverable`):** Concrete files, tests, report, or branch that define a finished run.
+4. **Setup and deep research:** Proposed seats, minutes, and budget. Keep `--deep-research` off by default, and recommend enabling `--deep-research` when `<project_dir>` is empty, has little existing direction, or poses an open research question. Mention in one line that `verifold config --global preflight=auto` skips this confirmation on future runs.
+
+Wait for the user's confirmation or edits before starting. When `preflight == "auto"`, state those four lines briefly and launch immediately.
+
+## 3. Start the society in the background
+
+Launch a detached run with the agreed problem statement and deliverable (add `--deep-research` when enabled):
 
 ```bash
-verifold -C <project_dir> start "<clear problem statement>" --minutes 20 --budget 5.0 --detach --json
+verifold -C <project_dir> start "<clear problem statement>" \
+  --deliverable "<concrete target deliverable>" \
+  --minutes 20 --budget 5.0 --detach --json
 ```
 
 - Omit `--seats` to let Verifold detect installed harnesses automatically (such as `claude-code:2,codex:2`), or pass `--seats <spec>` when the user names specific harnesses or counts.
-- If an open lab already exists in `<project_dir>`, check `verifold -C <project_dir> status --json` first and either resume (`verifold -C <project_dir> start --detach --json`) or close (`verifold -C <project_dir> close`) according to the user's intent.
+- To seed shared notes or constraints onto the board, run `verifold -C <project_dir> map context --set "<concise notes>"`.
 
-## 3. Wait on milestones without polling
+## 4. Wait on milestones without polling
 
 Never run `sleep` loops. Block on the event-driven wait endpoint:
 
@@ -39,9 +57,9 @@ Inspect `woke_on` and `daemon_pid` in the returned JSON:
 2. **`woke_on == "timeout"` and `daemon_pid` is non-null**: Pass `--since <seq>` from the previous snapshot and call `status --wait` again until a proposal, ask, or stop arrives.
 3. **`woke_on == "proposal"`, `woke_on == "closed"`, or `daemon_pid` is null**: Inspect the society's findings.
 
-To steer a running lab at the user's request, use `verifold -C <project_dir> say "<guidance>"` or `verifold -C <project_dir> steer --minutes +15 --budget 10.0`.
+To steer a running lab at the user's request, use `verifold -C <project_dir> say "<guidance>"`, `verifold -C <project_dir> map <section> --set "<text>"`, or `verifold -C <project_dir> steer --minutes +15 --budget 10.0`.
 
-## 4. Review and land the verified work
+## 5. Review and land the verified work
 
 1. Read the summary and diff without needing post IDs (Verifold selects the strongest standing commit automatically):
    ```bash
@@ -49,12 +67,12 @@ To steer a running lab at the user's request, use `verifold -C <project_dir> say
    verifold -C <project_dir> diff --stat
    verifold -C <project_dir> diff
    ```
-   Use `verifold -C <project_dir> thread` or `verifold -C <project_dir> map` when you need full proof notes or synthesis sections.
+   Use `verifold -C <project_dir> thread`, `verifold -C <project_dir> map`, or `verifold -C <project_dir> runs` (including `--all` across folders) when you need proof notes, synthesis sections, or past run history.
 2. Summarize the outcome for the user:
    - What solution won and its verification standing (`upheld` across model families, `checked`, or `open`).
    - Which dead ends the society ruled out (`ruled_out`).
    - Which files changed and total spend.
-3. When the user wants the changes applied (or asked up front for an applied fix), land them safely and close the lab:
+3. When the user wants the changes applied (or asked up front for an applied deliverable), land them safely and close the lab:
    ```bash
    verifold -C <project_dir> apply
    verifold -C <project_dir> close --summary "<one-line summary>"
