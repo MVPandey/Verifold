@@ -8,7 +8,7 @@ from pathlib import Path
 
 from verifold.cli_start import load_board_if_exists
 from verifold.protocol import PERSON, LabClosed
-from verifold.runner import ApplyOptions, GitWorkspace, apply_artifact, diff_artifact
+from verifold.runner import ApplyOptions, GitLabError, GitWorkspace, apply_artifact, diff_artifact
 from verifold.server import (
     CloseRequest,
     ControlClient,
@@ -19,6 +19,7 @@ from verifold.server import (
     apply_steer,
     say_as_person,
 )
+from verifold.society import default_artifact_post
 from verifold.store import RecordFile, running_server
 
 __all__ = (
@@ -127,17 +128,20 @@ async def run_apply_or_diff(args: argparse.Namespace, project_dir: Path) -> int:
     """Execute `verifold diff` or `verifold apply` against the shared workspace."""
     lab_dir = project_dir / '.verifold'
     board = await asyncio.to_thread(load_board_if_exists, lab_dir / 'record.jsonl')
+    target = args.target or default_artifact_post(board)
+    if target is None:
+        raise GitLabError('No standing proposal or result with a Git commit yet. Pass a post ID, seat, or commit.')
     workspace = await GitWorkspace.open_or_init(project_dir, lab_dir)
     if args.command == 'diff':
         diff_text = await diff_artifact(
             workspace,
             board,
-            args.target,
+            target,
             stat_only=bool(args.stat),
             paths=tuple(args.paths),
         )
         if args.as_json:
-            print(json.dumps({'target': args.target, 'diff': diff_text}))
+            print(json.dumps({'target': target, 'diff': diff_text}))
         elif diff_text:
             print(diff_text, end='' if diff_text.endswith('\n') else '\n')
         return 0
@@ -145,7 +149,7 @@ async def run_apply_or_diff(args: argparse.Namespace, project_dir: Path) -> int:
     summary = await apply_artifact(
         workspace,
         board,
-        args.target,
+        target,
         ApplyOptions(
             branch=args.branch,
             check_only=bool(args.check),
@@ -153,5 +157,5 @@ async def run_apply_or_diff(args: argparse.Namespace, project_dir: Path) -> int:
             paths=tuple(args.paths),
         ),
     )
-    print(json.dumps({'target': args.target, 'result': summary}) if args.as_json else summary)
+    print(json.dumps({'target': target, 'result': summary}) if args.as_json else summary)
     return 0

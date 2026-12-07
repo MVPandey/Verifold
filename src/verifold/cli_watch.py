@@ -113,14 +113,16 @@ async def run_watch(
     since: int | None = None,
     no_follow: bool = False,
     as_json: bool = False,
-    poll_interval: float = 0.2,
+    stop_event: asyncio.Event | None = None,
 ) -> int:
-    """Tail `record_path` lock-free by incremental byte offset until `LabClosed` or `--no-follow`."""
+    """Tail `record_path` lock-free by incremental byte offset until `LabClosed`, `stop_event`, or `--no-follow`."""
     offset = 0
     seen = since if since is not None else -1
     initialized = since is not None
+    interval = 0.05 if stop_event is not None else 0.2
 
     while True:
+        stopping = stop_event is not None and stop_event.is_set()
         offset, seen, initialized, batch = await asyncio.to_thread(
             _read_watch_batch, record_path, offset, seen, initialized=initialized
         )
@@ -130,6 +132,13 @@ async def run_watch(
                 print(raw_line.decode('utf-8') if as_json else format_event_line(event), flush=True)
             if isinstance(event, LabClosed):
                 return 0
-        if no_follow:
+        if no_follow or stopping:
             return 0
-        await asyncio.sleep(poll_interval)
+        if stop_event is None:
+            await asyncio.sleep(interval)
+        else:
+            try:
+                async with asyncio.timeout(interval):
+                    await stop_event.wait()
+            except TimeoutError:
+                pass

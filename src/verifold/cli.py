@@ -15,7 +15,8 @@ from verifold.cli_commands import (
     run_close_or_stop,
     run_say_or_steer,
 )
-from verifold.cli_parser import build_parser
+from verifold.cli_parser import build_parser, normalize_argv
+from verifold.cli_skill import run_skill
 from verifold.cli_start import load_board_if_exists, run_start
 from verifold.cli_watch import run_watch
 from verifold.protocol import VerifoldError
@@ -99,6 +100,8 @@ async def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             code = await run_close_or_stop(args, project_dir, mode='close')
         case 'say' | 'steer':
             code = await run_say_or_steer(args, project_dir)
+        case 'skill':
+            code = await asyncio.to_thread(run_skill, args)
         case _:
             code = await run_apply_or_diff(args, project_dir)
     return code
@@ -106,11 +109,11 @@ async def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser, r
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the `verifold` CLI and return its process exit code."""
-    actual_argv = list(argv) if argv is not None else sys.argv[1:]
+    raw_argv = normalize_argv(argv if argv is not None else sys.argv[1:])
     parser = build_parser()
-    args = parser.parse_args(actual_argv)
+    args = parser.parse_args(raw_argv)
     try:
-        return asyncio.run(_dispatch(args, parser, actual_argv))
+        return asyncio.run(_dispatch(args, parser, raw_argv))
     except (VerifoldError, ValidationError, ValueError) as error:
         print(f'verifold: {error}', file=sys.stderr)
         return 1

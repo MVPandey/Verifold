@@ -20,6 +20,7 @@ import psutil
 
 from verifold import runner, store
 from verifold.cli_parser import parse_angle_flags
+from verifold.cli_watch import run_watch
 from verifold.harnesses import resolve_harness
 from verifold.runner import GitWorkspace, LabRunConfig, LabSupervisor, SeatAssignment
 from verifold.server import ServerError, create_daemon_app
@@ -54,15 +55,11 @@ async def _archive_closed_lab(project_dir: Path, lab_dir: Path, board: Board) ->
 
 
 def _resolve_seats(args: argparse.Namespace, board: Board, settings: LabSettings) -> tuple[SeatAssignment, ...]:
-    custom = settings.harness_map()
-    overrides = parse_angle_flags(args.angle)
+    custom, overrides = settings.harness_map(), parse_angle_flags(args.angle)
     if board.state == 'open' and not args.seats:
         return tuple(
             SeatAssignment(
-                seat=s.id,
-                harness=resolve_harness(s.harness, custom=custom),
-                model=s.model,
-                starting_angle=overrides.get(s.id, s.starting_angle),
+                s.id, resolve_harness(s.harness, custom=custom), s.model, overrides.get(s.id, s.starting_angle)
             )
             for s in board.seats
             if s.active
@@ -152,6 +149,8 @@ async def run_start(args: argparse.Namespace, project_dir: Path, raw_argv: Seque
     workspace = await GitWorkspace.open_or_init(project_dir, lab_dir)
     config = _build_run_config(args, board, settings)
     control_token = secrets.token_urlsafe(24)
+    start_seq = board.seq
+    watch_stop = asyncio.Event()
 
     async with RecordFile(record_path) as record:
         supervisor = await asyncio.to_thread(
@@ -173,6 +172,11 @@ async def run_start(args: argparse.Namespace, project_dir: Path, raw_argv: Seque
                 server_path, ServerInfo(pid=os.getpid(), started=started, port=port, control_token=control_token)
             )
 
+        watch_task = (
+            asyncio.create_task(run_watch(record_path, since=start_seq, stop_event=watch_stop))
+            if not args.as_json and not args.daemon_child
+            else None
+        )
         try:
             reason = await supervisor.run(
                 config,
@@ -180,6 +184,9 @@ async def run_start(args: argparse.Namespace, project_dir: Path, raw_argv: Seque
                 on_listening=on_listening,
             )
         finally:
+            watch_stop.set()
+            if watch_task is not None:
+                await asyncio.gather(watch_task, return_exceptions=True)
             for sig in installed_sigs:
                 with suppress(NotImplementedError):
                     loop.remove_signal_handler(sig)

@@ -24,6 +24,7 @@ from verifold.society.standing import (
     active_fronts,
     active_proposals,
     author_family,
+    default_artifact_post,
     is_standing,
     standings,
 )
@@ -58,6 +59,7 @@ __all__ = (
     'apply',
     'author_family',
     'budget_stop_reason',
+    'default_artifact_post',
     'fold',
     'is_standing',
     'milestone_since',

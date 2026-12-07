@@ -8,6 +8,8 @@ import pytest
 
 from verifold import DISTRIBUTION
 from verifold.cli import main
+from verifold.cli_parser import normalize_argv
+from verifold.cli_skill import read_bundled_skill
 from verifold.runner import PIN_REF_PREFIX, run_git
 
 FAKE_AGENT_SCRIPT = Path(__file__).resolve().parents[1] / 'fakes' / 'fake_acp_agent.py'
@@ -139,13 +141,14 @@ async def test_cli_detached_and_foreground_full_lifecycle(
     code, out, _ = await asyncio.to_thread(run_cli, 'status', '--json')
     assert code == 0
     offline_snap = json.loads(out)
-    result_id = offline_snap['results'][0].split()[0]
+    assert offline_snap['results'][0].split()[0].startswith('p-')
 
-    code, out, err = await asyncio.to_thread(run_cli, 'diff', result_id, '--stat')
+    # Zero-arg `diff` and `apply` pick the standing commit automatically!
+    code, out, err = await asyncio.to_thread(run_cli, 'diff', '--stat')
     assert code == 0, err
     assert 'fast_solver.py' in out
 
-    code, out, err = await asyncio.to_thread(run_cli, 'apply', result_id)
+    code, out, err = await asyncio.to_thread(run_cli, 'apply')
     assert code == 0, err
     assert (project / 'src' / 'fast_solver.py').is_file()
 
@@ -176,11 +179,10 @@ async def test_cli_detached_and_foreground_full_lifecycle(
     assert (project / '.verifold' / 'record.jsonl').is_file()
     assert not (project / '.verifold' / 'archive').exists()
 
-    # 6. Starting a fresh question after close archives the old record.jsonl, clears stale pins, and runs to quiescence!
+    # 6. Bare `verifold "Question..."` shorthand archives closed record.jsonl, streams live events, and runs cleanly!
     await run_git('update-ref', f'{PIN_REF_PREFIX}/p-999', 'HEAD', cwd=project)
     code, out, err = await asyncio.to_thread(
         run_cli,
-        'start',
         'Second lab run',
         '--seats',
         'claude-code:1',
@@ -189,6 +191,7 @@ async def test_cli_detached_and_foreground_full_lifecycle(
         '--stop-when-idle',
     )
     assert code == 0, err
+    assert 'opened     Second lab run' in out
     assert 'Lab stopped (quiescent)' in out
     archives = list((project / '.verifold' / 'archive').glob('*.jsonl'))
     assert len(archives) == 1
@@ -232,3 +235,55 @@ def test_cli_offline_error_paths(
 
     assert main(['-C', str(empty_dir), 'start', 'Bad angle', '--angle', 'missing-equals']) == 1
     assert 'Invalid --angle' in capsys.readouterr().err
+
+    assert main(['-C', str(empty_dir), 'diff']) == 1
+    assert 'No standing proposal or result' in capsys.readouterr().err
+
+
+def test_skill_command_and_normalize_argv(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo_skill = Path(__file__).resolve().parents[2] / 'skills' / 'verifold' / 'SKILL.md'
+    bundled = read_bundled_skill()
+    assert repo_skill.read_text(encoding='utf-8') == bundled
+    assert 'verifold' in bundled
+
+    assert normalize_argv(['Fix deadlock']) == ['start', 'Fix deadlock']
+    assert normalize_argv(['-C', '/tmp/x', '--json', 'Fix deadlock']) == [
+        '-C',
+        '/tmp/x',
+        '--json',
+        'start',
+        'Fix deadlock',
+    ]
+    assert normalize_argv(['--project=/tmp/x', 'status']) == ['--project=/tmp/x', 'status']
+    assert normalize_argv(['--bad-flag']) == ['--bad-flag']
+
+    home_dir = tmp_path / 'home'
+    home_dir.mkdir()
+    monkeypatch.setenv('HOME', str(home_dir))
+
+    assert main(['skill', '--print']) == 0
+    assert 'name: verifold' in capsys.readouterr().out
+
+    assert main(['skill']) == 0
+    out = capsys.readouterr().out
+    assert 'Installed Verifold skill' in out
+    assert (home_dir / '.claude' / 'skills' / 'verifold' / 'SKILL.md').read_text(encoding='utf-8') == bundled
+    assert (home_dir / '.agents' / 'skills' / 'verifold' / 'SKILL.md').read_text(encoding='utf-8') == bundled
+
+    custom_dir = tmp_path / 'custom_skills'
+    assert main(['--json', 'skill', '--dir', str(custom_dir)]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {'installed': [str((custom_dir / 'verifold' / 'SKILL.md').resolve())]}
+
+    # Symlinked skill folder is refused!
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    sym_root = tmp_path / 'sym_skills'
+    sym_root.mkdir()
+    (sym_root / 'verifold').symlink_to(outside, target_is_directory=True)
+    assert main(['skill', '--dir', str(sym_root)]) == 1
+    assert 'symlinked' in capsys.readouterr().err

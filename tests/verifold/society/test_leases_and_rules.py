@@ -425,6 +425,62 @@ def test_admit_edge_cases_map_cap_unopened_withdrawn_and_replay_totality() -> No
     assert replayed.seat('ghost-seat') is None
 
 
+def test_default_artifact_post_ranks_upheld_proposals_and_result_fallback() -> None:
+    c1 = 'a' * 40
+    c2 = 'b' * 40
+    c3 = 'c' * 40
+    board = _base_open_board()
+    assert society_pkg.default_artifact_post(board) is None
+
+    # Standing Result with commit serves as fallback when no Proposal exists.
+    board = apply(
+        board,
+        Posted(
+            seq=board.seq + 1,
+            at=_at(20),
+            post=Result(id='p-20', thread='t-6', author='claude-1', text='Benchmarked baseline', commit=c1),
+        ),
+    )
+    assert society_pkg.default_artifact_post(board) == 'p-20'
+
+    # Open Proposal beats Result, and Upheld Proposal beats newer Open Proposal.
+    board = apply(
+        board,
+        Posted(
+            seq=board.seq + 1,
+            at=_at(21),
+            post=Proposal(id='p-21', thread='t-6', author='claude-1', text='Verified fix', commit=c2),
+        ),
+    )
+    assert society_pkg.default_artifact_post(board) == 'p-21'
+
+    board = apply(
+        board,
+        Posted(
+            seq=board.seq + 1,
+            at=_at(22),
+            post=Check(
+                id='p-22',
+                thread='t-6',
+                author='codex-1',
+                reply_to='p-21',
+                method='rerun',
+                outcome='holds',
+                text='Cross-family rerun passed',
+            ),
+        ),
+    )
+    board = apply(
+        board,
+        Posted(
+            seq=board.seq + 1,
+            at=_at(23),
+            post=Proposal(id='p-23', thread='t-6', author='codex-1', text='Unchecked alternative', commit=c3),
+        ),
+    )
+    assert society_pkg.default_artifact_post(board) == 'p-21'
+
+
 def test_society_package_is_pure_and_imports_no_adapters() -> None:
     forbidden = (
         'verifold.store',

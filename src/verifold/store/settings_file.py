@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import Field, StringConstraints, ValidationError
+from pydantic import ConfigDict, Field, StringConstraints, ValidationError
 
 from verifold.harnesses.catalog import HarnessSpec
 from verifold.protocol.posts import Record
@@ -28,6 +28,7 @@ class _ProjectSettings(Record):
 class LabSettings(_ProjectSettings):
     """Merged default settings for launching a Verifold lab."""
 
+    model_config = ConfigDict(frozen=True, extra='ignore')
     harnesses: tuple[HarnessSpec, ...] = ()
 
     def harness_map(self) -> dict[str, HarnessSpec]:

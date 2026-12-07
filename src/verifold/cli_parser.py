@@ -1,17 +1,44 @@
 """Argument parser for the `verifold` command-line interface."""
 
 import argparse
+from collections.abc import Sequence
 from importlib.metadata import version
 from pathlib import Path
+from typing import Final
 
 from verifold import DISTRIBUTION
 
 __all__ = (
+    'KNOWN_COMMANDS',
     'build_parser',
+    'normalize_argv',
     'parse_angle_flags',
 )
 
 type _SubParsers = argparse._SubParsersAction[argparse.ArgumentParser]
+KNOWN_COMMANDS: Final = frozenset(
+    {'start', 'stop', 'close', 'status', 'watch', 'thread', 'map', 'say', 'steer', 'diff', 'apply', 'skill'}
+)
+
+
+def normalize_argv(argv: Sequence[str]) -> list[str]:
+    """Insert `'start'` when the first positional argument is a question rather than a subcommand."""
+    items = list(argv)
+    idx = 0
+    while idx < len(items):
+        token = items[idx]
+        if token in {'-h', '--help', '--version'}:
+            return items
+        if token in {'-C', '--project'}:
+            idx += 2
+            continue
+        if token.startswith(('-C=', '--project=')) or token == '--json':
+            idx += 1
+            continue
+        if token.startswith('-'):
+            return items
+        return [*items[:idx], 'start', *items[idx:]] if token not in KNOWN_COMMANDS else items
+    return items
 
 
 def parse_angle_flags(entries: list[str] | None) -> dict[str, str]:
@@ -86,17 +113,23 @@ def _register_board_and_git_commands(sub: _SubParsers, common: argparse.Argument
     steer.add_argument('--budget', type=float, default=None, help='Updated dollar ceiling.')
     steer.add_argument('--tokens', type=int, default=None, help='Updated token ceiling.')
 
-    diff = sub.add_parser('diff', parents=[common], help='Show cumulative Git diff for a post, seat, or commit.')
-    diff.add_argument('target', help='PostId (p-12), SeatId (claude-1), or Git commit.')
+    diff = sub.add_parser('diff', parents=[common], help='Show cumulative Git diff for the winning or named target.')
+    diff.add_argument('target', nargs='?', default=None, help='Optional PostId (p-12), SeatId (claude-1), or commit.')
     diff.add_argument('--stat', action='store_true', help='Show diffstat summary only.')
     diff.add_argument('paths', nargs='*', default=(), help='Optional file paths.')
 
-    apply_cmd = sub.add_parser('apply', parents=[common], help='Safely apply a post, seat, or commit to checkout.')
-    apply_cmd.add_argument('target', help='PostId (p-12), SeatId (claude-1), or Git commit.')
+    apply_cmd = sub.add_parser('apply', parents=[common], help='Safely apply the winning or named target to checkout.')
+    apply_cmd.add_argument(
+        'target', nargs='?', default=None, help='Optional PostId (p-12), SeatId (claude-1), or commit.'
+    )
     apply_cmd.add_argument('--branch', default=None, help='Create local branch at target commit instead of patching.')
     apply_cmd.add_argument('--check', action='store_true', help='Verify clean applicability without modifying files.')
     apply_cmd.add_argument('--allow-disputed', action='store_true', help='Override disputed/conceded standing guard.')
     apply_cmd.add_argument('paths', nargs='*', default=(), help='Optional file paths.')
+
+    skill_cmd = sub.add_parser('skill', parents=[common], help='Install the Verifold skill for Claude Code and Codex.')
+    skill_cmd.add_argument('--dir', dest='skill_dir', type=Path, default=None, help='Custom skills root directory.')
+    skill_cmd.add_argument('--print', dest='print_skill', action='store_true', help='Print SKILL.md to stdout.')
 
 
 def build_parser() -> argparse.ArgumentParser:

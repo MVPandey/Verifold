@@ -140,6 +140,15 @@ def test_two_level_settings_merge_and_project_harness_restriction(tmp_path: Path
     with pytest.raises(StoreError, match=r'custom harnesses belong in ~/\.verifold/settings\.json'):
         load_settings(project_dir, home_dir=home_dir)
 
+    # Global settings ignore retired legacy keys (`setup`, `findings_record`) from older installs.
+    (home_dir / '.verifold' / 'settings.json').write_text(
+        json.dumps({'minutes': 35, 'setup': {'done': True}, 'findings_record': True}),
+        encoding='utf-8',
+    )
+    (project_dir / '.verifold' / 'settings.json').unlink()
+    legacy = load_settings(project_dir, home_dir=home_dir)
+    assert legacy.minutes == 35
+
     # Symlinked `.verifold` directory is rejected across settings, server_file, and RecordFile!
     sym_proj = tmp_path / 'sym_project'
     sym_proj.mkdir()

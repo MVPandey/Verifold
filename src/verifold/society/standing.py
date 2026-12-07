@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from verifold.protocol.ids import PERSON, AuthorId, PostId, SeatId
-from verifold.protocol.posts import Check, Objection, Plan, Proposal
+from verifold.protocol.posts import Check, Objection, Plan, Proposal, Result
 from verifold.society.board import Board, PostEntry
 
 __all__ = (
@@ -16,11 +16,13 @@ __all__ = (
     'active_fronts',
     'active_proposals',
     'author_family',
+    'default_artifact_post',
     'is_standing',
     'standings',
 )
 
 type Standing = Literal['conceded', 'disputed', 'upheld', 'checked', 'open']
+_STANDING_RANK: dict[Standing, int] = {'upheld': 3, 'checked': 2, 'open': 1, 'disputed': 0, 'conceded': -1}
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,3 +162,26 @@ def active_fronts(board: Board, post_standings: Mapping[PostId, Standing] | None
             )
         )
     return tuple(fronts)
+
+
+def default_artifact_post(board: Board) -> PostId | None:
+    """Return the strongest standing commit-bearing `Proposal` (or `Result` fallback) on `board`."""
+    resolved = standings(board)
+    proposals = [
+        (view.standing, view.entry)
+        for view in active_proposals(board, resolved)
+        if view.entry.post.commit is not None and is_standing(view.standing)
+    ]
+    if proposals:
+        _, best = max(proposals, key=lambda pair: (_STANDING_RANK[pair[0]], pair[1].seq))
+        return best.post.id
+
+    results = [
+        (resolved[entry.post.id], entry)
+        for entry in board.posts
+        if isinstance(entry.post, Result) and entry.post.commit is not None and is_standing(resolved[entry.post.id])
+    ]
+    if results:
+        _, best = max(results, key=lambda pair: (_STANDING_RANK[pair[0]], pair[1].seq))
+        return best.post.id
+    return None
