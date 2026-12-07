@@ -21,6 +21,7 @@ from verifold.cli_parser import build_parser, normalize_argv
 from verifold.cli_runs_config import run_config, run_runs
 from verifold.cli_skill import run_skill
 from verifold.cli_start import load_board_if_exists, run_start
+from verifold.cli_ui import run_ui, run_view
 from verifold.cli_watch import run_watch
 from verifold.protocol import VerifoldError
 from verifold.server import (
@@ -87,6 +88,7 @@ _SYNC_COMMANDS: dict[str, Callable[[argparse.Namespace, Path], int]] = {
     'list': run_runs,
     'config': run_config,
     'doctor': run_doctor,
+    'view': run_view,
     'skill': lambda args, _proj: run_skill(args),
 }
 
@@ -107,6 +109,8 @@ async def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             no_follow=bool(args.no_follow),
             as_json=bool(args.as_json),
         )
+    elif args.command == 'ui':
+        code = await run_ui(args, project_dir)
     elif args.command == 'start':
         code = await run_start(args, project_dir, raw_argv)
     elif args.command in {'stop', 'close'}:

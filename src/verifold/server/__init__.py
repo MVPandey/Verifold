@@ -19,6 +19,9 @@ from verifold.server.errors import ServerError, UnauthorizedSeat
 from verifold.server.hub import Clock, LabHub, PinCommit
 from verifold.server.mcp_server import INSTRUCTIONS, create_mcp_server
 from verifold.server.runs_view import RunSummary, list_global_runs, list_project_runs
+from verifold.server.ui_app import create_ui_app
+from verifold.server.ui_html import render_ui_html
+from verifold.server.ui_payload import UiBoardSnapshot, build_ui_snapshot
 from verifold.server.views import clip, format_brief, format_map, format_thread, format_threads
 
 __all__ = (
@@ -42,13 +45,16 @@ __all__ = (
     'StatusSnapshot',
     'SteerRequest',
     'SteerResponse',
+    'UiBoardSnapshot',
     'UnauthorizedSeat',
     'WaitResponse',
     'apply_steer',
     'build_status_snapshot',
+    'build_ui_snapshot',
     'clip',
     'create_daemon_app',
     'create_mcp_server',
+    'create_ui_app',
     'format_brief',
     'format_map',
     'format_status',
@@ -56,6 +62,7 @@ __all__ = (
     'format_threads',
     'list_global_runs',
     'list_project_runs',
+    'render_ui_html',
     'resolve_post_thread',
     'say_as_person',
     'set_map_as_person',

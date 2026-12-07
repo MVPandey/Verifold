@@ -16,26 +16,6 @@ __all__ = (
 )
 
 type _SubParsers = argparse._SubParsersAction[argparse.ArgumentParser]
-KNOWN_COMMANDS: Final = frozenset(
-    {
-        'start',
-        'stop',
-        'close',
-        'status',
-        'watch',
-        'thread',
-        'map',
-        'say',
-        'steer',
-        'diff',
-        'apply',
-        'skill',
-        'runs',
-        'list',
-        'config',
-        'doctor',
-    }
-)
 
 
 def normalize_argv(argv: Sequence[str]) -> list[str]:
@@ -178,17 +158,22 @@ def _register_git_and_setup_commands(sub: _SubParsers, common: argparse.Argument
 
     sub.add_parser('doctor', parents=[common], help='Check local Git, Node/npx, agent harnesses, and skill setup.')
 
+    view_cmd = sub.add_parser('view', parents=[common], help='Write a self-contained HTML snapshot of a lab.')
+    view_cmd.add_argument('--run', dest='run_id', default=None, help='Inspect an archived run ID or prefix.')
+    view_cmd.add_argument('--out', dest='out_path', type=Path, default=None, help='Output HTML path.')
+    view_cmd.add_argument('--open', dest='open_browser', action='store_true', help='Open HTML in default browser.')
 
-def build_parser() -> argparse.ArgumentParser:
-    """Build the top-level and subcommand `argparse.ArgumentParser`."""
+    ui_cmd = sub.add_parser('ui', parents=[common], help='Start the local browser UI on 127.0.0.1.')
+    ui_cmd.add_argument('--port', type=int, default=0, help='Localhost TCP port (0 picks an open port).')
+    ui_cmd.add_argument('--no-open', action='store_true', help='Do not open a browser tab automatically.')
+
+
+def _build_with_commands() -> tuple[argparse.ArgumentParser, frozenset[str]]:
     sub_common = argparse.ArgumentParser(add_help=False)
     sub_common.add_argument('-C', '--project', type=Path, default=argparse.SUPPRESS, help='Target project directory.')
     sub_common.add_argument('--json', action='store_true', dest='as_json', default=argparse.SUPPRESS, help='Emit JSON.')
 
-    parser = argparse.ArgumentParser(
-        prog='verifold',
-        description='Run coding agents as a collaborative society.',
-    )
+    parser = argparse.ArgumentParser(prog='verifold', description='Run coding agents as a collaborative society.')
     parser.add_argument('-C', '--project', type=Path, default=None, help='Target project directory.')
     parser.add_argument('--json', action='store_true', dest='as_json', default=False, help='Emit JSON.')
     parser.add_argument('--version', action='version', version=f'%(prog)s {version(DISTRIBUTION)}')
@@ -196,4 +181,12 @@ def build_parser() -> argparse.ArgumentParser:
     _register_lifecycle_commands(sub, sub_common)
     _register_board_commands(sub, sub_common)
     _register_git_and_setup_commands(sub, sub_common)
-    return parser
+    return parser, frozenset(sub.choices)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the top-level and subcommand `argparse.ArgumentParser`."""
+    return _build_with_commands()[0]
+
+
+KNOWN_COMMANDS: Final[frozenset[str]] = _build_with_commands()[1]
