@@ -4,7 +4,7 @@ from typing import Annotated, Final, Literal, Self
 
 from pydantic import AfterValidator, AwareDatetime, Field, StringConstraints, TypeAdapter, model_validator
 
-from verifold.protocol.ids import AuthorId, PostId, SeatId, SectionKey
+from verifold.protocol.ids import PERSON, AuthorId, PostId, SeatId, SectionKey
 from verifold.protocol.posts import Post, Record, single_line
 
 __all__ = (
@@ -15,6 +15,7 @@ __all__ = (
     'Event',
     'LabClosed',
     'LabOpened',
+    'LabUpdated',
     'MapUpdated',
     'NotesUpdated',
     'OneLine',
@@ -57,6 +58,22 @@ class LabClosed(_EventBase):
     by: AuthorId
     proposal: PostId | None = None
     summary: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1_000)] = ''
+
+
+class LabUpdated(_EventBase):
+    """Updates time or spend bounds on an open lab."""
+
+    type: Literal['lab_updated'] = 'lab_updated'
+    by: AuthorId = PERSON
+    ends_at: AwareDatetime | None = None
+    budget_tokens: int | None = Field(default=None, ge=1)
+    budget_dollars: float | None = Field(default=None, gt=0)
+
+    @model_validator(mode='after')
+    def _require_limit(self) -> Self:
+        if self.ends_at is None and self.budget_tokens is None and self.budget_dollars is None:
+            raise ValueError('LabUpdated requires at least one limit field.')
+        return self
 
 
 class AgentJoined(_EventBase):
@@ -148,6 +165,7 @@ class TurnEnded(_EventBase):
 type Event = Annotated[
     LabOpened
     | LabClosed
+    | LabUpdated
     | AgentJoined
     | AgentLeft
     | Posted

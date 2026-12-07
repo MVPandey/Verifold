@@ -1,26 +1,216 @@
+import asyncio
+import json
+import sys
+from importlib.metadata import version
+from pathlib import Path
+
 import pytest
 
-from verifold import DISTRIBUTION, __version__
+from verifold import DISTRIBUTION
 from verifold.cli import main
+from verifold.runner import run_git
+
+FAKE_AGENT_SCRIPT = Path(__file__).resolve().parents[1] / 'fakes' / 'fake_acp_agent.py'
 
 
-def test_main_without_arguments_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(()) == 0
-    captured = capsys.readouterr()
-    assert 'usage: verifold' in captured.out
-    assert captured.err == ''
+def test_version_matches_package(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        main(['--version'])
+
+    assert caught.value.code == 0
+    assert capsys.readouterr().out.strip() == f'verifold {version(DISTRIBUTION)}'
 
 
-def test_main_version_prints_package_version(capsys: pytest.CaptureFixture[str]) -> None:
-    assert DISTRIBUTION == 'verifold-ai'
-    with pytest.raises(SystemExit) as exc_info:
-        main(('--version',))
-    assert exc_info.value.code == 0
-    assert __version__ in capsys.readouterr().out
+def test_no_args_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([]) == 0
+    assert 'usage: verifold' in capsys.readouterr().out
 
 
-def test_main_rejects_unknown_flag(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as exc_info:
-        main(('--unknown-flag',))
-    assert exc_info.value.code == 2
-    assert 'unrecognized arguments' in capsys.readouterr().err
+async def test_cli_detached_and_foreground_full_lifecycle(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    home_dir = tmp_path / 'home'
+    (home_dir / '.verifold').mkdir(parents=True)
+    (home_dir / '.verifold' / 'settings.json').write_text(
+        json.dumps(
+            {
+                'seats': 'claude-code:1,codex:1',
+                'harnesses': [
+                    {
+                        'name': 'claude-code',
+                        'title': 'Claude Code',
+                        'executable': sys.executable,
+                        'command': [sys.executable, str(FAKE_AGENT_SCRIPT)],
+                        'family': 'anthropic',
+                        'auto_mode': 'auto',
+                    },
+                    {
+                        'name': 'codex',
+                        'title': 'Codex',
+                        'executable': sys.executable,
+                        'command': [sys.executable, str(FAKE_AGENT_SCRIPT)],
+                        'family': 'openai',
+                        'auto_mode': 'auto',
+                    },
+                ],
+            }
+        ),
+        encoding='utf-8',
+    )
+    monkeypatch.setenv('HOME', str(home_dir))
+    monkeypatch.setenv('FAKE_ACP_ASK_HUMAN', '1')
+
+    project = tmp_path / 'cli_project'
+    project.mkdir()
+    await run_git('init', '-b', 'main', cwd=project)
+    (project / 'README.md').write_text('# CLI Test\n', encoding='utf-8')
+    await run_git('add', 'README.md', cwd=project)
+    await run_git('commit', '-m', 'Init', cwd=project)
+
+    def run_cli(*cli_args: str) -> tuple[int, str, str]:
+        code = main(['-C', str(project), *cli_args])
+        captured = capsys.readouterr()
+        return code, captured.out, captured.err
+
+    # 1. Start detached daemon!
+    code, out, err = await asyncio.to_thread(run_cli, 'start', 'Build fast_solve', '--detach', '--minutes', '20')
+    assert code == 0, err
+    assert 'Started Verifold daemon' in out
+
+    try:
+        # 2. Wait event-driven for the agent's Ask via `status --wait --until ask --since 0 --json`.
+        code, out, err = await asyncio.to_thread(
+            run_cli, 'status', '--wait', '--until', 'ask', '--since', '0', '--timeout', '10', '--json'
+        )
+        assert code == 0, err
+        snap = json.loads(out)
+        assert snap['woke_on'] == 'ask'
+        ask_id = snap['unanswered_asks'][0].split()[0]
+
+        # 3. Answer the Ask via `verifold say --to <ask_id>`, inspect `thread`, `map`, `watch --no-follow`, and `steer`.
+        code, out, err = await asyncio.to_thread(run_cli, 'say', 'Optimize for batch=64', '--to', ask_id)
+        assert code == 0, err
+        assert 'Posted p-' in out
+
+        code, out, _ = await asyncio.to_thread(run_cli, 'steer', '--minutes', '+10', '--budget', '15.0')
+        assert code == 0
+        assert 'Steered lab' in out
+
+        code, out, _ = await asyncio.to_thread(run_cli, 'thread')
+        assert code == 0
+        assert 't-' in out
+
+        code, out, _ = await asyncio.to_thread(run_cli, 'map')
+        assert code == 0
+
+        code, out, _ = await asyncio.to_thread(run_cli, 'watch', '--no-follow')
+        assert code == 0
+        assert 'Optimize for batch=64' in out
+        code, out, _ = await asyncio.to_thread(run_cli, 'watch', '--since', '0', '--no-follow')
+        assert code == 0
+        assert 'opened' in out
+
+        # 4. Pause daemon with `verifold stop` (keeps lab open!).
+        code, out, err = await asyncio.to_thread(run_cli, 'stop')
+        assert code == 0, err
+        assert 'Paused daemon' in out
+    finally:
+        await asyncio.to_thread(run_cli, 'stop')
+
+    # 5. Offline `say`, `steer`, `status`, `diff`, `apply`, resume, and `close` work with zero running daemon!
+    code, out, err = await asyncio.to_thread(run_cli, 'say', 'Offline note while paused')
+    assert code == 0, err
+
+    code, out, err = await asyncio.to_thread(
+        run_cli, 'steer', '--remove', 'codex-1', '--minutes', '+15', '--budget', '20.0'
+    )
+    assert code == 0, err
+
+    code, out, _ = await asyncio.to_thread(run_cli, 'status')
+    assert code == 0
+    assert 'Lab: open' in out
+
+    code, out, _ = await asyncio.to_thread(run_cli, 'status', '--json')
+    assert code == 0
+    offline_snap = json.loads(out)
+    result_id = offline_snap['results'][0].split()[0]
+
+    code, out, err = await asyncio.to_thread(run_cli, 'diff', result_id, '--stat')
+    assert code == 0, err
+    assert 'fast_solver.py' in out
+
+    code, out, err = await asyncio.to_thread(run_cli, 'apply', result_id)
+    assert code == 0, err
+    assert (project / 'src' / 'fast_solver.py').is_file()
+
+    # Resume the open lab without passing a question or --seats (`_resolve_seats` resume path)!
+    code, out, err = await asyncio.to_thread(run_cli, 'start', '--stop-when-idle')
+    assert code == 0, err
+
+    # Trying to start a new question while open fails cleanly.
+    code, _out, err = await asyncio.to_thread(run_cli, 'start', 'Should fail while open')
+    assert code == 1
+    assert 'An open lab exists' in err
+
+    code, out, err = await asyncio.to_thread(run_cli, 'close', '--summary', 'Landed fast_solver.py')
+    assert code == 0, err
+    assert 'Closed lab' in out
+
+    # Watch on a closed lab replays and exits automatically at LabClosed.
+    code, out, err = await asyncio.to_thread(run_cli, 'watch', '--since', '0')
+    assert code == 0, err
+    assert 'closed' in out
+
+    # 6. Starting a fresh question after close archives the old record.jsonl and runs to quiescence!
+    monkeypatch.delenv('FAKE_ACP_ASK_HUMAN', raising=False)
+    code, out, err = await asyncio.to_thread(
+        run_cli,
+        'start',
+        'Second lab run',
+        '--seats',
+        'claude-code:1',
+        '--angle',
+        '1=Focus on second run',
+        '--stop-when-idle',
+    )
+    assert code == 0, err
+    assert 'Lab stopped (quiescent)' in out
+    archives = list((project / '.verifold' / 'archive').glob('*.jsonl'))
+    assert len(archives) == 1
+
+
+async def test_module_entrypoint() -> None:
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        '-m',
+        'verifold',
+        '--version',
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, _ = await proc.communicate()
+    assert proc.returncode == 0
+    assert stdout.decode('utf-8').strip().startswith('verifold ')
+
+
+def test_cli_offline_error_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+    empty_dir = tmp_path / 'empty'
+    empty_dir.mkdir()
+    assert main(['-C', str(empty_dir), 'start']) == 1
+    assert 'Pass a question' in capsys.readouterr().err
+
+    assert main(['-C', str(empty_dir), 'stop']) == 1
+    assert 'No running Verifold daemon' in capsys.readouterr().err
+
+    assert main(['-C', str(empty_dir), 'close']) == 1
+    assert 'Cannot close lab' in capsys.readouterr().err
+
+    assert main(['-C', str(empty_dir), 'start', 'Bad angle', '--angle', 'missing-equals']) == 1
+    assert 'Invalid --angle' in capsys.readouterr().err

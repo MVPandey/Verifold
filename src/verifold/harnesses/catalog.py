@@ -26,6 +26,11 @@ type HarnessName = Annotated[
     StringConstraints(strip_whitespace=True, min_length=1, max_length=64),
     AfterValidator(single_line),
 ]
+type CommandToken = Annotated[
+    str,
+    StringConstraints(min_length=1, max_length=4_096),
+    AfterValidator(single_line),
+]
 
 NPX_PREFIX: Final = Path.home() / '.verifold' / 'npx'
 
@@ -39,8 +44,8 @@ class HarnessSpec(Record):
 
     name: HarnessName
     title: OneLine
-    executable: OneLine
-    command: tuple[OneLine, ...] = Field(min_length=1)
+    executable: CommandToken
+    command: tuple[CommandToken, ...] = Field(min_length=1)
     family: OneLine
     auto_mode: OneLine | None = None
 

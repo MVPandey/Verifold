@@ -8,6 +8,7 @@ from verifold.protocol.events import (
     Event,
     LabClosed,
     LabOpened,
+    LabUpdated,
     MapUpdated,
     NotesUpdated,
     Posted,
@@ -25,7 +26,16 @@ from verifold.society.tasks import task_views
 __all__ = ('admit',)
 
 type _OpenEvent = (
-    LabClosed | AgentJoined | AgentLeft | Posted | TaskClaimed | MapUpdated | NotesUpdated | TurnStarted | TurnEnded
+    LabClosed
+    | LabUpdated
+    | AgentJoined
+    | AgentLeft
+    | Posted
+    | TaskClaimed
+    | MapUpdated
+    | NotesUpdated
+    | TurnStarted
+    | TurnEnded
 )
 
 
@@ -141,10 +151,12 @@ def _admit_open_event(board: Board, event: _OpenEvent) -> None:
     match event:
         case LabClosed():
             _admit_closed(board, event)
+        case LabUpdated():
+            _require_author(board, event.by)
         case AgentJoined():
             if board.seat(event.agent) is not None:
                 raise AdmissionRefused(f'Seat {event.agent} already exists.')
-        case AgentLeft():
+        case AgentLeft() | NotesUpdated():
             _require_active_seat(board, event.agent)
         case Posted():
             _admit_posted(board, event)
@@ -152,8 +164,6 @@ def _admit_open_event(board: Board, event: _OpenEvent) -> None:
             _admit_task_claimed(board, event)
         case MapUpdated():
             _admit_map_updated(board, event)
-        case NotesUpdated():
-            _require_active_seat(board, event.agent)
         case TurnStarted():
             _admit_turn_started(board, event)
         case TurnEnded():

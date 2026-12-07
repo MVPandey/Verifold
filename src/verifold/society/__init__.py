@@ -14,6 +14,7 @@ from verifold.society.board import (
 from verifold.society.doorbell import budget_stop_reason, wakeup_prompt
 from verifold.society.errors import AdmissionRefused, SocietyError
 from verifold.society.fold import apply, fold
+from verifold.society.health import SwarmHealth, WaitTarget, milestone_since, swarm_health, unanswered_asks
 from verifold.society.leases import Hold, Span, Step, span
 from verifold.society.obstacles import ObstacleStatus, ObstacleView, obstacle_views
 from verifold.society.standing import (
@@ -46,9 +47,11 @@ __all__ = (
     'Span',
     'Standing',
     'Step',
+    'SwarmHealth',
     'TaskStatus',
     'TaskView',
     'Thread',
+    'WaitTarget',
     'active_fronts',
     'active_proposals',
     'admit',
@@ -57,9 +60,12 @@ __all__ = (
     'budget_stop_reason',
     'fold',
     'is_standing',
+    'milestone_since',
     'obstacle_views',
     'span',
     'standings',
+    'swarm_health',
     'task_views',
+    'unanswered_asks',
     'wakeup_prompt',
 )

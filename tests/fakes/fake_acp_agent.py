@@ -233,11 +233,12 @@ class FakeSocietyAgent(acp.Agent):
         )
 
     async def _act_on_board(self) -> None:
-        await self._mcp('brief', {'since': 0})
+        brief_text = await self._mcp('brief', {'since': 0})
+        header = brief_text.splitlines()[1] if len(brief_text.splitlines()) > 1 else 'lab'
         if self._seat == 'claude-1' and self._turn == 1:
             target_file = self._cwd / 'src' / 'fast_solver.py'
             target_file.parent.mkdir(parents=True, exist_ok=True)
-            target_file.write_text('def fast_solve(x: int) -> int:\n    return x * 2\n', encoding='utf-8')
+            target_file.write_text(f'# {header}\ndef fast_solve(x: int) -> int:\n    return x * 2\n', encoding='utf-8')
             _git('add', 'src/fast_solver.py', cwd=self._cwd)
             _git('commit', '-m', 'Implement fast_solve', cwd=self._cwd)
             sha = _git('rev-parse', 'HEAD', cwd=self._cwd)

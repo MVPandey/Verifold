@@ -10,6 +10,7 @@ from verifold.protocol.events import (
     Event,
     LabClosed,
     LabOpened,
+    LabUpdated,
     MapUpdated,
     NotesUpdated,
     Posted,
@@ -54,6 +55,13 @@ def apply(board: Board, event: Event) -> Board:
                 closed_by=event.by,
                 closed_proposal=event.proposal,
                 closed_summary=event.summary,
+            )
+        case LabUpdated():
+            result = replace(
+                base,
+                ends_at=event.ends_at if event.ends_at is not None else base.ends_at,
+                budget_tokens=event.budget_tokens if event.budget_tokens is not None else base.budget_tokens,
+                budget_dollars=event.budget_dollars if event.budget_dollars is not None else base.budget_dollars,
             )
         case AgentJoined():
             seat = Seat(

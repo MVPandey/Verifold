@@ -1,3 +1,4 @@
+import asyncio
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -68,8 +69,10 @@ async def test_two_seat_acp_society_shares_git_commits_via_doorbell_and_reaches_
 
     record_path = workspace.lab_dir / 'record.jsonl'
     with RecordFile(record_path) as record:
-        supervisor = LabSupervisor(workspace=workspace, record=record, seats=seats, quiet_seconds=0.02)
-        stop_reason = await supervisor.run(LabRunConfig(question='Build and verify fast_solve.', stop_when_idle=True))
+        supervisor = LabSupervisor(workspace=workspace, record=record, seats=seats)
+        stop_reason = await supervisor.run(
+            LabRunConfig(question='Build and verify fast_solve.', stop_when_idle=True, quiet_seconds=0.02)
+        )
         final_board = supervisor.hub.board
 
     assert stop_reason == 'quiescent'
@@ -106,8 +109,8 @@ async def test_crash_recovery_budget_stop_timeout_permission_and_sandbox_helpers
 
     seats = (SeatAssignment(seat='claude-1', harness=_fake_spec('claude-code', 'anthropic')),)
     with RecordFile(record_path) as record:
-        supervisor = LabSupervisor(workspace=workspace, record=record, seats=seats, quiet_seconds=0.0)
-        reason = await supervisor.run(LabRunConfig(question='Recover crash', budget_tokens=150))
+        supervisor = LabSupervisor(workspace=workspace, record=record, seats=seats)
+        reason = await supervisor.run(LabRunConfig(question='Recover crash', budget_tokens=150, quiet_seconds=0.0))
         board = supervisor.hub.board
 
     assert reason == 'token_budget_reached'
@@ -209,3 +212,60 @@ async def test_crash_recovery_budget_stop_timeout_permission_and_sandbox_helpers
             )
         ):
             pass
+
+
+async def test_supervisor_live_seat_steering_cancellation_and_harness_crash(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. Live seat add, mid-turn seat removal (cancellation), and graceful request_stop.
+    monkeypatch.setenv('FAKE_ACP_HANG', '1')
+    ws1 = await GitWorkspace.open_or_init(tmp_path / 'steer_lab')
+    custom = {
+        'claude-code': _fake_spec('claude-code', 'anthropic'),
+        'codex': _fake_spec('codex', 'openai'),
+    }
+    seats = (SeatAssignment(seat='claude-1', harness=custom['claude-code']),)
+    with RecordFile(ws1.lab_dir / 'record.jsonl') as rec1:
+        sup = LabSupervisor(workspace=ws1, record=rec1, seats=seats, custom_harnesses=custom)
+        run_task = asyncio.create_task(sup.run(LabRunConfig(question='Live steering', quiet_seconds=0.0)))
+        await sup.hub.wait_until(lambda b: (s := b.seat('claude-1')) is not None and s.in_turn, timeout=5.0)
+
+        added = await sup.add_seats('codex:1', starting_angle='Explore alternative')
+        assert added == ('codex-1',)
+        await sup.hub.wait_until(lambda b: (s := b.seat('codex-1')) is not None and s.in_turn, timeout=5.0)
+
+        await sup.remove_seat('claude-1')
+        c1 = sup.hub.board.seat('claude-1')
+        assert c1 is not None
+        assert not c1.active
+        assert not c1.in_turn
+
+        with pytest.raises(RunnerError, match='not active'):
+            await sup.remove_seat('claude-1')
+
+        sup.request_stop()
+        assert await run_task == 'stopped'
+
+    monkeypatch.delenv('FAKE_ACP_HANG', raising=False)
+
+    # 2. Crashing harness records AgentLeft and stops cleanly with 'all_seats_left' instead of hanging.
+    ws2 = await GitWorkspace.open_or_init(tmp_path / 'crash_lab')
+    crashing = HarnessSpec(
+        name='crasher',
+        title='Crasher',
+        executable=sys.executable,
+        command=(sys.executable, '-c', 'import sys; sys.exit(2)'),
+        family='test',
+    )
+    with RecordFile(ws2.lab_dir / 'record.jsonl') as rec2:
+        sup2 = LabSupervisor(
+            workspace=ws2,
+            record=rec2,
+            seats=(SeatAssignment(seat='crasher-1', harness=crashing),),
+        )
+        reason = await sup2.run(LabRunConfig(question='Crash test', stop_when_idle=True, quiet_seconds=0.0))
+        crashed_seat = sup2.hub.board.seat('crasher-1')
+    assert reason == 'all_seats_left'
+    assert crashed_seat is not None
+    assert not crashed_seat.active
