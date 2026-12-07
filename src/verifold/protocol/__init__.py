@@ -1,4 +1,4 @@
-"""Boundary schemas for the durable society record and MCP protocol."""
+"""Pure schemas for durable society records and protocol identifiers."""
 
 from verifold.protocol.errors import ProtocolError
 from verifold.protocol.events import (
@@ -7,11 +7,11 @@ from verifold.protocol.events import (
     AgentJoined,
     AgentLeft,
     Event,
-    EventBase,
     LabClosed,
     LabOpened,
     MapUpdated,
     NotesUpdated,
+    OneLine,
     Posted,
     TaskClaimed,
 )
@@ -36,13 +36,12 @@ from verifold.protocol.posts import (
     Objection,
     Plan,
     Post,
-    PostBase,
-    PostKind,
     Proposal,
     Record,
     Result,
     RuledOut,
     Task,
+    single_line,
 )
 
 __all__ = (
@@ -59,7 +58,6 @@ __all__ = (
     'CheckOutcome',
     'CommitId',
     'Event',
-    'EventBase',
     'Headline',
     'LabClosed',
     'LabOpened',
@@ -67,11 +65,10 @@ __all__ = (
     'Message',
     'NotesUpdated',
     'Objection',
+    'OneLine',
     'Plan',
     'Post',
-    'PostBase',
     'PostId',
-    'PostKind',
     'Posted',
     'Proposal',
     'ProtocolError',
@@ -84,4 +81,5 @@ __all__ = (
     'Task',
     'TaskClaimed',
     'ThreadId',
+    'single_line',
 )

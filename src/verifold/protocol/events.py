@@ -2,30 +2,17 @@
 
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import (
-    AfterValidator,
-    AwareDatetime,
-    Field,
-    StringConstraints,
-    TypeAdapter,
-    field_validator,
-    model_validator,
-)
+from pydantic import AfterValidator, AwareDatetime, Field, StringConstraints, TypeAdapter, model_validator
 
 from verifold.protocol.ids import AuthorId, PostId, SeatId, SectionKey
 from verifold.protocol.posts import Post, Record, single_line
 
 __all__ = (
     'EVENT_ADAPTER',
-    'MAX_NOTES_CHARS',
-    'MAX_QUESTION_CHARS',
-    'MAX_SECTION_CHARS',
-    'MAX_TITLE_CHARS',
     'RECORD_VERSION',
     'AgentJoined',
     'AgentLeft',
     'Event',
-    'EventBase',
     'LabClosed',
     'LabOpened',
     'MapUpdated',
@@ -36,45 +23,32 @@ __all__ = (
 )
 
 RECORD_VERSION: Final = 1
-MAX_QUESTION_CHARS: Final = 4_000
-MAX_TITLE_CHARS: Final = 120
-MAX_SECTION_CHARS: Final = 1_500
-MAX_NOTES_CHARS: Final = 4_000
 
 type OneLine = Annotated[
     str,
-    StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TITLE_CHARS),
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=120),
     AfterValidator(single_line),
 ]
 
 
-class EventBase(Record):
-    """Sequence number and UTC timestamp shared by every record event."""
-
+class _EventBase(Record):
     seq: int = Field(ge=1)
     at: AwareDatetime
 
 
-class LabOpened(EventBase):
+class LabOpened(_EventBase):
     """Initializes a lab record with its question and resource bounds."""
 
     type: Literal['lab_opened'] = 'lab_opened'
-    version: int = RECORD_VERSION
-    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUESTION_CHARS)]
+    version: Literal[1] = RECORD_VERSION
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4_000)]
     lease_minutes: int = Field(default=30, ge=1, le=1_440)
     ends_at: AwareDatetime | None = None
     budget_tokens: int | None = Field(default=None, ge=1)
     budget_dollars: float | None = Field(default=None, gt=0)
 
-    @field_validator('version')
-    @classmethod
-    def _check_version(cls, value: int) -> int:
-        if value != RECORD_VERSION:
-            raise ValueError(f'Unsupported record version {value}. Expected {RECORD_VERSION}.')
-        return value
 
-
-class LabClosed(EventBase):
+class LabClosed(_EventBase):
     """Marks the terminal close of a lab."""
 
     type: Literal['lab_closed'] = 'lab_closed'
@@ -83,7 +57,7 @@ class LabClosed(EventBase):
     summary: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1_000)] = ''
 
 
-class AgentJoined(EventBase):
+class AgentJoined(_EventBase):
     """Seats a coding agent harness in the lab."""
 
     type: Literal['agent_joined'] = 'agent_joined'
@@ -95,7 +69,7 @@ class AgentJoined(EventBase):
     is_steward: bool = False
 
 
-class AgentLeft(EventBase):
+class AgentLeft(_EventBase):
     """Records that a seat permanently left the lab."""
 
     type: Literal['agent_left'] = 'agent_left'
@@ -107,7 +81,7 @@ class AgentLeft(EventBase):
     ] = ''
 
 
-class Posted(EventBase):
+class Posted(_EventBase):
     """Records a post in an existing thread or opens a new thread when `title` is set."""
 
     type: Literal['posted'] = 'posted'
@@ -121,7 +95,7 @@ class Posted(EventBase):
         return self
 
 
-class TaskClaimed(EventBase):
+class TaskClaimed(_EventBase):
     """Starts, renews, or releases a seat's lease on a task."""
 
     type: Literal['task_claimed'] = 'task_claimed'
@@ -130,22 +104,22 @@ class TaskClaimed(EventBase):
     released: bool = False
 
 
-class MapUpdated(EventBase):
+class MapUpdated(_EventBase):
     """Replaces one keyed synthesis section at its next revision number."""
 
     type: Literal['map_updated'] = 'map_updated'
     author: AuthorId
     section: SectionKey
-    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_SECTION_CHARS)]
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1_500)]
     rev: int = Field(ge=1)
 
 
-class NotesUpdated(EventBase):
+class NotesUpdated(_EventBase):
     """Replaces a seat's private compaction scratchpad."""
 
     type: Literal['notes_updated'] = 'notes_updated'
     agent: SeatId
-    content: Annotated[str, StringConstraints(max_length=MAX_NOTES_CHARS)]
+    content: Annotated[str, StringConstraints(max_length=4_000)]
 
 
 type Event = Annotated[

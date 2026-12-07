@@ -6,7 +6,7 @@ from contextlib import suppress
 from io import FileIO
 from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import Final, Self
 
 from pydantic import ValidationError
 
@@ -46,42 +46,34 @@ class RecordFile:
 
     def __init__(self, path: Path) -> None:
         """Bind a writer to `path` without touching the disk until `__enter__`."""
-        self._path = path
+        self.path: Final = path
         self._file: FileIO | None = None
-
-    @property
-    def path(self) -> Path:
-        """Return the path of the underlying JSONL file."""
-        return self._path
 
     def __enter__(self) -> Self:
         """Open and lock the record file, truncating any torn trailing line left by a crash."""
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            file = self._path.open('a+b', buffering=0)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            file = self.path.open('a+b', buffering=0)
         except OSError as error:
-            raise StoreError(f'Cannot open record file {self._path}: {error}') from error
+            raise StoreError(f'Cannot open record file {self.path}: {error}') from error
 
         try:
             fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            file.close()
-            raise RecordLocked(f'Another process holds {self._path} open.') from error
-        except BaseException:
-            file.close()
-            raise
-
-        try:
             file.seek(0)
             raw = file.read()
             clean_end = raw.rfind(b'\n') + 1
             if len(raw) != clean_end:
                 file.truncate(clean_end)
                 os.fsync(file.fileno())
-            file.seek(0, os.SEEK_END)
+        except BlockingIOError as error:
+            file.close()
+            raise RecordLocked(f'Another process holds {self.path} open.') from error
         except OSError as error:
             file.close()
-            raise StoreError(f'Cannot recover record file {self._path}: {error}') from error
+            raise StoreError(f'Cannot lock or recover record file {self.path}: {error}') from error
+        except BaseException:
+            file.close()
+            raise
 
         self._file = file
         return self
@@ -103,10 +95,9 @@ class RecordFile:
         try:
             file.seek(0)
             raw = file.read()
-            file.seek(0, os.SEEK_END)
         except OSError as error:
-            raise StoreError(f'Cannot read record file {self._path}: {error}') from error
-        return _parse_complete_lines(self._path, raw)
+            raise StoreError(f'Cannot read record file {self.path}: {error}') from error
+        return _parse_complete_lines(self.path, raw)
 
     def append(self, *events: Event) -> None:
         """Serialize, write, and fsync `events` atomically, rolling back on write failure."""
@@ -126,9 +117,9 @@ class RecordFile:
         except OSError as error:
             with suppress(OSError):
                 file.truncate(end)
-            raise StoreError(f'Cannot append to record file {self._path}: {error}') from error
+            raise StoreError(f'Cannot append to record file {self.path}: {error}') from error
 
     def _require_open(self) -> FileIO:
         if self._file is None:
-            raise RecordClosed(f'RecordFile {self._path} is not open.')
+            raise RecordClosed(f'RecordFile {self.path} is not open.')
         return self._file

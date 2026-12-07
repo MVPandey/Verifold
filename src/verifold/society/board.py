@@ -38,7 +38,6 @@ class Seat:
     left_seq: int = 0
     left_at: datetime | None = None
     notes: str = ''
-    notes_seq: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,8 +46,6 @@ class Thread:
 
     id: ThreadId
     title: str
-    opened_by: AuthorId
-    opened_seq: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,7 +77,6 @@ class MapSection:
     rev: int
     author: AuthorId
     updated_seq: int
-    updated_at: datetime
 
 
 @dataclass(frozen=True, slots=True)

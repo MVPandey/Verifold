@@ -332,13 +332,13 @@ def _base_open_board() -> Board:
 def test_admit_refuses_invalid_live_writes(bad_event: Event, match: str) -> None:
     board = _base_open_board()
     with pytest.raises(AdmissionRefused, match=match):
-        admit(board, bad_event, bad_event.at)
+        admit(board, bad_event)
 
 
 def test_admit_edge_cases_map_cap_unopened_withdrawn_and_replay_totality() -> None:
     # Writing before LabOpened is refused.
     with pytest.raises(AdmissionRefused, match='unopened'):
-        admit(Board(), AgentLeft(seq=1, at=_at(1), agent='claude-1'), _at(1))
+        admit(Board(), AgentLeft(seq=1, at=_at(1), agent='claude-1'))
 
     board = _base_open_board()
     assert [(f.seat, f.headline) for f in active_fronts(board)] == [
@@ -347,15 +347,26 @@ def test_admit_edge_cases_map_cap_unopened_withdrawn_and_replay_totality() -> No
     ]
     assert task_views(Board(), _at(1)) == ()
 
-    # Withdraw task p-6 and proposal p-11, then verify double-concede, claim on withdrawn, and close with withdrawn.
+    # Withdraw task p-6, reject withdrawing a withdrawal, reject double-concede, and reject claiming withdrawn task.
     withdraw_task = Posted(
         seq=10,
         at=_at(10),
         post=Message(id='p-10', thread='t-6', author='claude-1', reply_to='p-6', text='Drop task', concede=True),
     )
-    admit(board, withdraw_task, _at(10))
+    admit(board, withdraw_task)
     board = apply(board, withdraw_task)
 
+    with pytest.raises(AdmissionRefused, match='Cannot withdraw a withdrawal post'):
+        admit(
+            board,
+            Posted(
+                seq=11,
+                at=_at(11),
+                post=Message(
+                    id='p-11', thread='t-6', author='claude-1', reply_to='p-10', text='Undo withdraw', concede=True
+                ),
+            ),
+        )
     with pytest.raises(AdmissionRefused, match='already withdrawn'):
         admit(
             board,
@@ -364,25 +375,30 @@ def test_admit_edge_cases_map_cap_unopened_withdrawn_and_replay_totality() -> No
                 at=_at(11),
                 post=Message(id='p-11', thread='t-6', author='claude-1', reply_to='p-6', text='Again', concede=True),
             ),
-            _at(11),
         )
     with pytest.raises(AdmissionRefused, match='Task p-6 was withdrawn'):
-        admit(board, TaskClaimed(seq=11, at=_at(11), task='p-6', agent='codex-1'), _at(11))
+        admit(board, TaskClaimed(seq=11, at=_at(11), task='p-6', agent='codex-1'))
 
-    prop_event = Posted(
+    # Posting proposal v1, superseding with v2, and withdrawing v2 falls back to standing v1.
+    prop_v1 = Posted(
         seq=11,
         at=_at(11),
-        post=Proposal(id='p-11', thread='t-6', author='claude-1', text='Draft proposal'),
+        post=Proposal(id='p-11', thread='t-6', author='claude-1', text='Proposal v1'),
     )
-    withdraw_prop = Posted(
+    prop_v2 = Posted(
         seq=12,
         at=_at(12),
-        post=Message(id='p-12', thread='t-6', author='claude-1', reply_to='p-11', text='Withdraw', concede=True),
+        post=Proposal(id='p-12', thread='t-6', author='claude-1', text='Proposal v2'),
     )
-    board = apply(apply(board, prop_event), withdraw_prop)
-    assert active_proposals(board) == ()
-    with pytest.raises(AdmissionRefused, match='Proposal p-11 was withdrawn'):
-        admit(board, LabClosed(seq=13, at=_at(13), by=PERSON, proposal='p-11'), _at(13))
+    withdraw_v2 = Posted(
+        seq=13,
+        at=_at(13),
+        post=Message(id='p-13', thread='t-6', author='claude-1', reply_to='p-12', text='Withdraw v2', concede=True),
+    )
+    board = apply(apply(apply(board, prop_v1), prop_v2), withdraw_v2)
+    assert [item.entry.post.id for item in active_proposals(board)] == ['p-11']
+    with pytest.raises(AdmissionRefused, match='Proposal p-12 was withdrawn'):
+        admit(board, LabClosed(seq=14, at=_at(14), by=PERSON, proposal='p-12'))
 
     # Fill map to MAX_MAP_SECTIONS and verify section 13 is refused.
     for index in range(len(board.sections), MAX_MAP_SECTIONS):
@@ -394,14 +410,13 @@ def test_admit_edge_cases_map_cap_unopened_withdrawn_and_replay_totality() -> No
             content=f'Section {index}',
             rev=1,
         )
-        admit(board, sec_event, sec_event.at)
+        admit(board, sec_event)
         board = apply(board, sec_event)
 
     with pytest.raises(AdmissionRefused, match='maximum 12 sections'):
         admit(
             board,
             MapUpdated(seq=board.seq + 1, at=_at(40), author=PERSON, section='sec-extra', content='Overflow', rev=1),
-            _at(40),
         )
 
     # Total apply ignores historical orphan AgentLeft/NotesUpdated without raising.

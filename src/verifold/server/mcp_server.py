@@ -8,12 +8,12 @@ from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import AnyHttpUrl, ValidationError
+from pydantic import AnyHttpUrl
 
 from verifold.protocol import CheckMethod, CheckOutcome, CommitId, PostId, RelativePath, SeatId, SectionKey, ThreadId
 from verifold.server.errors import ServerError, UnauthorizedSeat
 from verifold.server.hub import AgentPostKind, CheckDraft, LabHub, PostDraft
-from verifold.server.views import format_brief, format_map, format_post_ack, format_thread, format_threads
+from verifold.server.views import format_brief, format_map, format_thread, format_threads
 from verifold.society.errors import SocietyError
 from verifold.store.errors import StoreError
 
@@ -45,7 +45,7 @@ def _caller_seat() -> SeatId:
 def _tool_boundary() -> Generator[None]:
     try:
         yield
-    except (SocietyError, ServerError, StoreError, ValidationError) as error:
+    except (SocietyError, ServerError, StoreError) as error:
         raise ToolError(str(error)) from error
 
 
@@ -108,7 +108,7 @@ def create_mcp_server(hub: LabHub) -> MCPServer:
                 concede=concede,
             )
             event = await hub.record_post(caller, draft)
-            return format_post_ack(event.post.id, event.post.thread, event.seq)
+            return f'Recorded {event.post.id} in {event.post.thread} at seq={event.seq}.'
 
     @server.tool(description='Record a peer `rerun`, `challenge`, or `code_read` check.', structured_output=False)
     async def check(
@@ -134,7 +134,7 @@ def create_mcp_server(hub: LabHub) -> MCPServer:
                 files=files,
             )
             event = await hub.record_check(caller, draft)
-            return format_post_ack(event.post.id, event.post.thread, event.seq)
+            return f'Recorded {event.post.id} in {event.post.thread} at seq={event.seq}.'
 
     @server.tool(description='Claim, renew, or release (`release=True`) a task lease.', structured_output=False)
     async def claim(task: PostId, *, release: bool = False) -> str:

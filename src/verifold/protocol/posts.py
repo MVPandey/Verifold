@@ -1,16 +1,12 @@
 """Typed posts and artifact pins on the shared board."""
 
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from verifold.protocol.ids import AuthorId, CommitId, PostId, RelativePath, ThreadId
 
 __all__ = (
-    'MAX_BODY',
-    'MAX_BUILDS_ON',
-    'MAX_FILES',
-    'MAX_HEADLINE',
     'Ask',
     'Body',
     'Check',
@@ -21,8 +17,6 @@ __all__ = (
     'Objection',
     'Plan',
     'Post',
-    'PostBase',
-    'PostKind',
     'Proposal',
     'Record',
     'Result',
@@ -30,11 +24,6 @@ __all__ = (
     'Task',
     'single_line',
 )
-
-MAX_HEADLINE: Final = 280
-MAX_BODY: Final = 20_000
-MAX_BUILDS_ON: Final = 10
-MAX_FILES: Final = 32
 
 
 def single_line(value: str) -> str:
@@ -46,23 +35,12 @@ def single_line(value: str) -> str:
 
 type Headline = Annotated[
     str,
-    StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_HEADLINE),
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=280),
     AfterValidator(single_line),
 ]
-type Body = Annotated[str, StringConstraints(max_length=MAX_BODY)]
+type Body = Annotated[str, StringConstraints(max_length=20_000)]
 type CheckMethod = Literal['rerun', 'challenge', 'code_read']
 type CheckOutcome = Literal['holds', 'fails', 'inconclusive']
-type PostKind = Literal[
-    'plan',
-    'result',
-    'ruled_out',
-    'ask',
-    'task',
-    'objection',
-    'proposal',
-    'check',
-    'message',
-]
 
 
 class Record(BaseModel):
@@ -71,18 +49,16 @@ class Record(BaseModel):
     model_config = ConfigDict(frozen=True, extra='forbid')
 
 
-class PostBase(Record):
-    """Shared fields across all board post variants."""
-
+class _PostBase(Record):
     id: PostId
     thread: ThreadId
     author: AuthorId
     text: Headline
     body: Body = ''
     reply_to: PostId | None = None
-    builds_on: tuple[PostId, ...] = Field(default=(), max_length=MAX_BUILDS_ON)
+    builds_on: tuple[PostId, ...] = Field(default=(), max_length=10)
     commit: CommitId | None = None
-    files: tuple[RelativePath, ...] = Field(default=(), max_length=MAX_FILES)
+    files: tuple[RelativePath, ...] = Field(default=(), max_length=32)
     concede: bool = False
 
     @model_validator(mode='after')
@@ -100,37 +76,37 @@ class PostBase(Record):
         return self
 
 
-class Plan(PostBase):
+class Plan(_PostBase):
     """Declares the exploration front or next step the author is taking."""
 
     kind: Literal['plan'] = 'plan'
 
 
-class Result(PostBase):
+class Result(_PostBase):
     """Reports an empirical finding or built artifact, optionally pinned to a commit."""
 
     kind: Literal['result'] = 'result'
 
 
-class RuledOut(PostBase):
+class RuledOut(_PostBase):
     """Records a dead end or concrete blocker so peers do not repeat it."""
 
     kind: Literal['ruled_out'] = 'ruled_out'
 
 
-class Ask(PostBase):
+class Ask(_PostBase):
     """Requests help from peers or a boundary decision from the person."""
 
     kind: Literal['ask'] = 'ask'
 
 
-class Task(PostBase):
+class Task(_PostBase):
     """Defines a claimable unit of work for a peer seat."""
 
     kind: Literal['task'] = 'task'
 
 
-class Objection(PostBase):
+class Objection(_PostBase):
     """Challenges a substantive flaw in a target post."""
 
     kind: Literal['objection'] = 'objection'
@@ -142,13 +118,13 @@ class Objection(PostBase):
         return self
 
 
-class Proposal(PostBase):
+class Proposal(_PostBase):
     """Offers a candidate synthesis for the lab question."""
 
     kind: Literal['proposal'] = 'proposal'
 
 
-class Check(PostBase):
+class Check(_PostBase):
     """Records a reproduction, out-of-sample challenge, or code-read check."""
 
     kind: Literal['check'] = 'check'
@@ -164,7 +140,7 @@ class Check(PostBase):
         return self
 
 
-class Message(PostBase):
+class Message(_PostBase):
     """Carries coordination replies or discussion inside a thread."""
 
     kind: Literal['message'] = 'message'

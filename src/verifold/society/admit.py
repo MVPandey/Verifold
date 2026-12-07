@@ -1,6 +1,5 @@
 """Live write admission rules enforced before appending an event to disk."""
 
-from datetime import datetime
 from typing import assert_never
 
 from verifold.protocol.events import (
@@ -45,6 +44,8 @@ def _admit_reply_semantics(board: Board, post: Post, reply_target: PostEntry | N
             raise AdmissionRefused(f'{post.kind} posts cannot set concede=True.')
         if reply_target is None or reply_target.post.author != post.author:
             raise AdmissionRefused('concede=True is allowed only when replying to your own post.')
+        if reply_target.post.concede:
+            raise AdmissionRefused('Cannot withdraw a withdrawal post.')
         if standings(board)[reply_target.post.id] == 'conceded':
             raise AdmissionRefused(f'Post {reply_target.post.id} is already withdrawn.')
 
@@ -81,13 +82,13 @@ def _admit_posted(board: Board, event: Posted) -> None:
     _admit_reply_semantics(board, post, reply_target)
 
 
-def _admit_task_claimed(board: Board, event: TaskClaimed, now: datetime) -> None:
+def _admit_task_claimed(board: Board, event: TaskClaimed) -> None:
     _require_active_seat(board, event.agent)
     target = board.post_entry(event.task)
     if target is None or not isinstance(target.post, Task):
         raise AdmissionRefused(f'{event.task} is not a task post.')
 
-    view = next(item for item in task_views(board, now) if item.entry.post.id == event.task)
+    view = next(item for item in task_views(board, event.at) if item.entry.post.id == event.task)
     if view.status == 'withdrawn':
         raise AdmissionRefused(f'Task {event.task} was withdrawn.')
     if view.status == 'done':
@@ -125,7 +126,7 @@ def _admit_closed(board: Board, event: LabClosed) -> None:
         raise AdmissionRefused(f'Proposal {event.proposal} was withdrawn.')
 
 
-def _admit_open_event(board: Board, event: _OpenEvent, now: datetime) -> None:
+def _admit_open_event(board: Board, event: _OpenEvent) -> None:
     match event:
         case LabClosed():
             _admit_closed(board, event)
@@ -137,7 +138,7 @@ def _admit_open_event(board: Board, event: _OpenEvent, now: datetime) -> None:
         case Posted():
             _admit_posted(board, event)
         case TaskClaimed():
-            _admit_task_claimed(board, event, now)
+            _admit_task_claimed(board, event)
         case MapUpdated():
             _admit_map_updated(board, event)
         case NotesUpdated():
@@ -146,8 +147,8 @@ def _admit_open_event(board: Board, event: _OpenEvent, now: datetime) -> None:
             assert_never(event)
 
 
-def admit(board: Board, event: Event, now: datetime) -> None:
-    """Validate `event` against live board invariants at `now`, raising `AdmissionRefused` on failure."""
+def admit(board: Board, event: Event) -> None:
+    """Validate `event` against live board invariants, raising `AdmissionRefused` on failure."""
     if event.seq != board.seq + 1:
         raise AdmissionRefused(f'Expected seq {board.seq + 1}, got {event.seq}.')
     if board.last_at is not None and event.at < board.last_at:
@@ -161,4 +162,4 @@ def admit(board: Board, event: Event, now: datetime) -> None:
     if board.state != 'open':
         raise AdmissionRefused(f'Cannot record {event.type} while lab is {board.state}.')
 
-    _admit_open_event(board, event, now)
+    _admit_open_event(board, event)

@@ -131,13 +131,9 @@ def active_proposals(board: Board, post_standings: Mapping[PostId, Standing] | N
     resolved = post_standings if post_standings is not None else standings(board)
     latest_by_author: dict[AuthorId, PostEntry] = {}
     for entry in board.posts:
-        if isinstance(entry.post, Proposal):
+        if isinstance(entry.post, Proposal) and resolved[entry.post.id] != 'conceded':
             latest_by_author[entry.post.author] = entry
-    return tuple(
-        ProposalView(entry=entry, standing=resolved[entry.post.id])
-        for entry in latest_by_author.values()
-        if resolved[entry.post.id] != 'conceded'
-    )
+    return tuple(ProposalView(entry=entry, standing=resolved[entry.post.id]) for entry in latest_by_author.values())
 
 
 def active_fronts(board: Board, post_standings: Mapping[PostId, Standing] | None = None) -> tuple[FrontView, ...]:

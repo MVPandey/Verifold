@@ -1,4 +1,6 @@
+import asyncio
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -25,6 +27,7 @@ from verifold.server import (
     CheckDraft,
     LabHub,
     PostDraft,
+    ServerError,
     create_mcp_server,
     format_brief,
     format_map,
@@ -32,7 +35,7 @@ from verifold.server import (
     format_threads,
 )
 from verifold.society import AdmissionRefused, fold
-from verifold.store import RecordFile, StoreError
+from verifold.store import RecordFile, StoreError, read_events
 
 T0 = datetime(2026, 12, 6, 18, 0, tzinfo=UTC)
 SHA = 'd' * 40
@@ -53,7 +56,6 @@ async def test_static_and_scale_token_budget_gates(tmp_path: Path) -> None:
     static_chars = len(INSTRUCTIONS) + len(serialized_tools)
     assert static_chars <= 7_500
 
-    # Synthetic 8-seat, 500-post, 12-section scale gate.
     events: list[Event] = [
         LabOpened(
             seq=1,
@@ -134,42 +136,71 @@ async def test_static_and_scale_token_budget_gates(tmp_path: Path) -> None:
     brief_text = format_brief(scale_board, 'seat-1', now, since=0)
     assert len(brief_text) <= 4_000
     assert static_chars + len(brief_text) <= 11_500
-    assert '(+920 chars; call notes())' in brief_text
+    assert ';' not in brief_text
+    assert '(+920 chars, call notes())' in brief_text
 
     delta_brief = format_brief(scale_board, 'seat-1', now, since=10)
     assert 'Recent posts (newest 8,' in delta_brief
 
 
-async def test_hub_disk_failure_leaves_board_unchanged_and_clamps_clock(
+async def test_hub_disk_failure_cancellation_shield_and_clock_clamping(
     tmp_path: Path,
     mocker: MockerFixture,
 ) -> None:
+    record_path = tmp_path / 'record.jsonl'
     current_time = T0 + timedelta(minutes=10)
 
-    def fake_clock() -> datetime:
-        return current_time
-
-    with RecordFile(tmp_path / 'record.jsonl') as record:
-        hub = LabHub(record, clock=fake_clock)
+    with RecordFile(record_path) as record:
+        hub = LabHub(record, clock=lambda: current_time)
         await hub.commit(lambda _b, seq, at: LabOpened(seq=seq, at=at, question='Test atomicity'))
         await hub.commit(
             lambda _b, seq, at: AgentJoined(seq=seq, at=at, agent='claude-1', harness='c', model='m', family='f')
         )
 
-        # Backward naive clock jump is clamped to board.last_at in UTC.
-        current_time = datetime(2026, 12, 6, 17, 0)  # naive and 1h10m earlier
+        # Backward clock jump is clamped to board.last_at.
+        current_time = T0 - timedelta(minutes=5)
         assert hub.now() == T0 + timedelta(minutes=10)
 
         snapshot_before_failure = hub.board
+        real_append = record.append
         mocker.patch.object(record, 'append', side_effect=StoreError('Disk full'))
         with pytest.raises(StoreError, match='Disk full'):
             await hub.update_notes('claude-1', 'Must not mutate in-memory board')
         assert hub.board == snapshot_before_failure
 
+        # Restore real append wrapped with a thread sync barrier to simulate CancelledError mid-write.
+        entered_write = asyncio.Event()
+        release_write = threading.Event()
+        loop = asyncio.get_running_loop()
 
-async def test_hub_and_view_validation_errors(tmp_path: Path) -> None:
+        def blocking_append(*events: Event) -> None:
+            loop.call_soon_threadsafe(entered_write.set)
+            release_write.wait(timeout=5)
+            real_append(*events)
+
+        mocker.patch.object(record, 'append', side_effect=blocking_append)
+        commit_task = asyncio.create_task(hub.update_notes('claude-1', 'Persisted despite client disconnect'))
+        await entered_write.wait()
+        commit_task.cancel()
+        release_write.set()
+        with pytest.raises(asyncio.CancelledError):
+            await commit_task
+
+        # Shielded commit completes disk write and folds hub.board so seq invariants never diverge!
+        assert hub.board == fold(read_events(record_path))
+        seat = hub.board.seat('claude-1')
+        assert seat is not None
+        assert seat.notes == 'Persisted despite client disconnect'
+
+
+async def test_hub_token_and_boundary_validation_errors(tmp_path: Path) -> None:
     with RecordFile(tmp_path / 'record.jsonl') as record:
-        hub = LabHub(record)
+        with pytest.raises(ServerError, match='must not be empty'):
+            LabHub(record, tokens={'claude-1': '   '})
+
+        hub = LabHub(record, tokens={'claude-1': 'valid-secret'})
+        assert await hub.verify_token('') is None
+
         await hub.commit(lambda _b, seq, at: LabOpened(seq=seq, at=at, question='Validation checks'))
         await hub.commit(
             lambda _b, seq, at: AgentJoined(seq=seq, at=at, agent='claude-1', harness='c', model='m', family='f')
@@ -177,10 +208,16 @@ async def test_hub_and_view_validation_errors(tmp_path: Path) -> None:
 
         assert format_threads(hub.board) == 'No threads yet.'
         assert 'Map is empty' in format_map(hub.board, None)
-        with pytest.raises(AdmissionRefused, match='Unknown thread'):
+        with pytest.raises(ServerError, match='Unknown thread'):
             format_thread(hub.board, 't-99')
-        with pytest.raises(AdmissionRefused, match='Unknown map section'):
+        with pytest.raises(ServerError, match='Unknown map section'):
             format_map(hub.board, 'missing')
+
+        # Pydantic ValidationError inside LabHub is translated into ServerError (never leaked raw).
+        with pytest.raises(ServerError, match='files requires a commit SHA'):
+            await hub.record_post('claude-1', PostDraft(kind='result', title='T1', text='Missing sha', files=('a.py',)))
+        with pytest.raises(ServerError, match='Invalid input'):
+            await hub.update_map('claude-1', 'arch', '   ', expected_rev=0)
 
         with pytest.raises(AdmissionRefused, match='either thread or title'):
             await hub.record_post('claude-1', PostDraft(kind='plan', text='x', thread='t-1', title='Both'))
@@ -198,7 +235,6 @@ async def test_hub_and_view_validation_errors(tmp_path: Path) -> None:
         with pytest.raises(AdmissionRefused, match='rev must be 0'):
             await hub.update_map('claude-1', 'arch', 'body', expected_rev=-1)
 
-        # Direct call without bearer auth context translates UnauthorizedSeat -> ToolError.
         server = create_mcp_server(hub)
         with pytest.raises(ToolError, match='Missing authenticated seat token'):
             await server.call_tool('brief', {})

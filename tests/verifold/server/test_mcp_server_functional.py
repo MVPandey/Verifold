@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import override
 
 import httpx2
-import pytest
 import uvicorn
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
@@ -116,10 +115,16 @@ async def test_multi_client_http_mcp_auth_races_claims_and_restart_replay(tmp_pa
         )
 
         async with _running_http_mcp(hub) as url:
-            # 1. Invalid or missing bearer token is rejected with HTTP 401 before session setup.
-            with pytest.raises(BaseExceptionGroup):
-                async with _seat_client(url, 'wrong-bearer-token') as bad_client:
-                    await bad_client.list_tools()
+            # 1. Missing or invalid bearer tokens return HTTP 401 Unauthorized before MCP session setup.
+            async with httpx2.AsyncClient() as unauth_http:
+                no_header = await unauth_http.post(url, json={'jsonrpc': '2.0', 'id': 1, 'method': 'ping'})
+                bad_header = await unauth_http.post(
+                    url,
+                    headers={'Authorization': 'Bearer wrong-bearer-token'},
+                    json={'jsonrpc': '2.0', 'id': 1, 'method': 'ping'},
+                )
+            assert no_header.status_code == 401
+            assert bad_header.status_code == 401
 
             async with (
                 _seat_client(url, tokens['claude-1']) as c_claude1,

@@ -1,9 +1,11 @@
-import sys
+import ast
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
+import verifold.protocol as protocol_pkg
 from verifold.protocol import (
     EVENT_ADAPTER,
     PERSON,
@@ -72,7 +74,7 @@ def test_all_event_variants_round_trip_json(event: Event) -> None:
 
 
 def test_lab_opened_rejects_unsupported_version() -> None:
-    with pytest.raises(ValidationError, match=f'Expected {RECORD_VERSION}'):
+    with pytest.raises(ValidationError, match=f'Input should be {RECORD_VERSION}'):
         EVENT_ADAPTER.validate_python(
             {
                 'type': 'lab_opened',
@@ -128,12 +130,31 @@ def test_event_validation_rejects_invalid_inputs(bad_event: dict[str, object]) -
 
 
 def test_protocol_package_performs_no_io_imports() -> None:
-    forbidden = {'fcntl', 'httpx', 'logging', 'socket', 'sqlite3', 'subprocess', 'uvicorn'}
-    protocol_modules = [
-        name for name in sys.modules if name == 'verifold.protocol' or name.startswith('verifold.protocol.')
-    ]
-    assert protocol_modules
-    for mod_name in protocol_modules:
-        module = sys.modules[mod_name]
-        imported = {getattr(val, '__name__', '') for val in vars(module).values() if hasattr(val, '__spec__')}
-        assert not (imported & forbidden), f'{mod_name} imported forbidden module: {imported & forbidden}'
+    forbidden = (
+        'verifold.society',
+        'verifold.store',
+        'verifold.server',
+        'verifold.runner',
+        'verifold.harnesses',
+        'fcntl',
+        'fastapi',
+        'httpx',
+        'httpx2',
+        'logging',
+        'mcp',
+        'os',
+        'pathlib',
+        'socket',
+        'sqlite3',
+        'subprocess',
+        'uvicorn',
+    )
+    protocol_dir = Path(protocol_pkg.__file__).parent
+    for py_file in protocol_dir.glob('*.py'):
+        tree = ast.parse(py_file.read_text(encoding='utf-8'))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert not alias.name.startswith(forbidden)
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                assert not node.module.startswith(forbidden)

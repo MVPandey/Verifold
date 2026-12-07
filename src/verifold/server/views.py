@@ -4,8 +4,9 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Final
 
-from verifold.protocol.ids import PostId, SeatId, SectionKey, ThreadId
+from verifold.protocol.ids import SeatId, SectionKey, ThreadId
 from verifold.protocol.posts import Result
+from verifold.server.errors import ServerError
 from verifold.society import (
     Board,
     PostEntry,
@@ -17,21 +18,14 @@ from verifold.society import (
     standings,
     task_views,
 )
-from verifold.society.errors import AdmissionRefused
 
 __all__ = (
     'format_brief',
     'format_map',
-    'format_post_ack',
     'format_thread',
     'format_threads',
 )
 
-MAX_PROPOSALS_SHOWN: Final = 4
-MAX_RESULTS_SHOWN: Final = 5
-MAX_OBSTACLES_SHOWN: Final = 6
-MAX_TASKS_SHOWN: Final = 5
-MAX_SINCE_DELTA: Final = 8
 MAX_NOTES_PREVIEW: Final = 280
 
 
@@ -82,7 +76,7 @@ def format_brief(board: Board, caller: SeatId, now: datetime, *, since: int = 0)
         + f': {_clip(p.entry.post.text, 56)}'
         for p in active_proposals(board, resolved)
     ]
-    _append_capped(lines, 'Proposals:', proposals, MAX_PROPOSALS_SHOWN)
+    _append_capped(lines, 'Proposals:', proposals, 4)
 
     results = [
         f'  - [{e.post.id}] {e.post.thread} {e.post.author} ({resolved[e.post.id]})'
@@ -91,7 +85,7 @@ def format_brief(board: Board, caller: SeatId, now: datetime, *, since: int = 0)
         for e in reversed(board.posts)
         if isinstance(e.post, Result) and is_standing(resolved[e.post.id])
     ]
-    _append_capped(lines, 'Standing results:', results, MAX_RESULTS_SHOWN)
+    _append_capped(lines, 'Standing results:', results, 5)
 
     obstacles = [
         f'  - [{o.entry.post.id}] ({o.status}'
@@ -99,7 +93,7 @@ def format_brief(board: Board, caller: SeatId, now: datetime, *, since: int = 0)
         + f') {o.entry.post.author}: {_clip(o.entry.post.text, 56)}'
         for o in reversed(obstacle_views(board, resolved))
     ]
-    _append_capped(lines, 'Ruled-out dead ends:', obstacles, MAX_OBSTACLES_SHOWN)
+    _append_capped(lines, 'Ruled-out dead ends:', obstacles, 6)
 
     open_tasks = [
         f'  - [{t.entry.post.id}] {t.entry.post.thread} '
@@ -112,7 +106,7 @@ def format_brief(board: Board, caller: SeatId, now: datetime, *, since: int = 0)
         for t in task_views(board, now, resolved)
         if t.status in {'open', 'claimed'}
     ]
-    _append_capped(lines, 'Active tasks:', open_tasks, MAX_TASKS_SHOWN)
+    _append_capped(lines, 'Active tasks:', open_tasks, 5)
 
     if board.sections:
         tags = ', '.join(f'{sec.key}@r{sec.rev}' for sec in board.sections)
@@ -120,10 +114,11 @@ def format_brief(board: Board, caller: SeatId, now: datetime, *, since: int = 0)
 
     seat = board.seat(caller)
     if seat is not None and seat.notes:
-        preview = _clip(seat.notes, MAX_NOTES_PREVIEW)
+        compact_notes = ' '.join(seat.notes.split())
+        preview = _clip(compact_notes, MAX_NOTES_PREVIEW)
         extra = (
-            f' (+{len(seat.notes) - MAX_NOTES_PREVIEW} chars; call notes())'
-            if len(seat.notes) > MAX_NOTES_PREVIEW
+            f' (+{len(compact_notes) - MAX_NOTES_PREVIEW} chars, call notes())'
+            if len(compact_notes) > MAX_NOTES_PREVIEW
             else ''
         )
         lines.append(f'Your notes: {preview}{extra}')
@@ -131,7 +126,7 @@ def format_brief(board: Board, caller: SeatId, now: datetime, *, since: int = 0)
     if since > 0:
         deltas = [entry for entry in board.posts if entry.seq > since]
         if deltas:
-            shown = deltas[-MAX_SINCE_DELTA:]
+            shown = deltas[-8:]
             skipped = len(deltas) - len(shown)
             label = (
                 f'Recent posts (since={since}):'
@@ -161,7 +156,7 @@ def format_thread(board: Board, thread_id: ThreadId, *, since: int = 0, full: bo
     """Format posts in `thread_id` after `since`, including bodies when `full=True`."""
     target = board.thread(thread_id)
     if target is None:
-        raise AdmissionRefused(f'Unknown thread {thread_id}.')
+        raise ServerError(f'Unknown thread {thread_id}.')
     resolved = standings(board)
     entries = [entry for entry in board.posts if entry.post.thread == thread_id and entry.seq > since]
     lines = [f'# {target.id}: {target.title} (seq={board.seq}, {len(entries)} posts shown)']
@@ -191,10 +186,5 @@ def format_map(board: Board, section: SectionKey | None = None) -> str:
         )
     found = board.section(section)
     if found is None:
-        raise AdmissionRefused(f'Unknown map section {section}.')
+        raise ServerError(f'Unknown map section {section}.')
     return f'# {found.key} (rev {found.rev}, by {found.author}, seq={found.updated_seq})\n{found.content}'
-
-
-def format_post_ack(post_id: PostId, thread_id: ThreadId, seq: int) -> str:
-    """Format a compact confirmation line after recording a post."""
-    return f'Recorded {post_id} in {thread_id} at seq={seq}.'

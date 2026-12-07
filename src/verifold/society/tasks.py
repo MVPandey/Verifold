@@ -19,10 +19,11 @@ __all__ = (
 )
 
 type TaskStatus = Literal['open', 'claimed', 'done', 'withdrawn']
-type _ClaimAction = tuple[int, datetime, Literal['claim'], SeatId, PostId, bool]
-type _PostAction = tuple[int, datetime, Literal['post'], SeatId, Post]
-type _LeaveAction = tuple[int, datetime, Literal['leave'], SeatId]
-type _TaskAction = _ClaimAction | _PostAction | _LeaveAction
+type _TaskAction = (
+    tuple[int, datetime, Literal['claim'], SeatId, PostId, bool]
+    | tuple[int, datetime, Literal['post'], SeatId, Post]
+    | tuple[int, datetime, Literal['leave'], SeatId]
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,8 +45,6 @@ def _record_action(
 ) -> None:
     match action:
         case (seq, at, 'claim', agent, task_id, released):
-            if task_id not in task_ids:
-                return
             if released:
                 steps_by_pair[(agent, task_id)].append((seq, at, 'end'))
                 return
@@ -70,7 +69,9 @@ def _record_action(
 
 def _collect_steps(board: Board, task_ids: set[PostId]) -> dict[tuple[SeatId, PostId], list[Step]]:
     claims: list[_TaskAction] = [
-        (claim.seq, claim.at, 'claim', claim.agent, claim.task, claim.released) for claim in board.claims
+        (claim.seq, claim.at, 'claim', claim.agent, claim.task, claim.released)
+        for claim in board.claims
+        if claim.task in task_ids
     ]
     posts: list[_TaskAction] = [
         (entry.seq, entry.at, 'post', entry.post.author, entry.post)
@@ -82,11 +83,9 @@ def _collect_steps(board: Board, task_ids: set[PostId]) -> dict[tuple[SeatId, Po
         for seat in board.seats
         if not seat.active and seat.left_at is not None
     ]
-    timeline = sorted((*claims, *posts, *leaves), key=lambda item: item[0])
-
     steps_by_pair: dict[tuple[SeatId, PostId], list[Step]] = defaultdict(list)
     touched_by_seat: dict[SeatId, set[PostId]] = defaultdict(set)
-    for action in timeline:
+    for action in sorted((*claims, *posts, *leaves), key=lambda item: item[0]):
         _record_action(action, task_ids, steps_by_pair, touched_by_seat)
     return steps_by_pair
 

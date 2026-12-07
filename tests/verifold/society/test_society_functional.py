@@ -46,7 +46,7 @@ def _at(minutes: int) -> datetime:
 
 
 def _commit(board: Board, history: list[Event], event: Event) -> Board:
-    admit(board, event, event.at)
+    admit(board, event)
     history.append(event)
     return apply(board, event)
 
@@ -121,15 +121,18 @@ def test_four_seat_two_family_collaborative_society_lifecycle() -> None:
         admit(
             board,
             MapUpdated(seq=8, at=_at(8), author='codex-2', section='design', content='Stale overwrite', rev=1),
-            _at(8),
         )
     board = _commit(
         board,
         history,
         MapUpdated(seq=8, at=_at(8), author='codex-2', section='design', content='64B slots + shadow index.', rev=2),
     )
-    assert board.section('design') is not None
-    assert board.section('benchmarks') is not None
+    design = board.section('design')
+    benchmarks = board.section('benchmarks')
+    assert design is not None
+    assert (design.rev, design.content) == (2, '64B slots + shadow index.')
+    assert benchmarks is not None
+    assert (benchmarks.rev, benchmarks.content) == (1, 'p99 baseline: 410ns.')
 
     # 3. Open thread with task + second task, test single-claim-per-seat, lease renewal, and expiry.
     board = _commit(
@@ -235,7 +238,7 @@ def test_four_seat_two_family_collaborative_society_lifecycle() -> None:
     assert [(o.entry.post.id, o.status, o.by) for o in obstacle_views(board)] == [('p-14', 'resolved', 'p-22')]
 
     with pytest.raises(AdmissionRefused, match='already done'):
-        admit(board, TaskClaimed(seq=23, at=_at(61), task='p-9', agent='claude-1'), _at(61))
+        admit(board, TaskClaimed(seq=23, at=_at(61), task='p-9', agent='claude-1'))
 
     # 5. Objection marks p-22 disputed (reopening p-9 and reverting p-14 to taken_up), then 3rd-seat cross-family
     # challenge check from claude-2 resolves the dispute and promotes p-22 to upheld.
@@ -332,7 +335,7 @@ def test_four_seat_two_family_collaborative_society_lifecycle() -> None:
     assert board.state == 'closed'
 
     with pytest.raises(AdmissionRefused, match='while lab is closed'):
-        admit(board, NotesUpdated(seq=30, at=_at(71), agent='claude-1', content='Late write'), _at(71))
+        admit(board, NotesUpdated(seq=30, at=_at(71), agent='claude-1', content='Late write'))
 
     # 7. Deterministic replay equivalence & immutability of earlier snapshots.
     assert fold(history) == board

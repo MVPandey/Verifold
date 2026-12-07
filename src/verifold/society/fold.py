@@ -23,28 +23,10 @@ __all__ = (
 )
 
 
-def _upsert_seat(seats: tuple[Seat, ...], updated: Seat) -> tuple[Seat, ...]:
-    if any(item.id == updated.id for item in seats):
-        return tuple(updated if item.id == updated.id else item for item in seats)
-    return (*seats, updated)
-
-
-def _upsert_section(sections: tuple[MapSection, ...], updated: MapSection) -> tuple[MapSection, ...]:
-    if any(item.key == updated.key for item in sections):
-        return tuple(updated if item.key == updated.key else item for item in sections)
-    return (*sections, updated)
-
-
 def _apply_posted(base: Board, event: Posted) -> Board:
     threads = base.threads
     if event.title is not None and base.thread(event.post.thread) is None:
-        new_thread = Thread(
-            id=event.post.thread,
-            title=event.title,
-            opened_by=event.post.author,
-            opened_seq=event.seq,
-        )
-        threads = (*threads, new_thread)
+        threads = (*threads, Thread(id=event.post.thread, title=event.title))
     entry = PostEntry(seq=event.seq, at=event.at, post=event.post)
     return replace(base, threads=threads, posts=(*base.posts, entry))
 
@@ -80,7 +62,12 @@ def apply(board: Board, event: Event) -> Board:
                 starting_angle=event.starting_angle,
                 is_steward=event.is_steward,
             )
-            result = replace(base, seats=_upsert_seat(base.seats, seat))
+            seats = (
+                tuple(seat if item.id == seat.id else item for item in base.seats)
+                if base.seat(seat.id) is not None
+                else (*base.seats, seat)
+            )
+            result = replace(base, seats=seats)
         case AgentLeft():
             existing = base.seat(event.agent)
             result = (
@@ -88,28 +75,18 @@ def apply(board: Board, event: Event) -> Board:
                 if existing is None
                 else replace(
                     base,
-                    seats=_upsert_seat(
-                        base.seats,
-                        replace(
-                            existing,
-                            active=False,
-                            left_reason=event.reason,
-                            left_seq=event.seq,
-                            left_at=event.at,
-                        ),
+                    seats=tuple(
+                        replace(item, active=False, left_reason=event.reason, left_seq=event.seq, left_at=event.at)
+                        if item.id == event.agent
+                        else item
+                        for item in base.seats
                     ),
                 )
             )
         case Posted():
             result = _apply_posted(base, event)
         case TaskClaimed():
-            step = ClaimStep(
-                seq=event.seq,
-                at=event.at,
-                task=event.task,
-                agent=event.agent,
-                released=event.released,
-            )
+            step = ClaimStep(seq=event.seq, at=event.at, task=event.task, agent=event.agent, released=event.released)
             result = replace(base, claims=(*base.claims, step))
         case MapUpdated():
             section = MapSection(
@@ -118,9 +95,13 @@ def apply(board: Board, event: Event) -> Board:
                 rev=event.rev,
                 author=event.author,
                 updated_seq=event.seq,
-                updated_at=event.at,
             )
-            result = replace(base, sections=_upsert_section(base.sections, section))
+            sections = (
+                tuple(section if item.key == section.key else item for item in base.sections)
+                if base.section(section.key) is not None
+                else (*base.sections, section)
+            )
+            result = replace(base, sections=sections)
         case NotesUpdated():
             existing = base.seat(event.agent)
             result = (
@@ -128,7 +109,9 @@ def apply(board: Board, event: Event) -> Board:
                 if existing is None
                 else replace(
                     base,
-                    seats=_upsert_seat(base.seats, replace(existing, notes=event.content, notes_seq=event.seq)),
+                    seats=tuple(
+                        replace(item, notes=event.content) if item.id == event.agent else item for item in base.seats
+                    ),
                 )
             )
         case _:
