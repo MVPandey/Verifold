@@ -1,13 +1,16 @@
-"""The errors of the society package."""
+"""Exception hierarchy for society state transitions and live admission rules."""
+
+from verifold.protocol.errors import VerifoldError
+
+__all__ = (
+    'AdmissionRefused',
+    'SocietyError',
+)
 
 
-class SocietyError(Exception):
-    """The base of every error that the society package raises."""
+class SocietyError(VerifoldError):
+    """Base error raised by pure society projections and admission checks."""
 
 
-class RejectedEvent(SocietyError):
-    """An event that does not fit the board. The message says what to change, so it can go back to the agent."""
-
-
-class NotFound(SocietyError):
-    """A lookup named something that is not on the board."""
+class AdmissionRefused(SocietyError):
+    """Raised when a candidate event breaks a live board rule."""

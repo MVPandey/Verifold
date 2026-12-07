@@ -1,17 +1,16 @@
-"""The errors of the runner package."""
+"""Exception hierarchy for Git workspaces, sandboxing, and ACP seat execution."""
+
+from verifold.protocol.errors import VerifoldError
+
+__all__ = (
+    'GitLabError',
+    'RunnerError',
+)
 
 
-class RunnerError(Exception):
-    """The base of every error that the runner package raises."""
+class RunnerError(VerifoldError):
+    """Base error raised by workspace setup and agent runner components."""
 
 
-class NoFileManager(RunnerError):
-    """No command on this computer opens a folder in a file manager, or the command failed."""
-
-
-class NoAgentFolder(RunnerError):
-    """A folder of the lab's agents is missing, or it is a link to another place and not a real folder of the lab."""
-
-
-class ModelRefused(RunnerError):
-    """A harness refused the model that the lab set for an agent, such as a model ID that the person typed."""
+class GitLabError(RunnerError):
+    """Raised when a Git command fails or a pinned commit/file is missing."""

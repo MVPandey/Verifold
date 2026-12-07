@@ -1,60 +1,67 @@
-"""The obstacles of the lab: the `ruled_out` posts of its lines of work, and what the posts that build on each made of it."""
+"""Permanent dead-end and obstacle registry projected from `RuledOut` posts."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Literal
 
-from verifold.protocol.events import Posted
-from verifold.protocol.join import ObstacleState
+from verifold.protocol.ids import PostId
 from verifold.protocol.posts import Plan, Result, RuledOut
-from verifold.society.board import Board
-from verifold.society.lines import is_line_of_work, withdraws
-from verifold.society.standing import standing
+from verifold.society.board import Board, PostEntry
+from verifold.society.standing import Standing, is_standing, standings
+
+__all__ = (
+    'ObstacleStatus',
+    'ObstacleView',
+    'obstacle_views',
+)
+
+type ObstacleStatus = Literal['open', 'taken_up', 'resolved']
 
 
 @dataclass(frozen=True, slots=True)
-class Obstacle:
-    """A `ruled_out` post as an obstacle: its state, and the posts that put it there."""
+class ObstacleView:
+    """One non-withdrawn `RuledOut` entry in the permanent dead-end registry."""
 
-    entry: Posted
-    state: ObstacleState
-    builders: tuple[Posted, ...]
+    entry: PostEntry
+    status: ObstacleStatus
+    by: PostId | None = None
+
+
+def obstacle_views(
+    board: Board,
+    post_standings: Mapping[PostId, Standing] | None = None,
+) -> tuple[ObstacleView, ...]:
     """
-    For `removed`, the results that stand and build on it. For `taken_up`, the plans and results that build on it.
-    Neither holds a post whose author conceded it, ruled it out, or left the lab.
+    Return all non-withdrawn `RuledOut` posts with their current status.
+
+    Resolved obstacles stay in the returned tuple so later seats never repeat dead ends.
     """
+    resolved = post_standings if post_standings is not None else standings(board)
+    resolved_by: dict[PostId, PostId] = {}
+    taken_up_by: dict[PostId, PostId] = {}
 
+    for entry in board.posts:
+        post = entry.post
+        if not is_standing(resolved[post.id]):
+            continue
+        if isinstance(post, Result):
+            for target_id in post.builds_on:
+                resolved_by[target_id] = post.id
+        elif isinstance(post, Plan):
+            for target_id in post.builds_on:
+                taken_up_by[target_id] = post.id
 
-def obstacles(board: Board) -> tuple[Obstacle, ...]:
-    """
-    Return every obstacle of the lab, oldest first, as `ObstacleState` defines it.
-
-    A record from before obstacles has its `ruled_out` posts as obstacles by the same rule.
-    """
-    lines = {opened.thread.id for opened in board.threads if is_line_of_work(opened.thread)}
-    return tuple(
-        _obstacle(board, entry)
-        for entry in board.posts
-        if isinstance(entry.post, RuledOut) and entry.post.thread in lines and not withdraws(board, entry.post)
-    )
-
-
-def _obstacle(board: Board, entry: Posted) -> Obstacle:
-    work = tuple(
-        other
-        for other in board.built_on(entry.post.id)
-        if isinstance(other.post, Plan | Result) and _holds(board, other)
-    )
-    removing = tuple(
-        other for other in work if isinstance(other.post, Result) and standing(board, other.post.id) != 'disputed'
-    )
-    if removing:
-        return Obstacle(entry=entry, state='removed', builders=removing)
-    return Obstacle(entry=entry, state='taken_up' if work else 'open', builders=work)
-
-
-def _holds(board: Board, work: Posted) -> bool:
-    # Whether a plan or a result still counts for an obstacle: its author is in the lab, did not concede it, and did
-    # not rule it out with a `ruled_out` that replies to it or builds on it.
-    author = work.post.author
-    around = (*board.replies(work.post.id), *board.built_on(work.post.id))
-    ruled = any(isinstance(other.post, RuledOut) and other.post.author == author for other in around)
-    return not ruled and not board.gone(author) and standing(board, work.post.id) != 'conceded'
+    views: list[ObstacleView] = []
+    for entry in board.posts:
+        if not isinstance(entry.post, RuledOut):
+            continue
+        post_id = entry.post.id
+        if resolved[post_id] == 'conceded':
+            continue
+        if post_id in resolved_by:
+            views.append(ObstacleView(entry=entry, status='resolved', by=resolved_by[post_id]))
+        elif post_id in taken_up_by:
+            views.append(ObstacleView(entry=entry, status='taken_up', by=taken_up_by[post_id]))
+        else:
+            views.append(ObstacleView(entry=entry, status='open'))
+    return tuple(views)

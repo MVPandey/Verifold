@@ -1,272 +1,187 @@
-"""Where posts stand after the objections, checks, and answers to them."""
+"""Epistemic standing, active seat fronts, and single-proposal supersession."""
 
-from verifold.protocol.agents import GUEST, UNKNOWN_FAMILY, Agent, same_family
-from verifold.protocol.events import Posted
-from verifold.protocol.ids import PERSON, AgentId, PostId
-from verifold.protocol.join import Standing
-from verifold.protocol.posts import Answer, Check, Close, Objection, Plan, Proposal, RuledOut
-from verifold.society.board import Board
-from verifold.society.desk import speaks_for_person
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Literal
 
+from verifold.protocol.ids import PERSON, AuthorId, PostId, SeatId
+from verifold.protocol.posts import Check, Objection, Plan, Proposal, Result
+from verifold.society.board import Board, PostEntry
 
-def standing(board: Board, post_id: PostId) -> Standing:
-    """
-    Return where a post stands. The first state that applies wins.
+__all__ = (
+    'FrontView',
+    'ProposalView',
+    'Standing',
+    'active_fronts',
+    'active_proposals',
+    'author_family',
+    'default_artifact_post',
+    'is_standing',
+    'standings',
+)
 
-    - `conceded`: the post's author accepted an objection to it.
-    - `disputed`: a check of the post failed, or an objection stands. A later check that holds overrules an
-      objection, unless the objector wrote that check.
-    - `held_up`: an independent rerun by another model held. That is a check with the method `rerun` that holds,
-      from another agent that took the rerun and so was given the clean copy of the post's pinned files, and
-      from another model than the post's. It does not say how the checker made the files of its check. `another_model` says when the models differ. In a record from before
-      agents took reruns, it is the check of a checker that Verifold started from another model family.
-    - `checked`: another agent's check holds.
-    - `open`: none of the above.
-
-    Checks and objections that their own authors conceded don't count.
-    """
-    replies = tuple(entry for entry in board.replies(post_id) if standing(board, entry.post.id) != 'conceded')
-    objections = tuple((entry.seq, entry.post) for entry in replies if isinstance(entry.post, Objection))
-    checks = tuple((entry.seq, entry.post) for entry in replies if isinstance(entry.post, Check))
-    if any(_conceded(board, objection) for _, objection in objections):
-        return 'conceded'
-    if any(check.outcome == 'fails' for _, check in checks):
-        return 'disputed'
-    if any(not _overruled(seq, objection, checks) for seq, objection in objections):
-        return 'disputed'
-    if any(_independent_rerun(board, post_id, seq, check) for seq, check in checks):
-        return 'held_up'
-    return 'checked' if checks else 'open'
+type Standing = Literal['conceded', 'disputed', 'upheld', 'checked', 'open']
+_STANDING_RANK: dict[Standing, int] = {'upheld': 3, 'checked': 2, 'open': 1, 'disputed': 0, 'conceded': -1}
 
 
-def waits_for_person(board: Board, post_id: PostId) -> bool:
-    """
-    Return whether an ask still waits for the person: the person gave no answer, and Verifold did not end it.
+@dataclass(frozen=True, slots=True)
+class ProposalView:
+    """Latest non-withdrawn synthesis proposal for one author."""
 
-    Verifold ends an ask that carries a request of a harness when the request ends without the person, as when the
-    agent's turn ends. An agent's own answer ends nothing, because no agent can mark it so. The answer that
-    carries out a coordinator's request for a move ends the wait: the person said yes to that request, or switched
-    on the coordinator's power to answer permission requests.
-    """
-    replies = [entry.post for entry in board.replies(post_id) if isinstance(entry.post, Answer)]
-    # An answer that carries out a request of the coordinator decides the ask, with the person's yes or power.
-    return not any(reply.author == PERSON or reply.ends_request or reply.for_request for reply in replies)
+    entry: PostEntry
+    standing: Standing
 
 
-def is_answered(board: Board, post_id: PostId, by: AgentId | None = None) -> bool:
-    """Return whether an answer replies to a post: any answer, or with `by`, an answer from that author."""
-    return any(
-        isinstance(entry.post, Answer) and (by is None or entry.post.author == by) for entry in board.replies(post_id)
-    )
+@dataclass(frozen=True, slots=True)
+class FrontView:
+    """Current exploration front for one active seat."""
+
+    seat: SeatId
+    family: str
+    headline: str
+    plan_id: PostId | None
 
 
-def takers(board: Board, call_id: PostId) -> tuple[AgentId, ...]:
-    """
-    Return the agents that took a call, each once, in the order that they took it.
+def author_family(board: Board, author: AuthorId) -> str:
+    """Return the model family of `author`, or `'person'` for the human owner."""
+    if author == PERSON:
+        return PERSON
+    seat = board.seat(author)
+    return seat.family if seat is not None else author
 
-    An agent of the lab takes a call with a plan that replies to it. The caller's own plan takes nothing. Nor does
-    the plan of an agent that left the lab since, so a call that only such agents took needs an agent again.
-    """
-    call = board.post(call_id)
-    workers = {
-        joined.agent.id for joined in board.agents if not joined.agent.checks and not board.gone(joined.agent.id)
-    }
-    return tuple(
-        dict.fromkeys(
-            entry.post.author
-            for entry in board.replies(call_id)
-            if isinstance(entry.post, Plan)
-            and call
-            and entry.post.author != call.post.author
-            and entry.post.author in workers
+
+def is_standing(value: Standing) -> bool:
+    """Return True when a post is neither withdrawn (`conceded`) nor `disputed`."""
+    return value not in {'conceded', 'disputed'}
+
+
+def _evaluate_peer_replies(board: Board, entry: PostEntry, replies: Sequence[PostEntry]) -> Standing:
+    target_author = entry.post.author
+    target_family = author_family(board, target_author)
+    challenges: list[tuple[int, AuthorId]] = []
+    holding_checks: list[tuple[int, AuthorId, str, str]] = []
+
+    for reply in replies:
+        if reply.post.author == target_author:
+            continue
+        reply_post = reply.post
+        if isinstance(reply_post, Objection):
+            challenges.append((reply.seq, reply_post.author))
+        elif isinstance(reply_post, Check):
+            if reply_post.outcome == 'fails':
+                challenges.append((reply.seq, reply_post.author))
+            elif reply_post.outcome == 'holds':
+                holding_checks.append(
+                    (reply.seq, reply_post.author, author_family(board, reply_post.author), reply_post.method)
+                )
+
+    unresolved = any(
+        not any(
+            check_seq > challenge_seq
+            and checker != challenger
+            and checker_family != target_family
+            and method in {'rerun', 'challenge'}
+            for check_seq, checker, checker_family, method in holding_checks
         )
+        for challenge_seq, challenger in challenges
     )
+    if unresolved:
+        return 'disputed'
+    if any(
+        checker_family != target_family and method in {'rerun', 'challenge'}
+        for _seq, _checker, checker_family, method in holding_checks
+    ):
+        return 'upheld'
+    return 'checked' if holding_checks else 'open'
 
 
-def is_open_call(board: Board, call_id: PostId) -> bool:
-    """Return whether a call still needs an agent: nobody took it, and the caller did not withdraw it."""
-    call = board.post(call_id)
-    withdrawn = any(
-        isinstance(entry.post, RuledOut) and call and entry.post.author == call.post.author
-        for entry in board.replies(call_id)
-    )
-    return not withdrawn and not takers(board, call_id)
-
-
-def _independent_rerun(board: Board, post_id: PostId, seq: int, check: Check) -> bool:
-    checker = board.agent(check.author)
-    target = board.post(post_id)
-    author = board.agent(target.post.author) if target else None
-    if check.outcome != 'holds' or check.method != 'rerun' or checker is None or target is None or author is None:
-        return False
-    if checker.agent.checks == post_id:
-        # A checker that Verifold started, in a record from before agents took reruns. It read nothing but its
-        # claim, and the families of the two seats decide, as they did then.
-        return other_family(author.agent, checker.agent)
-    # Any other check counts when it is the check of its author's take.
-    return check.take is not None and another_model(board, target, seq, check.author)
-
-
-def another_model(board: Board, post: Posted, seq: int, checker_id: AgentId) -> bool:
+def standings(board: Board) -> dict[PostId, Standing]:
     """
-    Return whether an agent's check at event `seq` comes from another model than the post that it checks.
+    Compute the standing of every post on `board` in chronological precedence order.
 
-    The two seats have different model families, as the person stated them or as their harnesses' entries have
-    them. Nobody knows the model of an invited agent whose family the person did not state, so such an agent's
-    model is never known to differ.
-
-    The record also holds the model that a harness reported for each turn, as that harness's own ID. Two seats of
-    one harness can state two families and still run one model. So when both seats have the same harness, and the
-    record has the model of the turn that wrote the post and of the turn that wrote the check, those two models
-    differ too. The IDs of two harnesses do not compare, and a record from before Verifold kept the model of a
-    turn has none, so there the families decide.
+    Precedence runs `conceded` > `disputed` > `upheld` > `checked` > `open`.
     """
-    author, checker = board.agent(post.post.author), board.agent(checker_id)
-    if author is None or checker is None or author is checker or not other_family(author.agent, checker.agent):
-        return False
-    wrote, checked = _model_at(board, author.agent.id, post.seq), _model_at(board, checker_id, seq)
-    one_harness = author.agent.harness == checker.agent.harness
-    return not (one_harness and wrote and checked and wrote.casefold() == checked.casefold())
-
-
-def other_family(author: Agent, checker: Agent) -> bool:
-    """Return whether two seats have different model families. A family that nobody knows differs from none."""
-    unknown = (GUEST, UNKNOWN_FAMILY)
-    if unknown in ((author.harness, author.model.family), (checker.harness, checker.model.family)):
-        return False
-    return not same_family(checker.model.family, author.model.family)
-
-
-def _model_at(board: Board, agent_id: AgentId, seq: int) -> str | None:
-    # The model that the agent's harness reported for the turn that ran at event `seq`, or `None`.
-    turn = next((start for start in reversed(board.starts) if start.agent == agent_id and start.seq < seq), None)
-    return turn.model if turn else None
-
-
-def _conceded(board: Board, objection: Objection) -> bool:
-    return any(isinstance(entry.post, Answer) and entry.post.accepts for entry in board.replies(objection.id))
-
-
-def _overruled(objection_seq: int, objection: Objection, checks: tuple[tuple[int, Check], ...]) -> bool:
-    return any(
-        seq > objection_seq and check.outcome == 'holds' and check.author != objection.author for seq, check in checks
-    )
-
-
-def candidates(board: Board) -> tuple[Posted, ...]:
-    """
-    Return the candidate answers that stand, oldest first: the newest proposal of each author, unless its author conceded it.
-
-    A side thread takes no proposal, and a proposal there in a record from before that rule is no candidate.
-    `society.candidates` says what a candidate is. This function is here because a close stands only while the
-    candidate that it names stands.
-    """
-    newest = {
-        entry.post.author: entry
+    by_id = {entry.post.id: entry for entry in board.posts}
+    conceded_ids = {
+        post.reply_to
         for entry in board.posts
-        if isinstance(entry.post, Proposal) and not board.is_side(entry.post.thread)
+        if (post := entry.post).concede
+        and post.reply_to is not None
+        and (target := by_id.get(post.reply_to)) is not None
+        and target.post.author == post.author
     }
-    return tuple(
-        entry
-        for entry in sorted(newest.values(), key=lambda entry: entry.seq)
-        if standing(board, entry.post.id) != 'conceded'
-    )
 
+    replies_by_target: dict[PostId, list[PostEntry]] = defaultdict(list)
+    for entry in board.posts:
+        reply_to = entry.post.reply_to
+        if reply_to is not None and entry.post.id not in conceded_ids:
+            replies_by_target[reply_to].append(entry)
 
-def closing(board: Board) -> Posted | None:
-    """
-    Return the post that says that the lab is done, when one stands: the newest close.
-
-    It stands until an objection to it stands, its author concedes one, its author withdraws it with a ruled-out
-    lead that replies to it, the person or the desk for the person posts to the lab after it, or the person asks
-    for changes to an offer of files for a deliverable after it. A close that names a candidate also stands only
-    while that candidate stands, so a newer proposal of the candidate's author, or its author's concession, ends the
-    close too. A close from before closes named a candidate names none, and this rule leaves it as it was. An older
-    close does not come back.
-    """
-    entry = next((entry for entry in reversed(board.posts) if isinstance(entry.post, Close)), None)
-    if entry is None or standing(board, entry.post.id) in {'disputed', 'conceded'}:
-        return None
-    named = entry.post.candidate if isinstance(entry.post, Close) else None
-    if named and all(candidate.post.id != named for candidate in candidates(board)):
-        return None
-    withdrawn = any(
-        isinstance(reply.post, RuledOut) and reply.post.author == entry.post.author
-        for reply in board.replies(entry.post.id)
-    )
-    # The person's new words to the lab open it again: the agents have something to do. A post of the desk with
-    # `on` is the person's word too, so it opens the lab in the same way. Words in a side thread reach only its
-    # members, words in the conversation reach the coordinator, and words in the desk chat reach the desk, so they
-    # are not words to the lab.
-    steered = any(
-        speaks_for_person(later.post)
-        and later.post.reply_to is None
-        and later.seq > entry.seq
-        and not board.is_side(later.post.thread)
-        and later.post.thread not in (board.conversation, board.desk_chat)
-        and not _for_listeners(board, later)
-        for later in board.posts
-    )
-    # The person's request for changes to an offer of files asks its author for more work.
-    asked = any(decided.decision == 'changes_asked' and decided.seq > entry.seq for decided in board.decisions)
-    return None if withdrawn or steered or asked else entry
-
-
-def _for_listeners(board: Board, said: Posted) -> bool:
-    # The person's words in the thread of a deliverable's offers are words to the lab only when they reach the
-    # whole lab: they name nobody, and no agent that offered files there or watches the thread was in the lab.
-    if not board.holds_offers(said.post.thread):
-        return False
-    return bool(said.post.mentions or board.offer_listeners(said.post.thread, said.seq))
-
-
-def disputes(board: Board, post_id: PostId) -> tuple[Posted, ...]:
-    """
-    Return the replies that dispute a post now, oldest first: each failed check and each objection that stands.
-
-    A reply that its own author conceded disputes nothing, and neither does an objection that a later check
-    overruled.
-    """
-    replies = tuple(entry for entry in board.replies(post_id) if standing(board, entry.post.id) != 'conceded')
-    checks = tuple((entry.seq, entry.post) for entry in replies if isinstance(entry.post, Check))
-    return tuple(
-        entry
-        for entry in replies
-        if (isinstance(entry.post, Check) and entry.post.outcome == 'fails')
-        or (isinstance(entry.post, Objection) and not _overruled(entry.seq, entry.post, checks))
-    )
-
-
-def conceded_to(board: Board, post_id: PostId) -> PostId | None:
-    """Return the objection to a post that the post's author accepted, or `None`."""
-    return next(
-        (
-            entry.post.id
-            for entry in board.replies(post_id)
-            if isinstance(entry.post, Objection)
-            and standing(board, entry.post.id) != 'conceded'
-            and _conceded(board, entry.post)
-        ),
-        None,
-    )
-
-
-def agreed(board: Board, close: Posted) -> tuple[AgentId, ...]:
-    """
-    Return the agents of the lab that agreed with a close, each once, in the order that they agreed.
-
-    An agent that left the lab after it agreed is still among them: the word that it gave is kept.
-    """
-    workers = {joined.agent.id for joined in board.agents if not joined.agent.checks}
-    return tuple(
-        dict.fromkeys(
-            reply.post.author
-            for reply in board.replies(close.post.id)
-            if isinstance(reply.post, Answer)
-            and reply.post.accepts
-            # An agent takes its agreement back when it concedes an objection to it.
-            and standing(board, reply.post.id) not in {'conceded', 'disputed'}
-            and reply.post.author in workers
-            and reply.post.author != close.post.author
+    return {
+        entry.post.id: (
+            'conceded'
+            if entry.post.id in conceded_ids
+            else _evaluate_peer_replies(board, entry, replies_by_target[entry.post.id])
         )
-    )
+        for entry in board.posts
+    }
+
+
+def active_proposals(board: Board, post_standings: Mapping[PostId, Standing] | None = None) -> tuple[ProposalView, ...]:
+    """Return at most one latest non-conceded proposal per author."""
+    resolved = post_standings if post_standings is not None else standings(board)
+    latest_by_author: dict[AuthorId, PostEntry] = {}
+    for entry in board.posts:
+        if isinstance(entry.post, Proposal) and resolved[entry.post.id] != 'conceded':
+            latest_by_author[entry.post.author] = entry
+    return tuple(ProposalView(entry=entry, standing=resolved[entry.post.id]) for entry in latest_by_author.values())
+
+
+def active_fronts(board: Board, post_standings: Mapping[PostId, Standing] | None = None) -> tuple[FrontView, ...]:
+    """Return each active seat's latest standing plan, falling back to `starting_angle`."""
+    resolved = post_standings if post_standings is not None else standings(board)
+    latest_plan: dict[AuthorId, PostEntry] = {}
+    for entry in board.posts:
+        if isinstance(entry.post, Plan) and is_standing(resolved[entry.post.id]):
+            latest_plan[entry.post.author] = entry
+
+    fronts: list[FrontView] = []
+    for seat in board.seats:
+        if not seat.active:
+            continue
+        plan_entry = latest_plan.get(seat.id)
+        fronts.append(
+            FrontView(
+                seat=seat.id,
+                family=seat.family,
+                headline=plan_entry.post.text
+                if plan_entry is not None
+                else (seat.starting_angle or '(no plan posted yet)'),
+                plan_id=plan_entry.post.id if plan_entry is not None else None,
+            )
+        )
+    return tuple(fronts)
+
+
+def default_artifact_post(board: Board) -> PostId | None:
+    """Return the strongest standing commit-bearing `Proposal` (or `Result` fallback) on `board`."""
+    resolved = standings(board)
+    proposals = [
+        (view.standing, view.entry)
+        for view in active_proposals(board, resolved)
+        if view.entry.post.commit is not None and is_standing(view.standing)
+    ]
+    if proposals:
+        _, best = max(proposals, key=lambda pair: (_STANDING_RANK[pair[0]], pair[1].seq))
+        return best.post.id
+
+    results = [
+        (resolved[entry.post.id], entry)
+        for entry in board.posts
+        if isinstance(entry.post, Result) and entry.post.commit is not None and is_standing(resolved[entry.post.id])
+    ]
+    if results:
+        _, best = max(results, key=lambda pair: (_STANDING_RANK[pair[0]], pair[1].seq))
+        return best.post.id
+    return None

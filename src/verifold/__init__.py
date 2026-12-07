@@ -1,6 +1,9 @@
-"""Verifold runs the coding agents that a person already has as a research society."""
+"""Verifold package metadata."""
 
-__all__ = ['DISTRIBUTION']
+from importlib.metadata import version
+from typing import Final
 
-DISTRIBUTION = 'verifold-ai'
-"""The PyPI name, because `verifold` on PyPI is another project. The import and the command stay `verifold`."""
+__all__ = ('DISTRIBUTION', '__version__')
+
+DISTRIBUTION: Final = 'verifold-ai'
+__version__: Final = version(DISTRIBUTION)

@@ -1,49 +1,159 @@
-from fakes import FAKE_HARNESS
+from datetime import UTC, datetime, timedelta
 
-from verifold.harnesses.catalog import CATALOG, NPX_PROJECT, available, catalog_with
-from verifold.protocol.settings import HarnessSettings
+import pytest
+
+from verifold.harnesses import (
+    HARNESS_CATALOG,
+    HarnessSpec,
+    UnknownHarness,
+    is_harness_installed,
+    resolve_harness,
+)
+from verifold.protocol import (
+    AgentJoined,
+    LabOpened,
+    Plan,
+    Posted,
+    Task,
+    TaskClaimed,
+    TurnEnded,
+    TurnStarted,
+)
+from verifold.society import (
+    AdmissionRefused,
+    admit,
+    apply,
+    budget_stop_reason,
+    fold,
+    task_views,
+    wakeup_prompt,
+)
+
+T0 = datetime(2026, 12, 6, 19, 0, tzinfo=UTC)
 
 
-def test_a_harness_is_available_when_its_command_and_its_adapter_are_on_the_path() -> None:
-    missing = FAKE_HARNESS.model_copy(update={'executable': 'no-such-harness-here'})
+def test_harness_catalog_lookup_custom_override_and_install_check() -> None:
+    assert {'claude-code', 'codex', 'gemini'} <= set(HARNESS_CATALOG)
+    claude = resolve_harness('claude-code')
+    assert claude.family == 'anthropic'
 
-    assert (available(FAKE_HARNESS), available(missing)) == (True, False)
-
-
-def test_the_catalog_names_each_harness_by_its_own_name() -> None:
-    assert all(name == entry.name for name, entry in CATALOG.items())
-
-
-def test_the_built_in_adapters_take_an_npm_project_of_their_own() -> None:
-    # npm would otherwise run a package from the node_modules of the folder that the adapter starts in, and read its
-    # .npmrc: the project, or an agent's worktree.
-    assert all(entry.command[:3] == ('npx', '--prefix', str(NPX_PROJECT)) for entry in CATALOG.values())
-
-
-def test_the_persons_harnesses_join_the_built_in_ones_and_replace_a_built_in_by_name() -> None:
-    harnesses = {
-        'gemini': HarnessSettings(command=('gemini', '--experimental-acp'), family='google'),
-        'codex': HarnessSettings(command=('codex-acp',), family='openai', title='My Codex', executable='codex'),
-    }
-
-    catalog = catalog_with(harnesses)
-
-    assert list(catalog) == ['claude-code', 'codex', 'gemini']
-    assert catalog['claude-code'] == CATALOG['claude-code']
-    gemini = catalog['gemini']
-    assert (gemini.title, gemini.executable, gemini.command, gemini.family) == (
-        'gemini',
-        'gemini',
-        ('gemini', '--experimental-acp'),
-        'google',
+    custom_spec = HarnessSpec(
+        name='local-acp',
+        title='Local ACP',
+        executable='python3',
+        command=('python3', '-V'),
+        family='local',
     )
-    assert (catalog['codex'].title, catalog['codex'].command) == ('My Codex', ('codex-acp',))
+    assert resolve_harness('local-acp', custom={'local-acp': custom_spec}) == custom_spec
+    assert is_harness_installed(custom_spec) is True
+
+    missing_spec = HarnessSpec(
+        name='missing',
+        title='Missing',
+        executable='definitely-not-installed-binary-xyz',
+        command=('definitely-not-installed-binary-xyz',),
+        family='none',
+    )
+    assert is_harness_installed(missing_spec) is False
+
+    with pytest.raises(UnknownHarness, match='Unknown harness'):
+        resolve_harness('unknown-harness')
 
 
-def test_a_harness_in_the_persons_settings_says_itself_whether_it_names_the_mcp_server() -> None:
-    mine = HarnessSettings(command=('codex-acp',), family='openai')
-    harnesses = {'codex': mine, 'other': mine.model_copy(update={'names_mcp_server': True})}
+def test_turn_events_protect_active_task_leases_and_track_budgets() -> None:
+    board = fold(
+        (
+            LabOpened(
+                seq=1,
+                at=T0,
+                question='Optimize allocator',
+                lease_minutes=15,
+                ends_at=T0 + timedelta(minutes=60),
+                budget_tokens=500,
+                budget_dollars=1.0,
+            ),
+            AgentJoined(
+                seq=2,
+                at=T0 + timedelta(minutes=1),
+                agent='claude-1',
+                harness='claude-code',
+                model='opus',
+                family='anthropic',
+                starting_angle='Slab arena',
+            ),
+            AgentJoined(
+                seq=3,
+                at=T0 + timedelta(minutes=1),
+                agent='codex-1',
+                harness='codex',
+                model='gpt',
+                family='openai',
+            ),
+            Posted(
+                seq=4,
+                at=T0 + timedelta(minutes=2),
+                title='Tasks',
+                post=Task(id='p-4', thread='t-4', author='claude-1', text='Run 30-min stress suite'),
+            ),
+            TaskClaimed(seq=5, at=T0 + timedelta(minutes=3), task='p-4', agent='codex-1'),
+        )
+    )
 
-    catalog = catalog_with(harnesses)
+    # Turn 1 wakeup prompt includes question and starting angle.
+    first_prompt = wakeup_prompt(board, 'claude-1', last_seen_seq=0)
+    assert first_prompt is not None
+    assert 'Slab arena' in first_prompt
 
-    assert (catalog['codex'].names_mcp_server, catalog['other'].names_mcp_server) == (False, True)
+    # Start codex-1's turn at t=5 (while its 15m lease until t=18 is standing).
+    start_turn = TurnStarted(seq=6, at=T0 + timedelta(minutes=5), agent='codex-1')
+    admit(board, start_turn)
+    board = apply(board, start_turn)
+
+    with pytest.raises(AdmissionRefused, match='already in an active turn'):
+        admit(board, TurnStarted(seq=7, at=T0 + timedelta(minutes=6), agent='codex-1'))
+    with pytest.raises(AdmissionRefused, match='no active turn to end'):
+        admit(board, TurnEnded(seq=7, at=T0 + timedelta(minutes=6), agent='claude-1'))
+
+    # Even at t=30 (past initial t=18 lease), codex-1's active turn protects its task claim!
+    assert task_views(board, T0 + timedelta(minutes=30))[0].holder == 'codex-1'
+    assert wakeup_prompt(board, 'codex-1', last_seen_seq=0) is None  # in_turn seats are not re-woken
+
+    end_turn = TurnEnded(
+        seq=7,
+        at=T0 + timedelta(minutes=31),
+        agent='codex-1',
+        tokens=300,
+        cost_dollars=0.4,
+        stop_reason='end_turn',
+    )
+    admit(board, end_turn)
+    board = apply(board, end_turn)
+    assert board.total_tokens == 300
+    assert board.total_cost_dollars == pytest.approx(0.4)
+    assert budget_stop_reason(board, T0 + timedelta(minutes=31)) is None
+    assert budget_stop_reason(board, T0 + timedelta(minutes=61)) == 'time_limit_reached'
+
+    # Peer post triggers doorbell for codex-1, while own post does not wake author.
+    peer_plan = Posted(
+        seq=8,
+        at=T0 + timedelta(minutes=32),
+        post=Plan(id='p-8', thread='t-4', author='claude-1', text='Try thread-local magazine'),
+    )
+    board = apply(board, peer_plan)
+    assert wakeup_prompt(board, 'claude-1', last_seen_seq=7) is None
+    doorbell = wakeup_prompt(board, 'codex-1', last_seen_seq=7)
+    assert doorbell is not None
+    assert '1 peer update(s)' in doorbell
+
+    # Exceeding token or dollar limits triggers budget_stop_reason.
+    board_tokens = apply(
+        board,
+        TurnEnded(seq=9, at=T0 + timedelta(minutes=33), agent='codex-1', tokens=250, cost_dollars=0.1),
+    )
+    assert budget_stop_reason(board_tokens, T0 + timedelta(minutes=33)) == 'token_budget_reached'
+
+    board_dollars = apply(
+        board,
+        TurnEnded(seq=9, at=T0 + timedelta(minutes=33), agent='codex-1', tokens=10, cost_dollars=0.7),
+    )
+    assert budget_stop_reason(board_dollars, T0 + timedelta(minutes=33)) == 'dollar_budget_reached'

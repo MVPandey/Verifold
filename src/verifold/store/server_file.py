@@ -1,68 +1,80 @@
-"""The file that names the process serving a lab, so that `verifold stop` can find it from another terminal."""
+"""Live daemon discovery file (`server.json`) with `psutil` PID creation-time verification."""
 
-from collections.abc import Generator
-from contextlib import contextmanager
+import os
+import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 import psutil
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
-from verifold.protocol.record import Record
+from verifold.protocol.posts import Record
+from verifold.store.errors import StoreError
 
-SERVER_FILE = 'server.json'
-"""The file in the lab folder that names the process serving the lab."""
+__all__ = (
+    'ServerInfo',
+    'remove_server_file',
+    'running_server',
+    'write_server_file',
+)
 
-START_TOLERANCE = 1.0
-"""Seconds by which two readings of one process's start time can differ, such as after a clock change on Linux."""
 
+class ServerInfo(Record):
+    """Connection and process-identity metadata for a running lab daemon."""
 
-class ServerProcess(Record):
-    """The process that serves a lab. Its start time tells it apart from a later process that gets the same ID."""
-
-    pid: int
+    pid: int = Field(ge=1)
     started: float
-    opens: bool = False
-    """Whether the process opens the lab in the browser when it gets the open signal. An older server would stop."""
+    port: int = Field(ge=1, le=65_535)
+    control_token: str = Field(min_length=16)
 
 
-@contextmanager
-def server_file(path: Path) -> Generator[None]:
-    """Name this process in `path` while the block runs, and remove the file after it."""
-    this = psutil.Process()
+def _reject_symlink(path: Path) -> None:
+    if path.parent.is_symlink() or path.is_symlink():
+        raise StoreError(f'Refusing to use symlinked server path {path}.')
+
+
+def write_server_file(path: Path, info: ServerInfo) -> None:
+    """Atomically write `info` to `path` with `0o600` owner-only permissions."""
+    _reject_symlink(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(ServerProcess(pid=this.pid, started=this.create_time()).model_dump_json())
+    payload = (info.model_dump_json() + '\n').encode('utf-8')
+    fd, tmp_name = tempfile.mkstemp(prefix='.server-', dir=path.parent)
+    tmp_path = Path(tmp_name)
     try:
-        yield
-    finally:
-        path.unlink(missing_ok=True)
+        os.fchmod(fd, 0o600)
+        os.write(fd, payload)
+        os.fsync(fd)
+        os.close(fd)
+        tmp_path.replace(path)
+    except OSError as error:
+        with suppress(OSError):
+            os.close(fd)
+        with suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        raise StoreError(f'Cannot write server file {path}: {error}') from error
 
 
-def running_server(path: Path) -> psutil.Process | None:
-    """Return the process that `path` names while it runs, or `None` when there is no such file or process."""
-    try:
-        named = ServerProcess.model_validate_json(path.read_text())
-        process = psutil.Process(named.pid)
-        same = abs(process.create_time() - named.started) < START_TOLERANCE
-    except (OSError, ValidationError, psutil.Error):
+def remove_server_file(path: Path) -> None:
+    """Remove `path` if present without raising when already absent."""
+    with suppress(OSError):
+        if not path.parent.is_symlink() and not path.is_symlink():
+            path.unlink(missing_ok=True)
+
+
+def running_server(path: Path) -> ServerInfo | None:
+    """Return `ServerInfo` when `path` names a live daemon process with matching `create_time`."""
+    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
         return None
-    return process if same else None
-
-
-def mark_opens(path: Path) -> None:
-    """Note in `path` that this server opens the lab on the open signal. Without the file, do nothing."""
     try:
-        named = ServerProcess.model_validate_json(path.read_text())
-        # A reader, such as `verifold stop`, must never see half a file.
-        fresh = path.with_name(f'{path.name}.new')
-        fresh.write_text(named.model_copy(update={'opens': True}).model_dump_json())
-        fresh.replace(path)
-    except (OSError, ValidationError):
-        return
-
-
-def named_server(path: Path) -> ServerProcess | None:
-    """Return what `path` says about the server, or `None` when there is no such file."""
-    try:
-        return ServerProcess.model_validate_json(path.read_text())
+        info = ServerInfo.model_validate_json(path.read_bytes())
     except (OSError, ValidationError):
         return None
+    try:
+        proc = psutil.Process(info.pid)
+        if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+            return None
+        if abs(proc.create_time() - info.started) > 1.0:
+            return None
+    except psutil.Error:
+        return None
+    return info
