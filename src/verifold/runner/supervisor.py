@@ -104,6 +104,8 @@ class LabSupervisor:
                     seq=seq,
                     at=at,
                     question=config.question,
+                    deliverable=config.deliverable,
+                    deep_research=config.deep_research,
                     lease_minutes=config.lease_minutes,
                     ends_at=config.ends_at,
                     budget_tokens=config.budget_tokens,
@@ -111,13 +113,12 @@ class LabSupervisor:
                 )
             )
         else:
-            for existing in self.hub.board.seats:
-                if existing.in_turn:
-                    await self.hub.commit(
-                        lambda _b, seq, at, sid=existing.id: TurnEnded(
-                            seq=seq, at=at, agent=sid, stop_reason='recovered_crash'
-                        )
+            for existing in (s for s in self.hub.board.seats if s.in_turn):
+                await self.hub.commit(
+                    lambda _b, seq, at, sid=existing.id: TurnEnded(
+                        seq=seq, at=at, agent=sid, stop_reason='recovered_crash'
                     )
+                )
             if self.hub.board.state == 'open' and any(
                 v is not None for v in (config.ends_at, config.budget_tokens, config.budget_dollars)
             ):
@@ -160,8 +161,7 @@ class LabSupervisor:
                 tasks = list(self._seat_tasks.values())
                 for task in tasks:
                     task.cancel()
-                if tasks:
-                    await asyncio.gather(*tasks, return_exceptions=True)
+                await asyncio.gather(*tasks, return_exceptions=True)
                 self._seat_tasks.clear()
 
     def _has_failed_worker(self, *, raise_first: bool = False) -> bool:

@@ -16,6 +16,7 @@ __all__ = (
     'LabClosed',
     'LabOpened',
     'LabUpdated',
+    'MapContent',
     'MapUpdated',
     'NotesUpdated',
     'OneLine',
@@ -32,6 +33,7 @@ type OneLine = Annotated[
     StringConstraints(strip_whitespace=True, min_length=1, max_length=120),
     AfterValidator(single_line),
 ]
+type MapContent = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1_500)]
 
 
 class _EventBase(Record):
@@ -40,11 +42,13 @@ class _EventBase(Record):
 
 
 class LabOpened(_EventBase):
-    """Initializes a lab record with its question and resource bounds."""
+    """Initializes a lab record with its question, deliverable target, and resource bounds."""
 
     type: Literal['lab_opened'] = 'lab_opened'
     version: Literal[1] = RECORD_VERSION
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4_000)]
+    deliverable: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1_000)] = ''
+    deep_research: bool = False
     lease_minutes: int = Field(default=30, ge=1, le=1_440)
     ends_at: AwareDatetime | None = None
     budget_tokens: int | None = Field(default=None, ge=1)
@@ -128,7 +132,7 @@ class MapUpdated(_EventBase):
     type: Literal['map_updated'] = 'map_updated'
     author: AuthorId
     section: SectionKey
-    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1_500)]
+    content: MapContent
     rev: int = Field(ge=1)
 
 

@@ -42,7 +42,10 @@ def apply(board: Board, event: Event) -> Board:
             result = replace(
                 base,
                 state='open',
+                opened_at=event.at,
                 question=event.question,
+                deliverable=event.deliverable,
+                deep_research=event.deep_research,
                 lease_minutes=event.lease_minutes,
                 ends_at=event.ends_at,
                 budget_tokens=event.budget_tokens,

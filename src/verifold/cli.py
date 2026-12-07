@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -13,11 +13,15 @@ from pydantic import ValidationError
 from verifold.cli_commands import (
     run_apply_or_diff,
     run_close_or_stop,
+    run_map_write,
     run_say_or_steer,
 )
+from verifold.cli_doctor import run_doctor
 from verifold.cli_parser import build_parser, normalize_argv
+from verifold.cli_runs_config import run_config, run_runs
 from verifold.cli_skill import run_skill
 from verifold.cli_start import load_board_if_exists, run_start
+from verifold.cli_ui import run_ui, run_view
 from verifold.cli_watch import run_watch
 from verifold.protocol import VerifoldError
 from verifold.server import (
@@ -28,15 +32,16 @@ from verifold.server import (
     format_thread,
     format_threads,
 )
-from verifold.store import running_server
+from verifold.store import resolve_record_path, running_server
 
 __all__ = ('main',)
 
 
 def _run_status(args: argparse.Namespace, project_dir: Path) -> int:
     lab_dir = project_dir / '.verifold'
-    record_path = lab_dir / 'record.jsonl'
-    live = running_server(lab_dir / 'server.json')
+    record_path = resolve_record_path(project_dir, args.run_id)
+    is_active = args.run_id in {None, 'active'}
+    live = running_server(lab_dir / 'server.json') if is_active else None
     board = load_board_if_exists(record_path)
     woke_on: str | None = None
 
@@ -62,7 +67,7 @@ def _run_status(args: argparse.Namespace, project_dir: Path) -> int:
 
 
 def _run_read_view(args: argparse.Namespace, project_dir: Path) -> int:
-    board = load_board_if_exists(project_dir / '.verifold' / 'record.jsonl')
+    board = load_board_if_exists(resolve_record_path(project_dir, args.run_id))
     if args.command == 'thread':
         text = (
             format_threads(board)
@@ -75,35 +80,45 @@ def _run_read_view(args: argparse.Namespace, project_dir: Path) -> int:
     return 0
 
 
+_SYNC_COMMANDS: dict[str, Callable[[argparse.Namespace, Path], int]] = {
+    'status': _run_status,
+    'thread': _run_read_view,
+    'map': _run_read_view,
+    'runs': run_runs,
+    'list': run_runs,
+    'config': run_config,
+    'doctor': run_doctor,
+    'view': run_view,
+    'skill': lambda args, _proj: run_skill(args),
+}
+
+
 async def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser, raw_argv: Sequence[str]) -> int:
     project_dir = (args.project if args.project is not None else Path.cwd()).resolve()
-    match args.command:
-        case None:
-            parser.print_help()
-            code = 0
-        case 'status':
-            code = await asyncio.to_thread(_run_status, args, project_dir)
-        case 'thread' | 'map':
-            code = await asyncio.to_thread(_run_read_view, args, project_dir)
-        case 'watch':
-            code = await run_watch(
-                project_dir / '.verifold' / 'record.jsonl',
-                since=args.since,
-                no_follow=bool(args.no_follow),
-                as_json=bool(args.as_json),
-            )
-        case 'start':
-            code = await run_start(args, project_dir, raw_argv)
-        case 'stop':
-            code = await run_close_or_stop(args, project_dir, mode='stop')
-        case 'close':
-            code = await run_close_or_stop(args, project_dir, mode='close')
-        case 'say' | 'steer':
-            code = await run_say_or_steer(args, project_dir)
-        case 'skill':
-            code = await asyncio.to_thread(run_skill, args)
-        case _:
-            code = await run_apply_or_diff(args, project_dir)
+    code = 0
+    if args.command is None:
+        parser.print_help()
+    elif args.command == 'map' and (args.set_content is not None or args.content_file is not None):
+        code = await run_map_write(args, project_dir)
+    elif (sync_fn := _SYNC_COMMANDS.get(args.command)) is not None:
+        code = await asyncio.to_thread(sync_fn, args, project_dir)
+    elif args.command == 'watch':
+        code = await run_watch(
+            project_dir / '.verifold' / 'record.jsonl',
+            since=args.since,
+            no_follow=bool(args.no_follow),
+            as_json=bool(args.as_json),
+        )
+    elif args.command == 'ui':
+        code = await run_ui(args, project_dir)
+    elif args.command == 'start':
+        code = await run_start(args, project_dir, raw_argv)
+    elif args.command in {'stop', 'close'}:
+        code = await run_close_or_stop(args, project_dir, mode=args.command)
+    elif args.command in {'say', 'steer'}:
+        code = await run_say_or_steer(args, project_dir)
+    else:
+        code = await run_apply_or_diff(args, project_dir)
     return code
 
 

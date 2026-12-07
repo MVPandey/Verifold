@@ -40,10 +40,17 @@ def wakeup_prompt(board: Board, seat_id: SeatId, last_seen_seq: int) -> str | No
         question_head = (
             compact_q if len(compact_q) <= _MAX_QUESTION_PREVIEW else compact_q[: _MAX_QUESTION_PREVIEW - 3] + '...'
         )
+        deliv = f'Deliverable: {board.deliverable}\n' if board.deliverable else ''
         angle = f'Starting angle: {seat.starting_angle}\n' if seat.starting_angle else ''
+        research = (
+            'Deep research enabled: first use your native search or research subagents to survey prior work '
+            "and existing branches, update `map('prior-work')`, and post `ruled_out` dead ends before proposing.\n"
+            if board.deep_research
+            else ''
+        )
         return (
             f'Lab question: {question_head}\n'
-            f'{angle}'
+            f'{deliv}{angle}{research}'
             'Call `brief(since=0)` on the `verifold` MCP server, explore your angle in this Git worktree, '
             'commit working artifacts, and post concise plans, results, or ruled-out dead ends.'
         )

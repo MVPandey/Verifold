@@ -89,8 +89,11 @@ class Board:
 
     state: LabState = 'unopened'
     seq: int = 0
+    opened_at: datetime | None = None
     last_at: datetime | None = None
     question: str = ''
+    deliverable: str = ''
+    deep_research: bool = False
     lease_minutes: int = 30
     ends_at: datetime | None = None
     budget_tokens: int | None = None

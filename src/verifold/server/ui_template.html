@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>__VF_TITLE__</title>
+  <style>
+    :root {
+      --bg: #101014; --card: #181720; --line: #2c2a36; --text: #f3f1f7;
+      --soft: #aaa5b6; --faint: #7d7889; --accent: #b49cff;
+      --ok: #46d39c; --warn: #f5b95f; --err: #f47c7f; color-scheme: dark;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f8f7fa; --card: #ffffff; --line: #e3e0ec; --text: #16151d;
+        --soft: #555064; --faint: #7a748a; --accent: #6d28d9;
+        --ok: #0f9d68; --warn: #b7791f; --err: #d6363c; color-scheme: light;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 system-ui, -apple-system, sans-serif; }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--card); }
+    .brand { font-weight: 700; font-size: 16px; letter-spacing: -0.02em; display: flex; gap: 8px; align-items: center; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); display: inline-block; }
+    .shell { display: grid; grid-template-columns: 280px 1fr; min-height: calc(100vh - 49px); }
+    aside { border-right: 1px solid var(--line); padding: 14px; display: flex; flex-direction: column; gap: 16px; }
+    main { padding: 18px 22px; display: flex; flex-direction: column; gap: 16px; max-width: 1120px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+    h1 { font-size: 18px; margin: 6px 0 4px; }
+    h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--faint); margin: 0 0 8px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .pill { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--soft); }
+    .pill.upheld, .pill.open-lab { border-color: var(--ok); color: var(--ok); }
+    .pill.checked { border-color: var(--accent); color: var(--accent); }
+    .pill.disputed, .pill.ruled_out, .pill.objection { border-color: var(--err); color: var(--err); }
+    .pill.ask { border-color: var(--warn); color: var(--warn); }
+    .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+    button, input, select, textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+    button { cursor: pointer; background: var(--card); font-weight: 600; }
+    button.active, button.primary { background: var(--accent); color: #101014; border-color: var(--accent); }
+    @media (prefers-color-scheme: light) { button.active, button.primary { color: #fff; } }
+    .run-item { display: block; width: 100%; text-align: left; padding: 8px 10px; margin-bottom: 6px; font-weight: 400; }
+    .run-item.sel { border-color: var(--accent); }
+    .meta { font-size: 12px; color: var(--soft); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    pre { margin: 8px 0 0; padding: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; word-break: break-word; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .post { border-bottom: 1px solid var(--line); padding: 10px 0; }
+    .post:last-child { border-bottom: 0; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--soft); margin-bottom: 8px; }
+    @media (max-width: 860px) { .shell { grid-template-columns: 1fr; } .grid2 { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="dot"></span><span>verifold</span></div>
+    <div id="vf-mode" class="meta"></div>
+  </header>
+  <div class="shell">
+    <aside id="vf-aside"></aside>
+    <main id="vf-main"></main>
+  </div>
+  <script type="application/json" id="vf-snapshot">__VF_SNAPSHOT_JSON__</script>
+  <script type="application/json" id="vf-live">__VF_LIVE_JSON__</script>
+  <script>
+    (() => {
+      let S = JSON.parse(document.getElementById('vf-snapshot').textContent);
+      const LIVE = JSON.parse(document.getElementById('vf-live').textContent);
+      let tab = 'overview', threadFilter = 'all', runScope = 'folder', msg = '';
+
+      const el = (tag, cls, txt) => {
+        const n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (txt !== undefined && txt !== null) n.textContent = String(txt);
+        return n;
+      };
+
+      async function api(path, opts = {}) {
+        if (!LIVE.token) return;
+        const headers = {'X-Verifold-Token': LIVE.token, ...(opts.headers || {})};
+        const r = await fetch(path, {...opts, headers});
+        let data = {};
+        try { data = await r.json(); } catch (_) { data = {error: r.statusText || 'Request failed'}; }
+        if (!r.ok) {
+          const det = Array.isArray(data.detail) ? data.detail.map(d => d.msg).join('. ') : data.detail;
+          msg = data.error || det || 'Request failed'; render(); return;
+        }
+        S = data; msg = 'Updated.'; render();
+      }
+
+      function loadRun(proj, runId) {
+        if (!LIVE.token) return;
+        const q = new URLSearchParams({project: proj, run: runId});
+        api('/api/snapshot?' + q.toString());
+      }
+
+      function postCard(p) {
+        const box = el('div', 'post');
+        const top = el('div', 'row');
+        top.append(el('span', 'mono', p.id), el('span', 'pill ' + p.kind, p.kind));
+        if (['proposal', 'result'].includes(p.kind)) top.append(el('span', 'pill ' + p.standing, p.standing));
+        if (p.check_info) top.append(el('span', 'pill', p.check_info));
+        top.append(el('span', 'meta', p.author + ' in ' + p.thread + ' (#' + p.seq + ')'));
+        if (p.commit) top.append(el('span', 'mono pill', p.commit.slice(0, 12)));
+        box.append(top, el('div', '', p.text));
+        if (p.builds_on && p.builds_on.length) box.append(el('div', 'meta', 'builds on: ' + p.builds_on.join(', ')));
+        if (p.body) box.append(el('pre', '', p.body));
+        return box;
+      }
+
+      function renderSidebar(aside) {
+        const runsCard = el('div', 'card');
+        const hdr = el('div', 'row');
+        hdr.append(el('h2', '', 'Sessions'));
+        if (LIVE.token) {
+          for (const sc of ['folder', 'all']) {
+            const b = el('button', runScope === sc ? 'active' : '', sc === 'folder' ? 'Folder' : 'All');
+            b.onclick = () => { runScope = sc; render(); };
+            hdr.append(b);
+          }
+        }
+        runsCard.append(hdr);
+        const list = runScope === 'all' ? S.global_runs : S.project_runs;
+        if (!list.length) runsCard.append(el('div', 'meta', 'No runs recorded yet.'));
+        for (const r of list) {
+          const sel = r.project_dir === S.project_dir && r.run_id === S.run_id;
+          const b = el('button', 'run-item' + (sel ? ' sel' : ''));
+          const tag = (runScope === 'all' ? '[' + r.project_dir.split('/').pop() + '] ' : '') + r.run_id.slice(0, 16);
+          b.append(el('div', 'mono', tag + ' (' + r.state + ')'), el('div', 'meta', r.question.slice(0, 56)));
+          if (LIVE.token) b.onclick = () => loadRun(r.project_dir, r.run_id);
+          runsCard.append(b);
+        }
+        aside.append(runsCard);
+
+        const seatsCard = el('div', 'card');
+        seatsCard.append(el('h2', '', 'Seats (' + S.seats.length + ')'));
+        if (!S.seats.length) seatsCard.append(el('div', 'meta', 'No seats joined.'));
+        for (const s of S.seats) {
+          const row = el('div', 'post');
+          row.append(el('div', 'mono', s.id + ' (' + s.family + ')' + (s.in_turn ? ' *running*' : '')));
+          const front = Array.isArray(S.fronts) ? S.fronts.find(f => f.seat === s.id) : null;
+          row.append(el('div', 'meta', (front && front.headline) || s.starting_angle || 'idle'));
+          seatsCard.append(row);
+        }
+        aside.append(seatsCard);
+      }
+
+      function renderOverview(main) {
+        const asks = S.posts.filter(p => p.kind === 'ask');
+        if (asks.length) {
+          const c = el('div', 'card'); c.append(el('h2', '', 'Asks for Person'));
+          asks.forEach(p => c.append(postCard(p))); main.append(c);
+        }
+        const g = el('div', 'grid2');
+        const resC = el('div', 'card'); resC.append(el('h2', '', 'Proposals & Results'));
+        const findings = S.posts.filter(p => p.kind === 'proposal' || p.kind === 'result').reverse();
+        if (!findings.length) resC.append(el('div', 'meta', 'No proposals or results yet.'));
+        findings.forEach(p => resC.append(postCard(p)));
+        const obsC = el('div', 'card'); obsC.append(el('h2', '', 'Ruled-Out Dead Ends'));
+        const obs = S.posts.filter(p => p.kind === 'ruled_out').reverse();
+        if (!obs.length) obsC.append(el('div', 'meta', 'No dead ends recorded.'));
+        obs.forEach(p => obsC.append(postCard(p)));
+        g.append(resC, obsC); main.append(g);
+      }
+
+      function renderThreads(main) {
+        const c = el('div', 'card');
+        const bar = el('div', 'row');
+        const allBtn = el('button', threadFilter === 'all' ? 'active' : '', 'All (' + S.posts.length + ')');
+        allBtn.onclick = () => { threadFilter = 'all'; render(); }; bar.append(allBtn);
+        for (const t of S.threads) {
+          const b = el('button', threadFilter === t.id ? 'active' : '', t.id + ': ' + t.title.slice(0, 24));
+          b.onclick = () => { threadFilter = t.id; render(); }; bar.append(b);
+        }
+        c.append(bar);
+        const shown = S.posts.filter(p => threadFilter === 'all' || p.thread === threadFilter);
+        if (!shown.length) c.append(el('div', 'meta', 'No posts in view.'));
+        shown.forEach(p => c.append(postCard(p)));
+        main.append(c);
+      }
+
+      function renderMap(main) {
+        for (const sec of S.sections) {
+          const c = el('div', 'card');
+          c.append(el('div', 'mono', sec.key + '@r' + sec.rev + ' (by ' + sec.author + ', #' + sec.updated_seq + ')'));
+          c.append(el('pre', '', sec.content));
+          main.append(c);
+        }
+        if (!S.sections.length) main.append(el('div', 'card meta', 'No shared map sections yet.'));
+        if (LIVE.token && S.run_id === 'active' && S.state === 'open') {
+          const ed = el('div', 'card'); ed.append(el('h2', '', 'Create or Edit Map Section'));
+          const kIn = el('input'); kIn.placeholder = 'section key (e.g. context or synthesis)';
+          const tIn = el('textarea'); tIn.rows = 5; tIn.placeholder = 'Markdown content...';
+          const save = el('button', 'primary', 'Save map section');
+          save.onclick = () => api('/api/map', {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({project_dir: S.project_dir, section: kIn.value.trim(), content: tIn.value})});
+          const kl = el('label', '', 'Section key'); kl.append(kIn);
+          const tl = el('label', '', 'Content'); tl.append(tIn);
+          ed.append(kl, tl, save); main.append(ed);
+        }
+      }
+
+      function renderSettings(main) {
+        const c = el('div', 'card'); c.append(el('h2', '', 'Effective Settings (' + S.project_name + ')'));
+        const pre = el('select');
+        for (const v of ['confirm', 'auto']) { const o = el('option', '', v); o.value = v; o.selected = S.settings.preflight === v; pre.append(o); }
+        const deep = el('input'); deep.type = 'checkbox'; deep.checked = S.settings.deep_research;
+        const sbx = el('input'); sbx.type = 'checkbox'; sbx.checked = S.settings.sandbox;
+        const seats = el('input'); seats.value = S.settings.seats; seats.placeholder = 'auto-detect (e.g. claude-code:2,codex:2)';
+        const deliv = el('input'); deliv.value = S.settings.deliverable; deliv.placeholder = 'Default target deliverable';
+        const glob = el('input'); glob.type = 'checkbox';
+        const wrap = (lbl, node) => { const l = el('label', '', lbl); l.append(node); return l; };
+        c.append(wrap('Pre-flight check before start', pre), wrap('Default seats', seats), wrap('Default deliverable', deliv));
+        const checks = el('div', 'row');
+        checks.append(wrap('Deep research by default', deep), wrap('OS sandbox', sbx), wrap('Save globally (~/.verifold)', glob));
+        c.append(checks);
+        if (LIVE.token) {
+          const btn = el('button', 'primary', 'Save settings');
+          btn.onclick = () => api('/api/config', {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({project_dir: S.project_dir, is_global: glob.checked, preflight: pre.value,
+              deep_research: deep.checked, sandbox: sbx.checked, seats: seats.value.trim(), deliverable: deliv.value.trim()})});
+          c.append(btn);
+        } else {
+          [pre, deep, sbx, seats, deliv, glob].forEach(n => { n.disabled = true; });
+          c.append(el('div', 'meta', 'Run `verifold ui` to edit settings in the browser.'));
+        }
+        main.append(c);
+      }
+
+      function render() {
+        const aside = document.getElementById('vf-aside'), main = document.getElementById('vf-main');
+        aside.replaceChildren(); main.replaceChildren();
+        document.getElementById('vf-mode').textContent = LIVE.token ? 'Live local UI (127.0.0.1)' : 'Static snapshot';
+        renderSidebar(aside);
+
+        const head = el('div', 'card');
+        const pills = el('div', 'row');
+        pills.append(el('span', 'pill ' + (S.state === 'open' ? 'open-lab' : ''), S.state),
+          el('span', 'mono pill', S.project_name + ' / ' + S.run_id.slice(0, 18)),
+          el('span', 'pill', 'seq=' + S.seq),
+          el('span', 'pill', '$' + S.total_cost_dollars.toFixed(2) + ' (' + S.total_tokens + ' tok)'));
+        if (S.daemon_pid) pills.append(el('span', 'pill upheld', 'daemon pid ' + S.daemon_pid));
+        if (S.deep_research) pills.append(el('span', 'pill checked', 'deep-research'));
+        if (LIVE.token) {
+          const rf = el('button', '', 'Refresh'); rf.onclick = () => loadRun(S.project_dir, S.run_id); pills.append(rf);
+        }
+        head.append(pills, el('h1', '', S.question || 'No lab opened in this directory yet.'));
+        if (S.deliverable) head.append(el('div', 'meta', 'Deliverable: ' + S.deliverable));
+        if (S.closed_summary) head.append(el('div', 'meta', 'Outcome: ' + S.closed_summary));
+        if (msg) head.append(el('div', 'meta', msg));
+        if (LIVE.token && S.run_id === 'active' && S.state === 'open') {
+          const sayRow = el('div', 'row'); sayRow.style.marginTop = '10px';
+          const txt = el('input'); txt.placeholder = 'Post guidance or answer an ask...'; txt.style.flex = '1';
+          const to = el('input'); to.placeholder = 'reply --to (optional p-ID)'; to.style.width = '180px';
+          const send = el('button', 'primary', 'Say');
+          send.onclick = () => api('/api/say', {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({project_dir: S.project_dir, text: txt.value.trim(), reply_to: to.value.trim() || null})});
+          sayRow.append(txt, to, send); head.append(sayRow);
+        }
+        main.append(head);
+
+        const tabs = el('div', 'tabs');
+        for (const [id, label] of [['overview', 'Findings'], ['threads', 'Threads (' + S.posts.length + ')'],
+          ['map', 'Shared Map (' + S.sections.length + ')'], ['settings', 'Settings']]) {
+          const b = el('button', tab === id ? 'active' : '', label);
+          b.onclick = () => { tab = id; render(); }; tabs.append(b);
+        }
+        main.append(tabs);
+        if (tab === 'overview') renderOverview(main);
+        else if (tab === 'threads') renderThreads(main);
+        else if (tab === 'map') renderMap(main);
+        else renderSettings(main);
+      }
+      render();
+    })();
+  </script>
+</body>
+</html>

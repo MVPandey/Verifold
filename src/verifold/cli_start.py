@@ -10,7 +10,6 @@ import signal
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Sequence
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
@@ -82,8 +81,7 @@ async def _spawn_detached(
     log_path = server_path.parent / 'daemon.log'
     proc = await asyncio.to_thread(_launch_detached_daemon, cmd, project_dir, log_path)
 
-    deadline = time.monotonic() + 10.0
-    while time.monotonic() < deadline:
+    for _ in range(500):
         if (info := await asyncio.to_thread(store.running_server, server_path)) is not None:
             board = await asyncio.to_thread(load_board_if_exists, record_path)
             if as_json:
@@ -104,13 +102,19 @@ def _build_run_config(args: argparse.Namespace, board: Board, settings: LabSetti
     minutes = args.minutes if args.minutes is not None else (settings.minutes if is_new else None)
     return LabRunConfig(
         question=args.question or board.question,
+        deliverable=args.deliverable if args.deliverable is not None else (settings.deliverable or board.deliverable),
+        deep_research=(
+            args.deep_research
+            if args.deep_research is not None
+            else bool(settings.deep_research or board.deep_research)
+        ),
         lease_minutes=args.lease_minutes or settings.lease_minutes or 30,
         ends_at=datetime.now(UTC) + timedelta(minutes=minutes) if minutes is not None else None,
         budget_dollars=args.budget if args.budget is not None else (settings.budget_dollars if is_new else None),
         budget_tokens=args.tokens if args.tokens is not None else (settings.budget_tokens if is_new else None),
         stop_when_idle=bool(args.stop_when_idle),
         quiet_seconds=0.15 if args.stop_when_idle else 1.0,
-        sandbox=bool(args.sandbox),
+        sandbox=bool(args.sandbox or settings.sandbox),
     )
 
 
@@ -146,16 +150,12 @@ async def run_start(args: argparse.Namespace, project_dir: Path, raw_argv: Seque
         board = Board()
 
     workspace = await GitWorkspace.open_or_init(project_dir, lab_dir)
+    await asyncio.to_thread(store.register_project, project_dir)
     config = _build_run_config(args, board, settings)
-    control_token = secrets.token_urlsafe(24)
-    start_seq = board.seq
-    watch_stop = asyncio.Event()
-
+    control_token, start_seq, watch_stop = secrets.token_urlsafe(24), board.seq, asyncio.Event()
     async with RecordFile(record_path) as record:
         supervisor = await asyncio.to_thread(
-            lambda: LabSupervisor(
-                workspace=workspace, record=record, seats=seats, custom_harnesses=settings.harness_map()
-            )
+            LabSupervisor, workspace=workspace, record=record, seats=seats, custom_harnesses=settings.harness_map()
         )
         installed_sigs: list[signal.Signals] = []
         loop = asyncio.get_running_loop()
@@ -173,7 +173,7 @@ async def run_start(args: argparse.Namespace, project_dir: Path, raw_argv: Seque
 
         watch_task = (
             asyncio.create_task(run_watch(record_path, since=start_seq, stop_event=watch_stop))
-            if not args.as_json and not args.daemon_child
+            if (not args.as_json and not args.daemon_child)
             else None
         )
         try:

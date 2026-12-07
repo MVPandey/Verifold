@@ -22,6 +22,8 @@ class LabRunConfig:
     """Lifecycle, timing, and resource bounds for opening or resuming a lab run."""
 
     question: str = ''
+    deliverable: str = ''
+    deep_research: bool = False
     lease_minutes: int = 30
     ends_at: datetime | None = None
     budget_tokens: int | None = None

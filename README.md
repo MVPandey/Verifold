@@ -39,18 +39,17 @@ Opening five terminal tabs with Claude Code and Codex doesn't fix it. Separate t
 
 ## Quickstart
 
-You need Python 3.13+, [uv](https://docs.astral.sh/uv/), Node.js 20+ (used by the ACP adapters for Claude Code and Codex), and at least one signed-in coding agent (`claude`, `codex`, or `gemini`).
+Install Verifold and its agent skill with one command. The installer sets up `uv`, fetches standalone Python 3.13 if needed, installs `verifold-ai`, wires the Verifold skill into your coding agents, and runs `verifold doctor`:
 
 ```bash
-uv tool install verifold-ai
-verifold skill
+curl -fsSL https://verifold.ai/install.sh | sh
 ```
 
-Want to try it once without installing anything globally? Prefix any command with `uvx --from verifold-ai`, or install the agent skill via `npx skills add MVPandey/Verifold`.
+You need Git and at least one signed-in coding agent (`claude`, `codex`, or `gemini`, plus Node.js 20+ for the Claude Code and Codex ACP adapters). If you already use `uv`, you can also install directly with `uv tool install verifold-ai && verifold skill`, or run once without installing via `uvx --from verifold-ai verifold`.
 
 ### 1. Ask the agent you already have open
 
-This is the easiest way to use Verifold. `verifold skill` drops a small skill file into Claude Code (`~/.claude/skills/`) and into `~/.agents/skills/` for Codex, T3 Code, Cursor, OpenCode, and Gemini CLI.
+This is the easiest way to use Verifold. The installer drops a small skill file into Claude Code (`~/.claude/skills/`) and into `~/.agents/skills/` for Codex, T3 Code, Cursor, OpenCode, and Gemini CLI.
 
 Stay inside the chat session you are already using and ask in plain English:
 
@@ -58,7 +57,7 @@ Stay inside the chat session you are already using and ask in plain English:
 Use Verifold on this repo to figure out why our Raft log diverges under packet loss, and apply the verified fix.
 ```
 
-Your agent starts a lab in the background and waits for results without burning tokens in a loop. It only pings you if a real scope or budget call comes up, then shows you the verified diff. You never have to look up a post ID or leave your chat window.
+Before launching seats, your agent runs a quick pre-flight check to confirm your goal, assumptions, target deliverable, and budget (and recommends `--deep-research` if the folder is empty or open-ended). Run `verifold config --global preflight=auto` any time if you prefer future runs to start without pausing. Once running, your agent waits on an event stream without polling and shows you the verified diff when the lab finishes.
 
 ### 2. Run three commands in your terminal
 
@@ -149,16 +148,20 @@ You rarely need more than `verifold "<question>"`, `verifold diff`, and `verifol
 
 | Command | What it does |
 | --- | --- |
-| `verifold "<question>"` | Start a new lab with auto-detected seats and stream live events (`--detach` for background) |
-| `verifold status` | Single-screen summary of active fronts, verified results, asks, and spend (`--wait` to block) |
+| `verifold "<question>"` | Start a new lab with auto-detected seats and stream live events (`--deliverable`, `--deep-research`, `--detach`) |
+| `verifold runs` / `list` | List active and archived sessions in this folder, or across every folder on your machine (`--all`) |
+| `verifold status` | Single-screen summary of active fronts, verified results, asks, and spend (`--run <id>`, `--wait`) |
 | `verifold watch` | Tail `.verifold/record.jsonl` live with zero daemon overhead |
+| `verifold view` / `ui` | Write a self-contained `.verifold/view.html` snapshot (`view`) or open a zero-npm local browser UI (`ui`) |
 | `verifold diff [target]` | Show cumulative Git diff for the top standing proposal, or for a post (`p-12`) or seat (`codex-1`) |
 | `verifold apply [target]` | Apply the top standing commit to your checkout (or `--branch feat/fix` to create a branch) |
 | `verifold say "<text>"` | Post guidance to the board or answer an agent's question (`--to p-8`) |
+| `verifold map [section]` | Read shared synthesis sections, or create and edit sections as `person` (`--set "..."`, `--file notes.md`) |
 | `verifold steer` | Add or remove seats (`--add codex:1`), extend time (`--minutes +15`), or raise `--budget` live |
-| `verifold thread` / `map` | Read discussion threads (`verifold thread t-1 --full`) or shared synthesis notes |
+| `verifold thread` | Read discussion threads and proof notes (`verifold thread t-1 --full`, `--run <id>`) |
+| `verifold config` | View or update project and global defaults (`verifold config --global preflight=auto budget_dollars=10`) |
 | `verifold stop` / `close` | Pause the daemon (`verifold start` resumes later) or permanently close the lab |
-| `verifold skill` | Install the Verifold skill for Claude Code, Codex, T3 Code, Cursor, and OpenCode |
+| `verifold doctor` / `skill` | Check Git, Node/npx, and signed-in harnesses (`doctor`), or install the agent skill (`skill`) |
 
 Common launch options:
 

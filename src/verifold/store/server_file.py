@@ -1,4 +1,4 @@
-"""Live daemon discovery file (`server.json`) with `psutil` PID creation-time verification."""
+"""Live daemon discovery file (`server.json`) and atomic `0o600` file writes."""
 
 import os
 import tempfile
@@ -15,6 +15,7 @@ __all__ = (
     'ServerInfo',
     'remove_server_file',
     'running_server',
+    'write_bytes_atomic',
     'write_server_file',
 )
 
@@ -28,30 +29,36 @@ class ServerInfo(Record):
     control_token: str = Field(min_length=16)
 
 
-def _reject_symlink(path: Path) -> None:
+def write_bytes_atomic(path: Path, payload: bytes, *, prefix: str = '.tmp-') -> None:
+    """Atomically write `payload` to `path` with `0o600` owner-only permissions."""
     if path.parent.is_symlink() or path.is_symlink():
-        raise StoreError(f'Refusing to use symlinked server path {path}.')
-
-
-def write_server_file(path: Path, info: ServerInfo) -> None:
-    """Atomically write `info` to `path` with `0o600` owner-only permissions."""
-    _reject_symlink(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = (info.model_dump_json() + '\n').encode('utf-8')
-    fd, tmp_name = tempfile.mkstemp(prefix='.server-', dir=path.parent)
+        raise StoreError(f'Refusing to write symlinked path {path}.')
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=prefix, dir=path.parent, suffix='.tmp')
+    except OSError as error:
+        raise StoreError(f'Cannot create temporary file in {path.parent}: {error}') from error
     tmp_path = Path(tmp_name)
+    closed = False
     try:
         os.fchmod(fd, 0o600)
         os.write(fd, payload)
         os.fsync(fd)
         os.close(fd)
+        closed = True
         tmp_path.replace(path)
     except OSError as error:
-        with suppress(OSError):
-            os.close(fd)
+        if not closed:
+            with suppress(OSError):
+                os.close(fd)
         with suppress(OSError):
             tmp_path.unlink(missing_ok=True)
-        raise StoreError(f'Cannot write server file {path}: {error}') from error
+        raise StoreError(f'Cannot write {path}: {error}') from error
+
+
+def write_server_file(path: Path, info: ServerInfo) -> None:
+    """Atomically write `info` to `path` with `0o600` owner-only permissions."""
+    write_bytes_atomic(path, (info.model_dump_json() + '\n').encode('utf-8'), prefix='.server-')
 
 
 def remove_server_file(path: Path) -> None:

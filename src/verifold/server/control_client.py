@@ -7,7 +7,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from verifold.protocol import PostId, Record, SeatId, ThreadId
+from verifold.protocol import MapContent, PostId, Record, SeatId, SectionKey, ThreadId
 from verifold.server.drafts import AgentPostKind
 from verifold.server.errors import ServerError
 from verifold.society import WaitTarget
@@ -16,6 +16,8 @@ __all__ = (
     'CloseRequest',
     'CloseResponse',
     'ControlClient',
+    'MapWriteRequest',
+    'MapWriteResponse',
     'SayRequest',
     'SayResponse',
     'SteerRequest',
@@ -103,6 +105,21 @@ class WaitResponse(Record):
     state: str
 
 
+class MapWriteRequest(Record):
+    """Payload for `POST /control/map`."""
+
+    section: SectionKey
+    content: MapContent
+
+
+class MapWriteResponse(Record):
+    """Response from `POST /control/map`."""
+
+    seq: int
+    section: SectionKey
+    rev: int
+
+
 class _ErrorBody(BaseModel):
     model_config = ConfigDict(frozen=True, extra='ignore')
     error: str | None = None
@@ -150,6 +167,10 @@ class ControlClient:
     def close(self, req: CloseRequest) -> CloseResponse:
         """Pause (`mode='stop'`) or close (`mode='close'`) the running daemon."""
         return CloseResponse.model_validate_json(self.request_bytes('POST', '/control/close', req))
+
+    def write_map(self, req: MapWriteRequest) -> MapWriteResponse:
+        """Create or update a shared map section as `person` via `/control/map`."""
+        return MapWriteResponse.model_validate_json(self.request_bytes('POST', '/control/map', req))
 
     def wait(self, *, since: int, until: WaitTarget, timeout: float) -> WaitResponse:
         """Block on `GET /control/wait` and return the parsed `WaitResponse`."""
