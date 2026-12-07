@@ -150,6 +150,7 @@ async def run_start(args: argparse.Namespace, project_dir: Path, raw_argv: Seque
         board = Board()
 
     workspace = await GitWorkspace.open_or_init(project_dir, lab_dir)
+    await asyncio.to_thread(store.register_project, project_dir)
     config = _build_run_config(args, board, settings)
     control_token, start_seq, watch_stop = secrets.token_urlsafe(24), board.seq, asyncio.Event()
     async with RecordFile(record_path) as record:
@@ -165,7 +166,6 @@ async def run_start(args: argparse.Namespace, project_dir: Path, raw_argv: Seque
                     installed_sigs.append(sig)
 
         def on_listening(port: int) -> None:
-            store.register_project(project_dir)
             started = psutil.Process(os.getpid()).create_time()
             store.write_server_file(
                 server_path, ServerInfo(pid=os.getpid(), started=started, port=port, control_token=control_token)

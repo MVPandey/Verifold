@@ -10,7 +10,7 @@ from typing import Annotated, Protocol
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 
-from verifold.protocol import PERSON, AgentLeft, LabClosed, LabUpdated, SeatId, VerifoldError
+from verifold.protocol import PERSON, AgentLeft, LabClosed, LabUpdated, MapUpdated, SeatId, VerifoldError
 from verifold.server.control_client import (
     CloseRequest,
     CloseResponse,
@@ -72,10 +72,17 @@ async def say_as_person(hub: LabHub, req: SayRequest) -> SayResponse:
 
 
 async def set_map_as_person(hub: LabHub, req: MapWriteRequest) -> MapWriteResponse:
-    """Create or overwrite map section `req.section` onto `hub` as `person`."""
-    current = hub.board.section(req.section)
-    expected_rev = current.rev if current is not None else 0
-    ev = await hub.update_map(PERSON, req.section, req.content, expected_rev)
+    """Create or overwrite map section `req.section` onto `hub` atomically as `person`."""
+    ev = await hub.commit(
+        lambda b, seq, at: MapUpdated(
+            seq=seq,
+            at=at,
+            author=PERSON,
+            section=req.section,
+            content=req.content,
+            rev=(sec.rev + 1 if (sec := b.section(req.section)) is not None else 1),
+        )
+    )
     return MapWriteResponse(seq=ev.seq, section=ev.section, rev=ev.rev)
 
 

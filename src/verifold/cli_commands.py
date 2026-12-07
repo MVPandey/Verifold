@@ -22,7 +22,7 @@ from verifold.server import (
     set_map_as_person,
 )
 from verifold.society import default_artifact_post
-from verifold.store import RecordFile, register_project, running_server
+from verifold.store import RecordFile, StoreError, register_project, running_server
 
 __all__ = (
     'run_apply_or_diff',
@@ -77,15 +77,19 @@ async def run_close_or_stop(args: argparse.Namespace, project_dir: Path, *, mode
 
 async def run_map_write(args: argparse.Namespace, project_dir: Path) -> int:
     """Create or update a shared map section as `person` online or offline."""
+    if args.run_id not in {None, 'active'}:
+        raise ServerError('Cannot modify map sections on an archived run.')
     if not args.section:
         raise ServerError('Pass a section key when writing to the shared map: verifold map <section> --set "...".')
     if args.set_content is not None and args.content_file is not None:
         raise ServerError('Pass either --set or --file, not both.')
-    text = (
-        await asyncio.to_thread(args.content_file.read_text, 'utf-8')
-        if args.content_file is not None
-        else str(args.set_content)
-    )
+    if args.content_file is not None:
+        try:
+            text = await asyncio.to_thread(args.content_file.read_text, 'utf-8')
+        except OSError as error:
+            raise StoreError(f'Cannot read map file {args.content_file}: {error}') from error
+    else:
+        text = str(args.set_content)
     req = MapWriteRequest(section=args.section, content=text)
     lab_dir = project_dir / '.verifold'
     if (live := await asyncio.to_thread(running_server, lab_dir / 'server.json')) is not None:

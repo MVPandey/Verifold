@@ -9,19 +9,19 @@ export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 if ! command -v uv >/dev/null 2>&1; then
   printf '%s\n' "Installing uv..."
   curl -LsSf https://astral.sh/uv/install.sh | sh
-  export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 fi
 
 printf '%s\n' "Installing verifold-ai..."
 uv tool install --upgrade --python ">=3.13" verifold-ai
 
-VERIFOLD_BIN="$(command -v verifold || true)"
-if [ -z "$VERIFOLD_BIN" ]; then
-  BIN_DIR="$(uv tool dir --bin 2>/dev/null || printf '%s' "$HOME/.local/bin")"
+BIN_DIR="$(uv tool dir --bin 2>/dev/null || printf '%s' "$HOME/.local/bin")"
+if [ -x "$BIN_DIR/verifold" ]; then
   VERIFOLD_BIN="$BIN_DIR/verifold"
+else
+  VERIFOLD_BIN="$(command -v verifold || true)"
 fi
 
-if [ ! -x "$VERIFOLD_BIN" ]; then
+if [ -z "$VERIFOLD_BIN" ] || [ ! -x "$VERIFOLD_BIN" ]; then
   printf '%s\n' "error: could not locate installed verifold executable." >&2
   exit 1
 fi

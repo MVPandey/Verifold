@@ -1,7 +1,5 @@
 """Project registry and record path lookup for active and archived lab runs."""
 
-import os
-import tempfile
 from contextlib import suppress
 from pathlib import Path
 
@@ -9,6 +7,7 @@ from pydantic import ValidationError
 
 from verifold.protocol.posts import Record
 from verifold.store.errors import StoreError
+from verifold.store.server_file import write_bytes_atomic
 
 __all__ = (
     'register_project',
@@ -35,16 +34,8 @@ def register_project(project_dir: Path, *, home_dir: Path | None = None) -> None
     if canonical in existing:
         return
     updated = _ProjectRegistry(projects=(*existing, canonical))
-    with suppress(OSError):
-        reg_path.parent.mkdir(parents=True, exist_ok=True)
-        fd, raw_tmp = tempfile.mkstemp(dir=reg_path.parent, prefix='.projects-', suffix='.tmp')
-        tmp_path = Path(raw_tmp)
-        try:
-            os.fchmod(fd, 0o600)
-            os.write(fd, updated.model_dump_json(indent=2).encode('utf-8') + b'\n')
-        finally:
-            os.close(fd)
-        tmp_path.replace(reg_path)
+    with suppress(StoreError):
+        write_bytes_atomic(reg_path, updated.model_dump_json(indent=2).encode('utf-8') + b'\n', prefix='.projects-')
 
 
 def registered_projects(*, home_dir: Path | None = None, extra_projects: tuple[Path, ...] = ()) -> tuple[Path, ...]:

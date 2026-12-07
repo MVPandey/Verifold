@@ -4,12 +4,10 @@ import argparse
 from collections.abc import Sequence
 from importlib.metadata import version
 from pathlib import Path
-from typing import Final
 
 from verifold import DISTRIBUTION
 
 __all__ = (
-    'KNOWN_COMMANDS',
     'build_parser',
     'normalize_argv',
     'parse_angle_flags',
@@ -34,8 +32,7 @@ def normalize_argv(argv: Sequence[str]) -> list[str]:
             continue
         if token.startswith('-'):
             return items
-        is_question = token not in KNOWN_COMMANDS and any(ch.isspace() for ch in token.strip())
-        return [*items[:idx], 'start', *items[idx:]] if is_question else items
+        return [*items[:idx], 'start', *items[idx:]] if len(token.split()) > 1 else items
     return items
 
 
@@ -168,7 +165,8 @@ def _register_git_and_setup_commands(sub: _SubParsers, common: argparse.Argument
     ui_cmd.add_argument('--no-open', action='store_true', help='Do not open a browser tab automatically.')
 
 
-def _build_with_commands() -> tuple[argparse.ArgumentParser, frozenset[str]]:
+def build_parser() -> argparse.ArgumentParser:
+    """Build the top-level and subcommand `argparse.ArgumentParser`."""
     sub_common = argparse.ArgumentParser(add_help=False)
     sub_common.add_argument('-C', '--project', type=Path, default=argparse.SUPPRESS, help='Target project directory.')
     sub_common.add_argument('--json', action='store_true', dest='as_json', default=argparse.SUPPRESS, help='Emit JSON.')
@@ -181,12 +179,4 @@ def _build_with_commands() -> tuple[argparse.ArgumentParser, frozenset[str]]:
     _register_lifecycle_commands(sub, sub_common)
     _register_board_commands(sub, sub_common)
     _register_git_and_setup_commands(sub, sub_common)
-    return parser, frozenset(sub.choices)
-
-
-def build_parser() -> argparse.ArgumentParser:
-    """Build the top-level and subcommand `argparse.ArgumentParser`."""
-    return _build_with_commands()[0]
-
-
-KNOWN_COMMANDS: Final[frozenset[str]] = _build_with_commands()[1]
+    return parser

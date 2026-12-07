@@ -16,6 +16,7 @@ __all__ = (
     'LabClosed',
     'LabOpened',
     'LabUpdated',
+    'MapContent',
     'MapUpdated',
     'NotesUpdated',
     'OneLine',
@@ -32,6 +33,7 @@ type OneLine = Annotated[
     StringConstraints(strip_whitespace=True, min_length=1, max_length=120),
     AfterValidator(single_line),
 ]
+type MapContent = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1_500)]
 
 
 class _EventBase(Record):
@@ -130,7 +132,7 @@ class MapUpdated(_EventBase):
     type: Literal['map_updated'] = 'map_updated'
     author: AuthorId
     section: SectionKey
-    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1_500)]
+    content: MapContent
     rev: int = Field(ge=1)
 
 

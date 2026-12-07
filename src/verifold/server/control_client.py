@@ -3,11 +3,11 @@
 import http.client
 import urllib.parse
 from http import HTTPStatus
-from typing import Annotated, Literal, Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from verifold.protocol import PostId, Record, SeatId, SectionKey, ThreadId
+from verifold.protocol import MapContent, PostId, Record, SeatId, SectionKey, ThreadId
 from verifold.server.drafts import AgentPostKind
 from verifold.server.errors import ServerError
 from verifold.society import WaitTarget
@@ -109,7 +109,7 @@ class MapWriteRequest(Record):
     """Payload for `POST /control/map`."""
 
     section: SectionKey
-    content: Annotated[str, Field(min_length=1, max_length=1_500)]
+    content: MapContent
 
 
 class MapWriteResponse(Record):

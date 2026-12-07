@@ -80,7 +80,7 @@ def test_config_cli_global_project_clamping_and_validation(
     proj_dir.mkdir()
     monkeypatch.setenv('HOME', str(home_dir))
 
-    # Global write with preflight=auto, sandbox=true, budget_dollars=12.5
+    # Global write with preflight=confirm, sandbox=true, budget_dollars=12.5
     assert (
         main(
             [
@@ -89,7 +89,7 @@ def test_config_cli_global_project_clamping_and_validation(
                 '--json',
                 'config',
                 '--global',
-                'preflight=auto',
+                'preflight=confirm',
                 'sandbox=true',
                 'budget_dollars=12.5',
                 'minutes=30',
@@ -98,16 +98,17 @@ def test_config_cli_global_project_clamping_and_validation(
         == 0
     )
     global_out = json.loads(capsys.readouterr().out)
-    assert global_out['effective']['preflight'] == 'auto'
+    assert global_out['effective']['preflight'] == 'confirm'
     assert global_out['effective']['sandbox'] is True
 
-    # Project overlay cannot turn off global sandbox=True or raise global budget_dollars=12.5!
+    # Project overlay cannot weaken global preflight=confirm, sandbox=True, or budget_dollars=12.5!
     assert (
         main(
             [
                 '-C',
                 str(proj_dir),
                 'config',
+                'preflight=auto',
                 'deep_research=true',
                 'sandbox=false',
                 'budget_dollars=50',
@@ -118,15 +119,16 @@ def test_config_cli_global_project_clamping_and_validation(
     )
     out = capsys.readouterr().out
     assert 'Updated' in out
+    assert 'preflight: confirm' in out
     assert 'deep_research: True' in out
     assert 'sandbox: True' in out
     assert 'budget_dollars: 12.5' in out
     assert 'deliverable: Paper with plots' in out
 
-    # Clearing a project key with =none works cleanly.
+    # Clearing a project key with =none works cleanly and returns consistent effective schema.
     assert main(['-C', str(proj_dir), '--json', 'config', 'deliverable=none']) == 0
     cleared = json.loads(capsys.readouterr().out)
-    assert cleared['effective']['deliverable'] is None
+    assert cleared['effective']['deliverable'] == ''
 
     # Plain `verifold config` reads effective values.
     assert main(['-C', str(proj_dir), '--json', 'config']) == 0
@@ -210,8 +212,12 @@ async def test_runs_history_global_index_archived_inspection_and_live_map_editin
     assert code == 0, err
     assert json.loads(out)['rev'] == 1
 
-    # Missing section or passing both --set and --file fails cleanly.
+    # Missing section, missing file, archived --run write, or passing both --set and --file fails cleanly.
     code, _, _ = await asyncio.to_thread(invoke, proj_a, 'map', '--set', 'no-section')
+    assert code == 1
+    code, _, _ = await asyncio.to_thread(invoke, proj_a, 'map', 'context', '--run', 'old', '--set', 'x')
+    assert code == 1
+    code, _, _ = await asyncio.to_thread(invoke, proj_a, 'map', 'context', '--file', str(tmp_path / 'missing.md'))
     assert code == 1
     code, _, _ = await asyncio.to_thread(invoke, proj_a, 'map', 'context', '--set', 'x', '--file', str(note_file))
     assert code == 1

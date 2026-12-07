@@ -4,15 +4,11 @@ import argparse
 import json
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Final
+
+from pydantic import ValidationError
 
 from verifold.server import RunSummary, clip, list_global_runs, list_project_runs
-from verifold.store import (
-    SettingValue,
-    StoreError,
-    load_settings,
-    save_settings_patch,
-)
+from verifold.store import ProjectSettings, SettingValue, StoreError, load_settings, save_settings_patch
 
 __all__ = (
     'format_runs',
@@ -20,12 +16,6 @@ __all__ = (
     'run_config',
     'run_runs',
 )
-
-_BOOL_KEYS: Final = frozenset({'deep_research', 'sandbox'})
-_INT_KEYS: Final = frozenset({'minutes', 'budget_tokens', 'lease_minutes'})
-_FLOAT_KEYS: Final = frozenset({'budget_dollars'})
-_STR_KEYS: Final = frozenset({'seats', 'deliverable', 'preflight'})
-_ALL_KEYS: Final = _BOOL_KEYS | _INT_KEYS | _FLOAT_KEYS | _STR_KEYS
 
 
 def format_runs(runs: Sequence[RunSummary], *, show_project: bool = False) -> str:
@@ -59,57 +49,36 @@ def run_runs(args: argparse.Namespace, project_dir: Path) -> int:
 
 
 def parse_config_assignment(raw: str) -> tuple[str, SettingValue]:
-    """Parse one `key=value` setting assignment into a typed `SettingValue`."""
+    """Parse one `key=value` setting assignment using `ProjectSettings` validation."""
     key, sep, raw_val = raw.partition('=')
     clean_key = key.strip()
-    if not sep or clean_key not in _ALL_KEYS:
-        known = ', '.join(sorted(_ALL_KEYS))
+    if not sep or clean_key not in ProjectSettings.model_fields:
+        known = ', '.join(sorted(ProjectSettings.model_fields))
         raise StoreError(f'Invalid config assignment {raw!r}. Expected KEY=VALUE with key in: {known}.')
     val = raw_val.strip()
     if val.lower() in {'none', 'null', ''}:
         return clean_key, None
-    if clean_key in _BOOL_KEYS:
-        if val.lower() in {'true', '1', 'yes', 'on'}:
-            return clean_key, True
-        if val.lower() in {'false', '0', 'no', 'off'}:
-            return clean_key, False
-        raise StoreError(f'Expected boolean (true/false) for {clean_key}, got {val!r}.')
-    if clean_key in _INT_KEYS:
-        try:
-            return clean_key, int(val)
-        except ValueError as error:
-            raise StoreError(f'Expected integer for {clean_key}, got {val!r}.') from error
-    if clean_key in _FLOAT_KEYS:
-        try:
-            return clean_key, float(val)
-        except ValueError as error:
-            raise StoreError(f'Expected number for {clean_key}, got {val!r}.') from error
-    return clean_key, val
+    try:
+        validated = ProjectSettings.model_validate({clean_key: val})
+    except ValidationError as error:
+        raise StoreError(f'Invalid value for {clean_key}: {error}') from error
+    parsed = validated.model_dump().get(clean_key)
+    if not isinstance(parsed, (str, int, float, bool)) and parsed is not None:
+        raise StoreError(f'Unsupported config value for {clean_key}.')
+    return clean_key, parsed
 
 
 def run_config(args: argparse.Namespace, project_dir: Path) -> int:
     """Show effective settings or apply `key=value` updates to project/global settings."""
     tokens = [tok for tok in args.entries if tok not in {'show', 'set'}]
+    written_path: Path | None = None
     if tokens:
         updates = dict(parse_config_assignment(tok) for tok in tokens)
         written_path, merged = save_settings_patch(project_dir, updates, is_global=bool(args.is_global))
-        if args.as_json:
-            print(
-                json.dumps(
-                    {
-                        'written': str(written_path),
-                        'effective': merged.model_dump(mode='json'),
-                    }
-                )
-            )
-        else:
-            print(f'Updated {written_path}')
-        if args.as_json:
-            return 0
     else:
         merged = load_settings(project_dir)
 
-    effective = {
+    effective: dict[str, SettingValue | list[str]] = {
         'seats': merged.seats or '(auto-detect)',
         'minutes': merged.minutes,
         'budget_dollars': merged.budget_dollars,
@@ -122,8 +91,10 @@ def run_config(args: argparse.Namespace, project_dir: Path) -> int:
         'custom_harnesses': [h.name for h in merged.harnesses],
     }
     if args.as_json:
-        print(json.dumps({'effective': effective}))
+        out = {'written': str(written_path), 'effective': effective} if written_path else {'effective': effective}
+        print(json.dumps(out))
     else:
-        lines = [f'{k}: {v}' for k, v in effective.items()]
-        print('\n'.join(lines))
+        if written_path is not None:
+            print(f'Updated {written_path}')
+        print('\n'.join(f'{k}: {v}' for k, v in effective.items()))
     return 0

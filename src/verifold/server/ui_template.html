@@ -79,8 +79,12 @@
         if (!LIVE.token) return;
         const headers = {'X-Verifold-Token': LIVE.token, ...(opts.headers || {})};
         const r = await fetch(path, {...opts, headers});
-        const data = await r.json();
-        if (!r.ok) { msg = data.error || data.detail || 'Request failed'; render(); return; }
+        let data = {};
+        try { data = await r.json(); } catch (_) { data = {error: r.statusText || 'Request failed'}; }
+        if (!r.ok) {
+          const det = Array.isArray(data.detail) ? data.detail.map(d => d.msg).join('. ') : data.detail;
+          msg = data.error || det || 'Request failed'; render(); return;
+        }
         S = data; msg = 'Updated.'; render();
       }
 
@@ -134,7 +138,8 @@
         for (const s of S.seats) {
           const row = el('div', 'post');
           row.append(el('div', 'mono', s.id + ' (' + s.family + ')' + (s.in_turn ? ' *running*' : '')));
-          row.append(el('div', 'meta', (S.fronts && S.fronts[s.id]) || s.starting_angle || 'idle'));
+          const front = Array.isArray(S.fronts) ? S.fronts.find(f => f.seat === s.id) : null;
+          row.append(el('div', 'meta', (front && front.headline) || s.starting_angle || 'idle'));
           seatsCard.append(row);
         }
         aside.append(seatsCard);

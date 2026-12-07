@@ -1,7 +1,5 @@
 """Two-level settings loader merging `~/.verifold/settings.json` with `.verifold/settings.json`."""
 
-import os
-import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Literal
@@ -11,10 +9,12 @@ from pydantic import ConfigDict, Field, StringConstraints, ValidationError
 from verifold.harnesses.catalog import HarnessSpec
 from verifold.protocol.posts import Record
 from verifold.store.errors import StoreError
+from verifold.store.server_file import write_bytes_atomic
 
 __all__ = (
     'LabSettings',
     'PreflightMode',
+    'ProjectSettings',
     'SettingValue',
     'load_settings',
     'save_settings_patch',
@@ -26,7 +26,9 @@ type PreflightMode = Literal['confirm', 'auto']
 type SettingValue = str | int | float | bool | None
 
 
-class _ProjectSettings(Record):
+class ProjectSettings(Record):
+    """Per-project `.verifold/settings.json` schema (excludes custom harness binaries)."""
+
     seats: _SeatSpecStr | None = None
     minutes: int | None = Field(default=None, ge=1, le=10_080)
     budget_dollars: float | None = Field(default=None, gt=0)
@@ -38,7 +40,7 @@ class _ProjectSettings(Record):
     preflight: PreflightMode | None = None
 
 
-class LabSettings(_ProjectSettings):
+class LabSettings(ProjectSettings):
     """Merged default settings for launching a Verifold lab."""
 
     model_config = ConfigDict(frozen=True, extra='ignore')
@@ -81,7 +83,7 @@ def load_settings(project_dir: Path, *, home_dir: Path | None = None) -> LabSett
 
     if (project_raw := _read_bytes_safe(project_path)) is not None:
         try:
-            overlay = _ProjectSettings.model_validate_json(project_raw)
+            overlay = ProjectSettings.model_validate_json(project_raw)
         except ValidationError as error:
             raise StoreError(
                 f'Invalid project settings {project_path} (custom harnesses belong in ~/.verifold/settings.json): {error}'
@@ -95,29 +97,15 @@ def load_settings(project_dir: Path, *, home_dir: Path | None = None) -> LabSett
             deliverable=overlay.deliverable if overlay.deliverable is not None else base.deliverable,
             deep_research=overlay.deep_research if overlay.deep_research is not None else base.deep_research,
             sandbox=True if base.sandbox else (overlay.sandbox if overlay.sandbox is not None else base.sandbox),
-            preflight=overlay.preflight if overlay.preflight is not None else base.preflight,
+            preflight=(
+                'confirm'
+                if base.preflight == 'confirm'
+                else (overlay.preflight if overlay.preflight is not None else base.preflight)
+            ),
             harnesses=base.harnesses,
         )
 
     return base
-
-
-def _write_json_atomic(path: Path, payload: bytes) -> None:
-    if path.parent.is_symlink() or path.is_symlink():
-        raise StoreError(f'Refusing to write symlinked settings path {path}.')
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, raw_tmp = tempfile.mkstemp(dir=path.parent, prefix='.settings-', suffix='.tmp')
-        tmp_path = Path(raw_tmp)
-        try:
-            os.fchmod(fd, 0o600)
-            os.write(fd, payload)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        tmp_path.replace(path)
-    except OSError as error:
-        raise StoreError(f'Cannot write settings file {path}: {error}') from error
 
 
 def save_settings_patch(
@@ -130,7 +118,7 @@ def save_settings_patch(
     """Validate and persist `updates` into global (`~/.verifold/`) or project (`.verifold/`) settings."""
     resolved_home = home_dir if home_dir is not None else Path.home()
     target = (resolved_home if is_global else project_dir) / '.verifold' / 'settings.json'
-    schema_cls: type[_ProjectSettings] = LabSettings if is_global else _ProjectSettings
+    schema_cls: type[ProjectSettings] = LabSettings if is_global else ProjectSettings
 
     current = schema_cls()
     if (existing_raw := _read_bytes_safe(target)) is not None:
@@ -146,5 +134,6 @@ def save_settings_patch(
     except ValidationError as error:
         raise StoreError(f'Invalid settings update for {target}: {error}') from error
 
-    _write_json_atomic(target, validated.model_dump_json(indent=2, exclude_none=True).encode('utf-8') + b'\n')
+    payload = validated.model_dump_json(indent=2, exclude_none=True).encode('utf-8') + b'\n'
+    write_bytes_atomic(target, payload, prefix='.settings-')
     return target, load_settings(project_dir, home_dir=resolved_home)

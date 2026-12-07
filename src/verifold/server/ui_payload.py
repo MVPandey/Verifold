@@ -1,30 +1,27 @@
-"""Typed UI snapshot models and serializers for `verifold view` and `verifold ui`."""
+"""Typed UI snapshot models and zero-npm single-file HTML renderer."""
 
+import html
+import json
+import re
 from datetime import UTC, datetime
+from importlib.resources import files
 from pathlib import Path
-
-from pydantic import Field
+from typing import Final
 
 from verifold.protocol.posts import Check, Record
 from verifold.server.runs_view import RunSummary, list_global_runs, list_project_runs
-from verifold.society import Board, LabState, MapSection, Seat, Thread, active_fronts, fold, standings
-from verifold.store import (
-    CorruptRecord,
-    LegacyRecord,
-    StoreError,
-    load_settings,
-    read_events,
-    resolve_record_path,
-    running_server,
-)
+from verifold.society import Board, FrontView, LabState, MapSection, Seat, Thread, active_fronts, fold, standings
+from verifold.store import LegacyRecord, load_settings, read_events, resolve_record_path, running_server
 
 __all__ = (
     'UiBoardSnapshot',
     'UiEffectiveSettings',
     'UiPost',
     'build_ui_snapshot',
-    'safe_json_for_html',
+    'render_ui_html',
 )
+
+_PLACEHOLDERS: Final = re.compile(r'__VF_(?:TITLE|LIVE_JSON|SNAPSHOT_JSON)__')
 
 
 class UiPost(Record):
@@ -61,7 +58,7 @@ class UiEffectiveSettings(Record):
 
 
 class UiBoardSnapshot(Record):
-    """Complete self-contained UI state for one selected project and run."""
+    """Complete immutable UI state for one selected project and run."""
 
     project_dir: str
     project_name: str
@@ -76,7 +73,7 @@ class UiBoardSnapshot(Record):
     total_tokens: int = 0
     total_cost_dollars: float = 0.0
     seats: tuple[Seat, ...] = ()
-    fronts: dict[str, str] = Field(default_factory=dict)
+    fronts: tuple[FrontView, ...] = ()
     threads: tuple[Thread, ...] = ()
     posts: tuple[UiPost, ...] = ()
     sections: tuple[MapSection, ...] = ()
@@ -85,13 +82,12 @@ class UiBoardSnapshot(Record):
     settings: UiEffectiveSettings
 
 
-def safe_json_for_html(model: Record) -> str:
-    """Serialize `model` to JSON with `<`, `>`, and `&` escaped for safe `<script>` embedding."""
-    return model.model_dump_json().replace('&', '\\u0026').replace('<', '\\u003c').replace('>', '\\u003e')
+def _escape_json_for_html(raw_json: str) -> str:
+    return raw_json.replace('&', '\\u0026').replace('<', '\\u003c').replace('>', '\\u003e')
 
 
 def _load_board_for_ui(record_path: Path, run_id: str, runs: tuple[RunSummary, ...]) -> Board:
-    if not record_path.is_file() or record_path.is_symlink():
+    if not record_path.exists():
         return Board()
     try:
         return fold(read_events(record_path))
@@ -99,8 +95,6 @@ def _load_board_for_ui(record_path: Path, run_id: str, runs: tuple[RunSummary, .
         match = next((r for r in runs if r.run_id == run_id), None)
         q = match.question if match is not None else 'Legacy pre-0.12 Verifold record'
         return Board(state='closed', seq=match.seq if match else 0, question=q, closed_summary='Legacy pre-0.12 format')
-    except (CorruptRecord, StoreError):
-        return Board()
 
 
 def build_ui_snapshot(project_dir: Path, run_id: str | None = None, *, home_dir: Path | None = None) -> UiBoardSnapshot:
@@ -147,7 +141,7 @@ def build_ui_snapshot(project_dir: Path, run_id: str | None = None, *, home_dir:
         total_tokens=board.total_tokens,
         total_cost_dollars=round(board.total_cost_dollars, 4),
         seats=board.seats,
-        fronts={f.seat: f.headline for f in active_fronts(board, res_map)},
+        fronts=active_fronts(board, res_map),
         threads=board.threads,
         posts=posts,
         sections=board.sections,
@@ -165,3 +159,14 @@ def build_ui_snapshot(project_dir: Path, run_id: str | None = None, *, home_dir:
             preflight=cfg.preflight or 'confirm',
         ),
     )
+
+
+def render_ui_html(snapshot: UiBoardSnapshot, *, live_token: str | None = None) -> str:
+    """Render a self-contained single-file HTML document for `snapshot`."""
+    template = files('verifold.server').joinpath('ui_template.html').read_text(encoding='utf-8')
+    replacements = {
+        '__VF_TITLE__': html.escape(f'Verifold - {snapshot.project_name}'),
+        '__VF_SNAPSHOT_JSON__': _escape_json_for_html(snapshot.model_dump_json()),
+        '__VF_LIVE_JSON__': _escape_json_for_html(json.dumps({'token': live_token})),
+    }
+    return _PLACEHOLDERS.sub(lambda match: replacements[match.group(0)], template)

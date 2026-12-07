@@ -5,7 +5,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from verifold.harnesses import HARNESS_CATALOG, HarnessSpec, is_harness_installed
+from verifold.harnesses import HARNESS_CATALOG, HarnessSpec
 from verifold.protocol.posts import Record
 from verifold.store import load_settings
 
@@ -50,7 +50,7 @@ def _check_harness(spec: HarnessSpec) -> HarnessCheck:
         executable_found=exe_ok,
         adapter=adapter,
         adapter_found=adapter_ok,
-        ready=is_harness_installed(spec),
+        ready=exe_ok and adapter_ok,
     )
 
 
@@ -107,7 +107,7 @@ def format_doctor_report(report: DoctorReport) -> str:
 
     if not report.git_found:
         lines.append('Next step: install Git so Verifold can create isolated worktrees.')
-    elif not any(item.ready for item in report.harnesses):
+    elif not report.ok:
         lines.append('Next step: install and sign in to claude, codex, or gemini (plus Node.js 20+ for claude/codex).')
     return '\n'.join(lines)
 

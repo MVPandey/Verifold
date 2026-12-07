@@ -20,8 +20,7 @@ from verifold.server.hub import Clock, LabHub, PinCommit
 from verifold.server.mcp_server import INSTRUCTIONS, create_mcp_server
 from verifold.server.runs_view import RunSummary, list_global_runs, list_project_runs
 from verifold.server.ui_app import create_ui_app
-from verifold.server.ui_html import render_ui_html
-from verifold.server.ui_payload import UiBoardSnapshot, build_ui_snapshot
+from verifold.server.ui_payload import UiBoardSnapshot, build_ui_snapshot, render_ui_html
 from verifold.server.views import clip, format_brief, format_map, format_thread, format_threads
 
 __all__ = (

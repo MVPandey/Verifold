@@ -1,8 +1,8 @@
 """Per-folder and global Verifold session summary projections."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import AwareDatetime, ConfigDict, ValidationError
 
@@ -124,11 +124,11 @@ def list_project_runs(project_dir: Path) -> tuple[RunSummary, ...]:
     return tuple(items)
 
 
+_EPOCH: Final = datetime.fromtimestamp(0, UTC)
+
+
 def list_global_runs(*, home_dir: Path | None = None, extra_projects: tuple[Path, ...] = ()) -> tuple[RunSummary, ...]:
     """Return newest-first summaries across registered global projects and `extra_projects`."""
     projects = registered_projects(home_dir=home_dir, extra_projects=extra_projects)
     all_runs = [run for proj in projects for run in list_project_runs(proj)]
-    epoch = datetime.min.replace(tzinfo=all_runs[0].last_at.tzinfo) if (all_runs and all_runs[0].last_at) else None
-    if epoch is None:
-        return tuple(all_runs)
-    return tuple(sorted(all_runs, key=lambda r: r.last_at or r.opened_at or epoch, reverse=True))
+    return tuple(sorted(all_runs, key=lambda r: r.last_at or r.opened_at or _EPOCH, reverse=True))
