@@ -1,6 +1,6 @@
 """Pure schemas for durable society records and protocol identifiers."""
 
-from verifold.protocol.errors import ProtocolError
+from verifold.protocol.errors import ProtocolError, VerifoldError
 from verifold.protocol.events import (
     EVENT_ADAPTER,
     RECORD_VERSION,
@@ -81,5 +81,6 @@ __all__ = (
     'Task',
     'TaskClaimed',
     'ThreadId',
+    'VerifoldError',
     'single_line',
 )

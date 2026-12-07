@@ -1,7 +1,14 @@
-"""Protocol validation and schema exceptions."""
+"""Root and protocol-level exception hierarchy."""
 
-__all__ = ('ProtocolError',)
+__all__ = (
+    'ProtocolError',
+    'VerifoldError',
+)
 
 
-class ProtocolError(Exception):
-    """Base exception for protocol schema and boundary errors."""
+class VerifoldError(Exception):
+    """Root base exception for all Verifold packages."""
+
+
+class ProtocolError(VerifoldError):
+    """Base error for protocol schema and identifier violations."""

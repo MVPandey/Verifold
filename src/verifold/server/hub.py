@@ -2,7 +2,7 @@
 
 import asyncio
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Final, Literal, override
@@ -23,10 +23,12 @@ __all__ = (
     'CheckDraft',
     'Clock',
     'LabHub',
+    'PinCommit',
     'PostDraft',
 )
 
 type Clock = Callable[[], datetime]
+type PinCommit = Callable[[PostId, CommitId, Sequence[RelativePath]], Awaitable[None]]
 type AgentPostKind = Literal['plan', 'result', 'ruled_out', 'ask', 'task', 'objection', 'proposal', 'message']
 
 _POST_ADAPTER: Final[TypeAdapter[Post]] = TypeAdapter(Post)
@@ -90,6 +92,7 @@ class LabHub(TokenVerifier):
         record: RecordFile,
         tokens: Mapping[SeatId, str] | None = None,
         clock: Clock = _utc_clock,
+        pin_commit: PinCommit | None = None,
     ) -> None:
         """Initialize the hub from an open `RecordFile` by folding its committed events."""
         self._record = record
@@ -99,6 +102,7 @@ class LabHub(TokenVerifier):
             for seat, token in tokens.items():
                 self.set_seat_token(seat, token)
         self._clock = clock
+        self._pin_commit = pin_commit
         self._lock = asyncio.Lock()
 
     @property
@@ -142,6 +146,8 @@ class LabHub(TokenVerifier):
                 messages = '. '.join(item['msg'] for item in error.errors())
                 raise ServerError(f'Invalid input: {messages}') from error
             admit(self._board, event)
+            if isinstance(event, Posted) and event.post.commit is not None and self._pin_commit is not None:
+                await self._pin_commit(event.post.id, event.post.commit, event.post.files)
             write_task = asyncio.create_task(asyncio.to_thread(self._record.append, event))
             try:
                 await asyncio.shield(write_task)

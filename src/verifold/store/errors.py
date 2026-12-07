@@ -1,5 +1,7 @@
 """Exceptions raised by durable storage adapters."""
 
+from verifold.protocol.errors import VerifoldError
+
 __all__ = (
     'CorruptRecord',
     'RecordClosed',
@@ -8,7 +10,7 @@ __all__ = (
 )
 
 
-class StoreError(Exception):
+class StoreError(VerifoldError):
     """Base exception for storage operations."""
 
 

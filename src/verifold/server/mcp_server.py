@@ -10,12 +10,20 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import AnyHttpUrl
 
-from verifold.protocol import CheckMethod, CheckOutcome, CommitId, PostId, RelativePath, SeatId, SectionKey, ThreadId
+from verifold.protocol import (
+    CheckMethod,
+    CheckOutcome,
+    CommitId,
+    PostId,
+    RelativePath,
+    SeatId,
+    SectionKey,
+    ThreadId,
+    VerifoldError,
+)
 from verifold.server.errors import ServerError, UnauthorizedSeat
 from verifold.server.hub import AgentPostKind, CheckDraft, LabHub, PostDraft
 from verifold.server.views import format_brief, format_map, format_thread, format_threads
-from verifold.society.errors import SocietyError
-from verifold.store.errors import StoreError
 
 __all__ = (
     'INSTRUCTIONS',
@@ -45,7 +53,7 @@ def _caller_seat() -> SeatId:
 def _tool_boundary() -> Generator[None]:
     try:
         yield
-    except (SocietyError, ServerError, StoreError) as error:
+    except VerifoldError as error:
         raise ToolError(str(error)) from error
 
 
