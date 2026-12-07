@@ -19,13 +19,14 @@ Verifold is the environment, not a harness:
 
 ```text
 src/verifold/
-  cli.py        the verifold command
+  cli.py        the verifold command (plus cli_*.py subcommand modules and bundled SKILL.md)
   protocol/     Pydantic schemas for the durable record and the MCP protocol (no I/O)
   society/      pure state folding, shared map, task leases, obstacles, and attention (no I/O)
   harnesses/    ACP harness definitions as data
   runner/       ACP session lifecycle, Git worktrees and branch sharing, sandboxing, doorbell, budgets
   store/        append-only record and settings files
   server/       MCP server for member agents and local control endpoints
+skills/         distributable agent skill (`skills/verifold/SKILL.md`)
 tests/          mirrors src/verifold/
 ```
 
@@ -33,7 +34,7 @@ tests/          mirrors src/verifold/
 
 ## Plan-build-review-and-reduce workflow
 
-This branch starts from a clean Python skeleton so every module earns its place under the collaborative-society design. The earlier Python implementation remains on `main` (`0ef4d863`). Pull and adapt proven components from `main` (`git show main:src/verifold/...`) when a slice needs them, and strip out legacy ceremony as you bring them in.
+Every module in Verifold must earn its place under the collaborative-society design without drifting into UI or courtroom bloat.
 
 Follow a four-step loop across development:
 
