@@ -239,6 +239,14 @@ def test_cli_offline_error_paths(
     assert main(['-C', str(empty_dir), 'diff']) == 1
     assert 'No standing proposal or result' in capsys.readouterr().err
 
+    fresh_dir = tmp_path / 'fresh_typo'
+    fresh_dir.mkdir()
+    with pytest.raises(SystemExit) as bad_cmd:
+        main(['-C', str(fresh_dir), 'foobar'])
+    assert bad_cmd.value.code == 2
+    assert not (fresh_dir / '.verifold').exists()
+    capsys.readouterr()
+
 
 def test_legacy_v011_record_surfaces_clear_error_and_auto_archives_on_new_question(
     tmp_path: Path,
@@ -283,6 +291,8 @@ def test_skill_command_and_normalize_argv(
     assert 'verifold' in bundled
 
     assert normalize_argv(['Fix deadlock']) == ['start', 'Fix deadlock']
+    assert normalize_argv(['foobar']) == ['foobar']
+    assert normalize_argv(['list']) == ['list']
     assert normalize_argv(['-C', '/tmp/x', '--json', 'Fix deadlock']) == [
         '-C',
         '/tmp/x',

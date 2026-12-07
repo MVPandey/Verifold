@@ -17,12 +17,28 @@ __all__ = (
 
 type _SubParsers = argparse._SubParsersAction[argparse.ArgumentParser]
 KNOWN_COMMANDS: Final = frozenset(
-    {'start', 'stop', 'close', 'status', 'watch', 'thread', 'map', 'say', 'steer', 'diff', 'apply', 'skill'}
+    {
+        'start',
+        'stop',
+        'close',
+        'status',
+        'watch',
+        'thread',
+        'map',
+        'say',
+        'steer',
+        'diff',
+        'apply',
+        'skill',
+        'runs',
+        'list',
+        'config',
+    }
 )
 
 
 def normalize_argv(argv: Sequence[str]) -> list[str]:
-    """Insert `'start'` when the first positional argument is a question rather than a subcommand."""
+    """Insert `'start'` when the first positional argument is a multi-word question."""
     items = list(argv)
     idx = 0
     while idx < len(items):
@@ -37,7 +53,8 @@ def normalize_argv(argv: Sequence[str]) -> list[str]:
             continue
         if token.startswith('-'):
             return items
-        return [*items[:idx], 'start', *items[idx:]] if token not in KNOWN_COMMANDS else items
+        is_question = token not in KNOWN_COMMANDS and any(ch.isspace() for ch in token.strip())
+        return [*items[:idx], 'start', *items[idx:]] if is_question else items
     return items
 
 
@@ -55,6 +72,13 @@ def parse_angle_flags(entries: list[str] | None) -> dict[str, str]:
 def _register_lifecycle_commands(sub: _SubParsers, common: argparse.ArgumentParser) -> None:
     start = sub.add_parser('start', parents=[common], help='Start a new lab or resume an open lab.')
     start.add_argument('question', nargs='?', default=None, help='Problem statement for a new lab.')
+    start.add_argument('--deliverable', default=None, help='Concrete target deliverable for the lab.')
+    start.add_argument(
+        '--deep-research',
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help='Enable or disable an opening literature and prior-work sweep.',
+    )
     start.add_argument('--seats', default=None, help='Seat spec, e.g. claude-code:2,codex:2.')
     start.add_argument('--angle', action='append', default=[], help='Starting angle override SEAT=TEXT.')
     start.add_argument('--minutes', type=int, default=None, help='Wall-clock run limit in minutes.')
@@ -73,8 +97,9 @@ def _register_lifecycle_commands(sub: _SubParsers, common: argparse.ArgumentPars
     close.add_argument('--summary', default='', help='Closing summary.')
 
 
-def _register_board_and_git_commands(sub: _SubParsers, common: argparse.ArgumentParser) -> None:
+def _register_board_commands(sub: _SubParsers, common: argparse.ArgumentParser) -> None:
     status = sub.add_parser('status', parents=[common], help='Show lab status or wait on a milestone.')
+    status.add_argument('--run', dest='run_id', default=None, help='Inspect an archived run ID or prefix.')
     status.add_argument('--wait', action='store_true', help='Block until an ask, proposal, or close arrives.')
     status.add_argument('--until', choices=('any', 'ask', 'proposal', 'closed'), default='any')
     status.add_argument('--since', type=int, default=None, help='Sequence cursor for --wait.')
@@ -86,11 +111,15 @@ def _register_board_and_git_commands(sub: _SubParsers, common: argparse.Argument
 
     thread = sub.add_parser('thread', parents=[common], help='List threads or inspect one thread.')
     thread.add_argument('id', nargs='?', default=None, help='Optional ThreadId, e.g. t-5.')
+    thread.add_argument('--run', dest='run_id', default=None, help='Inspect an archived run ID or prefix.')
     thread.add_argument('--since', type=int, default=0, help='Filter posts after seq.')
     thread.add_argument('--full', action='store_true', help='Include full Markdown bodies.')
 
-    map_cmd = sub.add_parser('map', parents=[common], help='List map sections or read one section.')
+    map_cmd = sub.add_parser('map', parents=[common], help='List, read, or edit shared map sections.')
     map_cmd.add_argument('section', nargs='?', default=None, help='Optional map section key.')
+    map_cmd.add_argument('--run', dest='run_id', default=None, help='Read map from an archived run ID or prefix.')
+    map_cmd.add_argument('--set', dest='set_content', default=None, help='Write or replace section text as person.')
+    map_cmd.add_argument('--file', dest='content_file', type=Path, default=None, help='Write section text from file.')
 
     say = sub.add_parser('say', parents=[common], help='Publish a board post as person.')
     say.add_argument('text', help='One-line post headline.')
@@ -113,6 +142,8 @@ def _register_board_and_git_commands(sub: _SubParsers, common: argparse.Argument
     steer.add_argument('--budget', type=float, default=None, help='Updated dollar ceiling.')
     steer.add_argument('--tokens', type=int, default=None, help='Updated token ceiling.')
 
+
+def _register_git_and_setup_commands(sub: _SubParsers, common: argparse.ArgumentParser) -> None:
     diff = sub.add_parser('diff', parents=[common], help='Show cumulative Git diff for the winning or named target.')
     diff.add_argument('target', nargs='?', default=None, help='Optional PostId (p-12), SeatId (claude-1), or commit.')
     diff.add_argument('--stat', action='store_true', help='Show diffstat summary only.')
@@ -131,6 +162,19 @@ def _register_board_and_git_commands(sub: _SubParsers, common: argparse.Argument
     skill_cmd.add_argument('--dir', dest='skill_dir', type=Path, default=None, help='Custom skills root directory.')
     skill_cmd.add_argument('--print', dest='print_skill', action='store_true', help='Print SKILL.md to stdout.')
 
+    runs_cmd = sub.add_parser(
+        'runs',
+        aliases=['list'],
+        parents=[common],
+        help='List Verifold sessions in this folder or globally.',
+    )
+    runs_cmd.add_argument('--all', dest='all_projects', action='store_true', help='List runs across all folders.')
+    runs_cmd.add_argument('--limit', type=int, default=25, help='Max runs to display.')
+
+    cfg_cmd = sub.add_parser('config', parents=[common], help='View or update project and global Verifold settings.')
+    cfg_cmd.add_argument('entries', nargs='*', default=(), help='Optional KEY=VALUE updates (e.g. preflight=auto).')
+    cfg_cmd.add_argument('--global', dest='is_global', action='store_true', help='Write to ~/.verifold/settings.json.')
+
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level and subcommand `argparse.ArgumentParser`."""
@@ -147,5 +191,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--version', action='version', version=f'%(prog)s {version(DISTRIBUTION)}')
     sub = parser.add_subparsers(dest='command')
     _register_lifecycle_commands(sub, sub_common)
-    _register_board_and_git_commands(sub, sub_common)
+    _register_board_commands(sub, sub_common)
+    _register_git_and_setup_commands(sub, sub_common)
     return parser

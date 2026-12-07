@@ -65,6 +65,8 @@ def format_brief(board: Board, caller: SeatId, now: datetime, *, since: int = 0)
         f'Lab seq={board.seq} state={board.state} lease={board.lease_minutes}m caller={caller}',
         f'Question: {clip(board.question, 200)}',
     ]
+    if board.deliverable:
+        lines.append(f'Deliverable: {clip(board.deliverable, 160)}')
 
     fronts = [
         f'  - {f.seat} ({f.family}): {clip(f.headline, 60)}' + (f' [{f.plan_id}]' if f.plan_id else '')

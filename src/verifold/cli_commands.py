@@ -13,18 +13,21 @@ from verifold.server import (
     CloseRequest,
     ControlClient,
     LabHub,
+    MapWriteRequest,
     SayRequest,
     ServerError,
     SteerRequest,
     apply_steer,
     say_as_person,
+    set_map_as_person,
 )
 from verifold.society import default_artifact_post
-from verifold.store import RecordFile, running_server
+from verifold.store import RecordFile, register_project, running_server
 
 __all__ = (
     'run_apply_or_diff',
     'run_close_or_stop',
+    'run_map_write',
     'run_say_or_steer',
 )
 
@@ -67,7 +70,34 @@ async def run_close_or_stop(args: argparse.Namespace, project_dir: Path, *, mode
             lambda _b, seq, at: LabClosed(seq=seq, at=at, by=PERSON, proposal=args.proposal, summary=args.summary)
         )
         seq = hub.board.seq
+    await asyncio.to_thread(register_project, project_dir)
     print(json.dumps({'seq': seq, 'state': 'closed'}) if args.as_json else f'Closed lab at seq={seq}.')
+    return 0
+
+
+async def run_map_write(args: argparse.Namespace, project_dir: Path) -> int:
+    """Create or update a shared map section as `person` online or offline."""
+    if not args.section:
+        raise ServerError('Pass a section key when writing to the shared map: verifold map <section> --set "...".')
+    if args.set_content is not None and args.content_file is not None:
+        raise ServerError('Pass either --set or --file, not both.')
+    text = (
+        await asyncio.to_thread(args.content_file.read_text, 'utf-8')
+        if args.content_file is not None
+        else str(args.set_content)
+    )
+    req = MapWriteRequest(section=args.section, content=text)
+    lab_dir = project_dir / '.verifold'
+    if (live := await asyncio.to_thread(running_server, lab_dir / 'server.json')) is not None:
+        resp = await asyncio.to_thread(ControlClient(live.port, live.control_token).write_map, req)
+    else:
+        async with RecordFile(lab_dir / 'record.jsonl') as record:
+            hub = await asyncio.to_thread(LabHub, record)
+            resp = await set_map_as_person(hub, req)
+    if args.as_json:
+        print(resp.model_dump_json())
+    else:
+        print(f'Updated map section {resp.section}@r{resp.rev} at seq={resp.seq}.')
     return 0
 
 

@@ -14,6 +14,8 @@ from verifold.protocol import PERSON, AgentLeft, LabClosed, LabUpdated, SeatId, 
 from verifold.server.control_client import (
     CloseRequest,
     CloseResponse,
+    MapWriteRequest,
+    MapWriteResponse,
     SayRequest,
     SayResponse,
     SteerRequest,
@@ -31,6 +33,7 @@ __all__ = (
     'apply_steer',
     'create_daemon_app',
     'say_as_person',
+    'set_map_as_person',
 )
 
 
@@ -66,6 +69,14 @@ async def say_as_person(hub: LabHub, req: SayRequest) -> SayResponse:
         ),
     )
     return SayResponse(seq=ev.seq, post_id=ev.post.id, thread_id=ev.post.thread)
+
+
+async def set_map_as_person(hub: LabHub, req: MapWriteRequest) -> MapWriteResponse:
+    """Create or overwrite map section `req.section` onto `hub` as `person`."""
+    current = hub.board.section(req.section)
+    expected_rev = current.rev if current is not None else 0
+    ev = await hub.update_map(PERSON, req.section, req.content, expected_rev)
+    return MapWriteResponse(seq=ev.seq, section=ev.section, rev=ev.rev)
 
 
 async def apply_steer(hub: LabHub, controller: RuntimeController | None, req: SteerRequest) -> SteerResponse:
@@ -135,6 +146,10 @@ def create_daemon_app(
     @app.post('/control/say')
     async def say_route(req: SayRequest, _auth: AuthDep) -> SayResponse:
         return await say_as_person(hub, req)
+
+    @app.post('/control/map')
+    async def map_route(req: MapWriteRequest, _auth: AuthDep) -> MapWriteResponse:
+        return await set_map_as_person(hub, req)
 
     @app.post('/control/steer')
     async def steer_route(req: SteerRequest, _auth: AuthDep) -> SteerResponse:

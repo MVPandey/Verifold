@@ -34,6 +34,8 @@ class StatusSnapshot(Record):
     daemon_pid: int | None = None
     woke_on: str | None = None
     question: str
+    deliverable: str = ''
+    deep_research: bool = False
     total_tokens: int
     total_cost_dollars: float
     unanswered_asks: tuple[str, ...]
@@ -77,6 +79,8 @@ def build_status_snapshot(
         daemon_pid=daemon_pid,
         woke_on=woke_on,
         question=board.question,
+        deliverable=board.deliverable,
+        deep_research=board.deep_research,
         total_tokens=board.total_tokens,
         total_cost_dollars=round(board.total_cost_dollars, 4),
         unanswered_asks=asks,
@@ -160,6 +164,8 @@ def format_status(
         f'Lab: {board.state} | {daemon} | seq={board.seq}{mins_left} | {spend} ({tokens}){woke}',
         f'Question: {clip(board.question, 100)}',
     ]
+    if board.deliverable:
+        lines.append(f'Deliverable: {clip(board.deliverable, 100)}')
     if asks := unanswered_asks(board):
         lines.append(f'Needs you ({len(asks)} unanswered ask):')
         lines.extend(
