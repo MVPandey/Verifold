@@ -14,6 +14,8 @@ from verifold.protocol.events import (
     OneLine,
     Posted,
     TaskClaimed,
+    TurnEnded,
+    TurnStarted,
 )
 from verifold.protocol.ids import (
     PERSON,
@@ -81,6 +83,8 @@ __all__ = (
     'Task',
     'TaskClaimed',
     'ThreadId',
+    'TurnEnded',
+    'TurnStarted',
     'VerifoldError',
     'single_line',
 )

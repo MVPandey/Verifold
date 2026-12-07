@@ -11,6 +11,7 @@ from verifold.society.board import (
     Seat,
     Thread,
 )
+from verifold.society.doorbell import budget_stop_reason, wakeup_prompt
 from verifold.society.errors import AdmissionRefused, SocietyError
 from verifold.society.fold import apply, fold
 from verifold.society.leases import Hold, Span, Step, span
@@ -53,10 +54,12 @@ __all__ = (
     'admit',
     'apply',
     'author_family',
+    'budget_stop_reason',
     'fold',
     'is_standing',
     'obstacle_views',
     'span',
     'standings',
     'task_views',
+    'wakeup_prompt',
 )

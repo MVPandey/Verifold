@@ -20,6 +20,8 @@ __all__ = (
     'OneLine',
     'Posted',
     'TaskClaimed',
+    'TurnEnded',
+    'TurnStarted',
 )
 
 RECORD_VERSION: Final = 1
@@ -122,8 +124,38 @@ class NotesUpdated(_EventBase):
     content: Annotated[str, StringConstraints(max_length=4_000)]
 
 
+class TurnStarted(_EventBase):
+    """Records that a seat entered an active ACP turn."""
+
+    type: Literal['turn_started'] = 'turn_started'
+    agent: SeatId
+
+
+class TurnEnded(_EventBase):
+    """Records that a seat finished its turn along with token and dollar usage."""
+
+    type: Literal['turn_ended'] = 'turn_ended'
+    agent: SeatId
+    tokens: int = Field(default=0, ge=0)
+    cost_dollars: float = Field(default=0.0, ge=0.0)
+    stop_reason: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, max_length=120),
+        AfterValidator(single_line),
+    ] = ''
+
+
 type Event = Annotated[
-    LabOpened | LabClosed | AgentJoined | AgentLeft | Posted | TaskClaimed | MapUpdated | NotesUpdated,
+    LabOpened
+    | LabClosed
+    | AgentJoined
+    | AgentLeft
+    | Posted
+    | TaskClaimed
+    | MapUpdated
+    | NotesUpdated
+    | TurnStarted
+    | TurnEnded,
     Field(discriminator='type'),
 ]
 

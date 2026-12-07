@@ -3,85 +3,36 @@
 import asyncio
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import Final, Literal, override
+from typing import Final, override
 
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from pydantic import TypeAdapter, ValidationError
 
 from verifold.protocol.events import Event, MapUpdated, NotesUpdated, Posted, TaskClaimed
 from verifold.protocol.ids import AuthorId, CommitId, PostId, RelativePath, SeatId, SectionKey
-from verifold.protocol.posts import CheckMethod, CheckOutcome, Post
+from verifold.protocol.posts import Post
+from verifold.server.drafts import CheckDraft, PostDraft, resolve_post_thread
 from verifold.server.errors import ServerError
 from verifold.society import Board, admit, apply, fold
 from verifold.society.errors import AdmissionRefused
 from verifold.store import RecordFile
 
 __all__ = (
-    'AgentPostKind',
-    'CheckDraft',
     'Clock',
     'LabHub',
     'PinCommit',
-    'PostDraft',
 )
 
 type Clock = Callable[[], datetime]
 type PinCommit = Callable[[PostId, CommitId, Sequence[RelativePath]], Awaitable[None]]
-type AgentPostKind = Literal['plan', 'result', 'ruled_out', 'ask', 'task', 'objection', 'proposal', 'message']
 
 _POST_ADAPTER: Final[TypeAdapter[Post]] = TypeAdapter(Post)
 
 
 def _utc_clock() -> datetime:
     return datetime.now(UTC)
-
-
-@dataclass(frozen=True, slots=True)
-class PostDraft:
-    """Parameters for publishing a non-check post through `LabHub`."""
-
-    kind: AgentPostKind
-    text: str
-    body: str = ''
-    thread: str | None = None
-    title: str | None = None
-    reply_to: str | None = None
-    builds_on: tuple[str, ...] = ()
-    commit: str | None = None
-    files: tuple[str, ...] = ()
-    concede: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class CheckDraft:
-    """Parameters for recording a peer check through `LabHub`."""
-
-    target: PostId
-    method: CheckMethod
-    outcome: CheckOutcome
-    text: str
-    body: str = ''
-    commit: CommitId | None = None
-    files: tuple[RelativePath, ...] = ()
-
-
-def _resolve_thread(board: Board, seq: int, draft: PostDraft) -> str:
-    if draft.title is not None:
-        if draft.thread is not None:
-            raise AdmissionRefused('Pass either thread or title, not both.')
-        if draft.reply_to is not None:
-            raise AdmissionRefused('Opening a new thread with title cannot set reply_to.')
-        return f't-{seq}'
-    if draft.reply_to is not None:
-        parent = board.post_entry(draft.reply_to)
-        if parent is None:
-            raise AdmissionRefused(f'Unknown reply_to post {draft.reply_to}.')
-        return draft.thread if draft.thread is not None else parent.post.thread
-    if draft.thread is None:
-        raise AdmissionRefused('Pass title to open a thread, or thread (or reply_to) to post in an existing thread.')
-    return draft.thread
 
 
 class LabHub(TokenVerifier):
@@ -104,6 +55,7 @@ class LabHub(TokenVerifier):
         self._clock = clock
         self._pin_commit = pin_commit
         self._lock = asyncio.Lock()
+        self._waiters: set[asyncio.Event] = set()
 
     @property
     def board(self) -> Board:
@@ -116,6 +68,26 @@ class LabHub(TokenVerifier):
         if self._board.last_at is not None and current < self._board.last_at:
             return self._board.last_at
         return current
+
+    def notify(self) -> None:
+        """Wake all listeners waiting on `wait_until`."""
+        for waiter in self._waiters:
+            waiter.set()
+
+    async def wait_until(self, predicate: Callable[[Board], bool], timeout: float | None = None) -> Board:
+        """Block until `predicate(self.board)` returns True or `timeout` elapses."""
+        if predicate(self._board):
+            return self._board
+        waiter = asyncio.Event()
+        self._waiters.add(waiter)
+        try:
+            async with asyncio.timeout(timeout):
+                while not predicate(self._board):
+                    await waiter.wait()
+                    waiter.clear()
+            return self._board
+        finally:
+            self._waiters.discard(waiter)
 
     def set_seat_token(self, seat: SeatId, token: str) -> None:
         """Register or rotate a non-empty bearer token for `seat`."""
@@ -154,8 +126,10 @@ class LabHub(TokenVerifier):
             except asyncio.CancelledError:
                 await write_task
                 self._board = apply(self._board, event)
+                self.notify()
                 raise
             self._board = apply(self._board, event)
+            self.notify()
             return event
 
     async def record_post(self, author: AuthorId, draft: PostDraft) -> Posted:
@@ -163,7 +137,7 @@ class LabHub(TokenVerifier):
 
         def build(board: Board, seq: int, at: datetime) -> Posted:
             fields = {k: v for k, v in asdict(draft).items() if k not in {'title', 'thread'}}
-            payload = {**fields, 'id': f'p-{seq}', 'thread': _resolve_thread(board, seq, draft), 'author': author}
+            payload = {**fields, 'id': f'p-{seq}', 'thread': resolve_post_thread(board, seq, draft), 'author': author}
             return Posted(seq=seq, at=at, post=_POST_ADAPTER.validate_python(payload), title=draft.title)
 
         return await self.commit(build)

@@ -21,8 +21,9 @@ from verifold.protocol import (
     ThreadId,
     VerifoldError,
 )
+from verifold.server.drafts import AgentPostKind, CheckDraft, PostDraft
 from verifold.server.errors import ServerError, UnauthorizedSeat
-from verifold.server.hub import AgentPostKind, CheckDraft, LabHub, PostDraft
+from verifold.server.hub import LabHub
 from verifold.server.views import format_brief, format_map, format_thread, format_threads
 
 __all__ = (

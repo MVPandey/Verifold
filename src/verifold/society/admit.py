@@ -12,6 +12,8 @@ from verifold.protocol.events import (
     NotesUpdated,
     Posted,
     TaskClaimed,
+    TurnEnded,
+    TurnStarted,
 )
 from verifold.protocol.ids import PERSON, AuthorId, SeatId
 from verifold.protocol.posts import Check, Objection, Post, Proposal, Task
@@ -22,7 +24,9 @@ from verifold.society.tasks import task_views
 
 __all__ = ('admit',)
 
-type _OpenEvent = LabClosed | AgentJoined | AgentLeft | Posted | TaskClaimed | MapUpdated | NotesUpdated
+type _OpenEvent = (
+    LabClosed | AgentJoined | AgentLeft | Posted | TaskClaimed | MapUpdated | NotesUpdated | TurnStarted | TurnEnded
+)
 
 
 def _require_active_seat(board: Board, seat_id: SeatId) -> None:
@@ -126,6 +130,13 @@ def _admit_closed(board: Board, event: LabClosed) -> None:
         raise AdmissionRefused(f'Proposal {event.proposal} was withdrawn.')
 
 
+def _admit_turn_started(board: Board, event: TurnStarted) -> None:
+    _require_active_seat(board, event.agent)
+    seat = board.seat(event.agent)
+    if seat is not None and seat.in_turn:
+        raise AdmissionRefused(f'Seat {event.agent} is already in an active turn.')
+
+
 def _admit_open_event(board: Board, event: _OpenEvent) -> None:
     match event:
         case LabClosed():
@@ -143,6 +154,12 @@ def _admit_open_event(board: Board, event: _OpenEvent) -> None:
             _admit_map_updated(board, event)
         case NotesUpdated():
             _require_active_seat(board, event.agent)
+        case TurnStarted():
+            _admit_turn_started(board, event)
+        case TurnEnded():
+            seat = board.seat(event.agent)
+            if seat is None or not seat.in_turn:
+                raise AdmissionRefused(f'Seat {event.agent} has no active turn to end.')
         case _:
             assert_never(event)
 

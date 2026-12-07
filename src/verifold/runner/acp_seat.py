@@ -1,0 +1,132 @@
+"""ACP session lifecycle for one coding-agent seat."""
+
+import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
+from importlib.metadata import version
+from pathlib import Path
+
+import acp
+from acp import schema
+from acp.client.connection import ClientSideConnection
+
+from verifold import DISTRIBUTION
+from verifold.harnesses import HarnessSpec
+from verifold.protocol.ids import SeatId
+from verifold.runner.acp_client import SeatAcpClient
+from verifold.runner.errors import RunnerError
+from verifold.runner.sandbox import seat_environment, wrap_sandbox_command
+
+__all__ = (
+    'AcpSeatSession',
+    'SeatLaunch',
+    'TurnOutcome',
+    'open_acp_seat',
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SeatLaunch:
+    """Parameters required to spawn and initialize one ACP seat subprocess."""
+
+    seat: SeatId
+    harness: HarnessSpec
+    worktree: Path
+    repo_dir: Path
+    mcp_url: str
+    bearer_token: str
+    sandbox: bool = False
+    allow_permissions: bool = True
+    startup_timeout: float = 30.0
+
+
+@dataclass(frozen=True, slots=True)
+class TurnOutcome:
+    """Usage and termination summary returned after one ACP prompt turn."""
+
+    tokens: int = 0
+    cost_dollars: float = 0.0
+    stop_reason: str = 'end_turn'
+
+
+class AcpSeatSession:
+    """Connected ACP session bound to one seat worktree and the lab MCP board."""
+
+    def __init__(self, connection: ClientSideConnection, session_id: str, client: SeatAcpClient) -> None:
+        """Bind an initialized ACP `connection` and `session_id`."""
+        self._conn = connection
+        self.session_id = session_id
+        self._client = client
+
+    async def run_turn(self, prompt_text: str, timeout: float | None = None) -> TurnOutcome:
+        """Execute one prompt turn, sending ACP `cancel` if interrupted or timed out."""
+        cost_before = self._client.latest_cost
+        try:
+            async with asyncio.timeout(timeout):
+                response = await self._conn.prompt(session_id=self.session_id, prompt=[acp.text_block(prompt_text)])
+        except TimeoutError:
+            with suppress(Exception):
+                async with asyncio.timeout(2.0):
+                    await self._conn.cancel(session_id=self.session_id)
+            delta_cost = max(0.0, self._client.latest_cost - cost_before)
+            return TurnOutcome(tokens=0, cost_dollars=delta_cost, stop_reason='turn_timeout')
+        except asyncio.CancelledError:
+            with suppress(Exception):
+                async with asyncio.timeout(1.0):
+                    await self._conn.cancel(session_id=self.session_id)
+            raise
+
+        tokens = int(response.usage.total_tokens or 0) if response.usage is not None else 0
+        delta_cost = max(0.0, self._client.latest_cost - cost_before)
+        return TurnOutcome(tokens=tokens, cost_dollars=delta_cost, stop_reason=str(response.stop_reason))
+
+
+@asynccontextmanager
+async def open_acp_seat(launch: SeatLaunch) -> AsyncGenerator[AcpSeatSession]:
+    """Spawn `launch.harness` in `launch.worktree`, attach MCP, and stop its process group on exit."""
+    cmd = wrap_sandbox_command(
+        launch.harness.command,
+        worktree=launch.worktree,
+        repo_dir=launch.repo_dir,
+        enabled=launch.sandbox,
+    )
+    client = SeatAcpClient(allow_permissions=launch.allow_permissions)
+    try:
+        async with acp.spawn_agent_process(
+            client,
+            cmd[0],
+            *cmd[1:],
+            env=seat_environment(launch.seat),
+            cwd=launch.worktree,
+            transport_kwargs={'shutdown_timeout': 1.0},
+            use_unstable_protocol=True,
+        ) as (conn, _proc):
+            async with asyncio.timeout(launch.startup_timeout):
+                await conn.initialize(
+                    protocol_version=acp.PROTOCOL_VERSION,
+                    client_capabilities=schema.ClientCapabilities(
+                        fs=schema.FileSystemCapabilities(read_text_file=False, write_text_file=False),
+                        terminal=False,
+                    ),
+                    client_info=schema.Implementation(name='verifold', version=version(DISTRIBUTION)),
+                )
+                opened = await conn.new_session(
+                    cwd=str(launch.worktree),
+                    mcp_servers=[
+                        schema.HttpMcpServer(
+                            type='http',
+                            name='verifold',
+                            url=launch.mcp_url,
+                            headers=[schema.HttpHeader(name='Authorization', value=f'Bearer {launch.bearer_token}')],
+                        )
+                    ],
+                )
+                auto_mode = launch.harness.auto_mode
+                if auto_mode and opened.modes is not None:
+                    available = {mode.id for mode in opened.modes.available_modes}
+                    if auto_mode in available and opened.modes.current_mode_id != auto_mode:
+                        await conn.set_session_mode(session_id=opened.session_id, mode_id=auto_mode)
+            yield AcpSeatSession(conn, opened.session_id, client)
+    except OSError as error:
+        raise RunnerError(f'Failed to start harness {launch.harness.name} for {launch.seat}: {error}') from error

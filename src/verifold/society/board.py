@@ -38,6 +38,11 @@ class Seat:
     left_seq: int = 0
     left_at: datetime | None = None
     notes: str = ''
+    in_turn: bool = False
+    turn_started_at: datetime | None = None
+    turns_completed: int = 0
+    tokens_used: int = 0
+    cost_dollars: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +96,8 @@ class Board:
     ends_at: datetime | None = None
     budget_tokens: int | None = None
     budget_dollars: float | None = None
+    total_tokens: int = 0
+    total_cost_dollars: float = 0.0
     closed_by: AuthorId | None = None
     closed_proposal: PostId | None = None
     closed_summary: str = ''

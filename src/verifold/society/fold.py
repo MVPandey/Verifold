@@ -14,6 +14,8 @@ from verifold.protocol.events import (
     NotesUpdated,
     Posted,
     TaskClaimed,
+    TurnEnded,
+    TurnStarted,
 )
 from verifold.society.board import Board, ClaimStep, MapSection, PostEntry, Seat, Thread
 
@@ -113,6 +115,44 @@ def apply(board: Board, event: Event) -> Board:
                         replace(item, notes=event.content) if item.id == event.agent else item for item in base.seats
                     ),
                 )
+            )
+        case TurnStarted():
+            existing = base.seat(event.agent)
+            result = (
+                base
+                if existing is None
+                else replace(
+                    base,
+                    seats=tuple(
+                        replace(item, in_turn=True, turn_started_at=event.at) if item.id == event.agent else item
+                        for item in base.seats
+                    ),
+                )
+            )
+        case TurnEnded():
+            existing = base.seat(event.agent)
+            updated_seats = (
+                base.seats
+                if existing is None
+                else tuple(
+                    replace(
+                        item,
+                        in_turn=False,
+                        turn_started_at=None,
+                        turns_completed=item.turns_completed + 1,
+                        tokens_used=item.tokens_used + event.tokens,
+                        cost_dollars=item.cost_dollars + event.cost_dollars,
+                    )
+                    if item.id == event.agent
+                    else item
+                    for item in base.seats
+                )
+            )
+            result = replace(
+                base,
+                total_tokens=base.total_tokens + event.tokens,
+                total_cost_dollars=base.total_cost_dollars + event.cost_dollars,
+                seats=updated_seats,
             )
         case _:
             assert_never(event)

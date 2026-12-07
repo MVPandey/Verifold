@@ -3,7 +3,7 @@
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal, assert_never
 
 from verifold.protocol.ids import PERSON, PostId, SeatId
@@ -123,12 +123,22 @@ def task_views(
             views.append(TaskView(entry=entry, status='done', completed_by=done_by[task_id]))
             continue
 
-        standing_holds = [
-            (seat_id, lease)
-            for seat_id in seats_by_task[task_id]
-            if (lease := span(steps_by_pair[(seat_id, task_id)], now, board.lease_minutes)) is not None
-            and lease.stands(now)
-        ]
+        standing_holds: list[tuple[SeatId, Span]] = []
+        for seat_id in seats_by_task[task_id]:
+            lease = span(steps_by_pair[(seat_id, task_id)], now, board.lease_minutes)
+            if lease is None:
+                continue
+            seat = board.seat(seat_id)
+            if (
+                seat is not None
+                and seat.in_turn
+                and seat.turn_started_at is not None
+                and seat.turn_started_at < lease.until
+            ):
+                protected_until = max(lease.until, now + timedelta(minutes=board.lease_minutes))
+                lease = Span(started=lease.started, since=lease.since, until=protected_until)
+            if lease.stands(now):
+                standing_holds.append((seat_id, lease))
         if standing_holds:
             winner_seat, winner_lease = max(standing_holds, key=lambda item: item[1].started)
             views.append(TaskView(entry=entry, status='claimed', holder=winner_seat, lease=winner_lease))
