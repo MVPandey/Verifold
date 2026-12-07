@@ -45,12 +45,9 @@ async def _archive_closed_lab(project_dir: Path, lab_dir: Path, board: Board) ->
     with suppress(OSError, runner.RunnerError):
         ws = await GitWorkspace.open_or_init(project_dir, lab_dir)
         await runner.run_git('update-ref', '-d', runner.START_REF, cwd=ws.repo_dir)
-        pins = (
-            await runner.run_git('for-each-ref', '--format=%(refname)', runner.PIN_REF_PREFIX, cwd=ws.repo_dir)
-        ).splitlines()
-        for pin_ref in pins:
-            if pin_ref:
-                await runner.run_git('update-ref', '-d', pin_ref, cwd=ws.repo_dir)
+        out = await runner.run_git('for-each-ref', '--format=%(refname)', runner.PIN_REF_PREFIX, cwd=ws.repo_dir)
+        for pin_ref in (line for line in out.splitlines() if line):
+            await runner.run_git('update-ref', '-d', pin_ref, cwd=ws.repo_dir)
         await runner.run_git('worktree', 'prune', cwd=ws.repo_dir)
 
 
@@ -74,12 +71,7 @@ def _launch_detached_daemon(cmd: Sequence[str], project_dir: Path, log_path: Pat
     with log_path.open('ab') as log_file:
         log_path.chmod(0o600)
         return subprocess.Popen(
-            cmd,
-            cwd=project_dir,
-            stdin=subprocess.DEVNULL,
-            stdout=log_file,
-            stderr=log_file,
-            start_new_session=True,
+            cmd, cwd=project_dir, stdin=subprocess.DEVNULL, stdout=log_file, stderr=log_file, start_new_session=True
         )
 
 
@@ -122,6 +114,20 @@ def _build_run_config(args: argparse.Namespace, board: Board, settings: LabSetti
     )
 
 
+def _load_start_board(record_path: Path, question: str | None) -> tuple[Board, bool]:
+    try:
+        board, legacy = load_board_if_exists(record_path), False
+    except store.LegacyRecord:
+        if not question:
+            raise
+        board, legacy = Board(), True
+    if board.state == 'open' and question:
+        raise ServerError(f'An open lab exists at seq={board.seq}. Run verifold start to resume, or verifold close.')
+    if board.state in {'unopened', 'closed'} and not question:
+        raise ServerError('Pass a question to open a new lab: verifold start "question...".')
+    return board, legacy
+
+
 async def run_start(args: argparse.Namespace, project_dir: Path, raw_argv: Sequence[str] = ()) -> int:
     """Execute `verifold start` in foreground, detached parent, or daemon-child mode."""
     lab_dir = project_dir / '.verifold'
@@ -130,19 +136,12 @@ async def run_start(args: argparse.Namespace, project_dir: Path, raw_argv: Seque
     if (live := await asyncio.to_thread(store.running_server, server_path)) is not None:
         raise ServerError(f'Lab daemon is already running (pid {live.pid}). Run verifold status or verifold stop.')
 
-    board = await asyncio.to_thread(load_board_if_exists, record_path)
-    if board.state == 'open' and args.question:
-        raise ServerError(
-            f'An open lab exists at seq={board.seq}. Run verifold start to resume it, or verifold close first.'
-        )
-    if board.state in {'unopened', 'closed'} and not args.question:
-        raise ServerError('Pass a question to open a new lab: verifold start "question...".')
-
+    board, legacy = await asyncio.to_thread(_load_start_board, record_path, args.question)
     settings = await asyncio.to_thread(store.load_settings, project_dir)
     seats = _resolve_seats(args, Board() if board.state == 'closed' else board, settings)
     if args.detach and not args.daemon_child:
         return await _spawn_detached(project_dir, server_path, record_path, raw_argv, as_json=bool(args.as_json))
-    if board.state == 'closed':
+    if board.state == 'closed' or legacy:
         await _archive_closed_lab(project_dir, lab_dir, board)
         board = Board()
 

@@ -1,6 +1,7 @@
 """Shared Git object store, non-destructive start snapshot, seat worktrees, and commit pins."""
 
 import asyncio
+import re
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ __all__ = (
 
 START_REF: Final = 'refs/verifold/start'
 PIN_REF_PREFIX: Final = 'refs/verifold/pins'
+_HEX_PREFIX_RE: Final = re.compile(r'^[0-9a-f]{7,64}$')
 
 
 def _ensure_exclude_line(exclude_file: Path, pattern: str) -> None:
@@ -155,24 +157,28 @@ class GitWorkspace:
     async def verify_and_pin(
         self,
         post_id: PostId,
-        commit: CommitId,
+        commit: str,
         files: Sequence[RelativePath] = (),
-    ) -> None:
-        """Verify `commit` and each path in `files` exist as committed blobs, then pin `refs/verifold/pins/<post_id>`."""
+    ) -> CommitId:
+        """Resolve `commit` (`7..64` hex), verify each path in `files` is a blob, and pin `refs/verifold/pins/<post_id>`."""
+        clean = commit.strip().lower()
+        if not _HEX_PREFIX_RE.match(clean):
+            raise GitLabError(f'Invalid commit hash {commit!r}. Expected 7 to 64 hex characters.')
         try:
-            await run_git('cat-file', '-e', f'{commit}^{{commit}}', cwd=self.repo_dir)
+            resolved = (await run_git('rev-parse', '--verify', f'{clean}^{{commit}}', cwd=self.repo_dir)).strip()
         except GitLabError as error:
-            raise GitLabError(f'Commit {commit[:12]} is not in the shared Git store. Run git commit first.') from error
+            raise GitLabError(f'Commit {clean[:12]} is not in the shared Git store. Run git commit first.') from error
 
         for rel_path in files:
             try:
-                obj_type = (await run_git('cat-file', '-t', f'{commit}:{rel_path}', cwd=self.repo_dir)).strip()
+                obj_type = (await run_git('cat-file', '-t', f'{resolved}:{rel_path}', cwd=self.repo_dir)).strip()
             except GitLabError as error:
-                raise GitLabError(f'File {rel_path} does not exist in commit {commit[:12]}.') from error
+                raise GitLabError(f'File {rel_path} does not exist in commit {resolved[:12]}.') from error
             if obj_type != 'blob':
-                raise GitLabError(f'Path {rel_path} in commit {commit[:12]} is a {obj_type}, not a file.')
+                raise GitLabError(f'Path {rel_path} in commit {resolved[:12]} is a {obj_type}, not a file.')
 
-        await run_git('update-ref', f'{PIN_REF_PREFIX}/{post_id}', commit, cwd=self.repo_dir)
+        await run_git('update-ref', f'{PIN_REF_PREFIX}/{post_id}', resolved, cwd=self.repo_dir)
+        return resolved
 
 
 async def _existing_ref(repo_dir: Path, ref_name: str) -> CommitId | None:

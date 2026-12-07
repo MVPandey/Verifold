@@ -4,6 +4,7 @@ from verifold.protocol.errors import VerifoldError
 
 __all__ = (
     'CorruptRecord',
+    'LegacyRecord',
     'RecordClosed',
     'RecordLocked',
     'StoreError',
@@ -20,6 +21,10 @@ class RecordLocked(StoreError):
 
 class CorruptRecord(StoreError):
     """Raised when a complete JSONL line fails event schema validation."""
+
+
+class LegacyRecord(CorruptRecord):
+    """Raised when a record file contains pre-0.12 society event types."""
 
 
 class RecordClosed(StoreError):

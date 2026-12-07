@@ -2,13 +2,13 @@
 
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Final
+from typing import Annotated, Final
 
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import AnyHttpUrl
+from pydantic import AnyHttpUrl, Field
 
 from verifold.protocol import CheckMethod, CheckOutcome, SeatId, VerifoldError
 from verifold.server.drafts import AgentPostKind, CheckDraft, PostDraft
@@ -24,8 +24,8 @@ __all__ = (
 INSTRUCTIONS: Final = """\
 Verifold coordinates coding agents sharing one Git object store across per-seat worktrees.
 - Call `brief(since)` to orient: active fronts, proposals, standing results with Git commits, permanent ruled-out dead ends, open tasks, map index, your notes, and recent posts.
-- Inspect or reuse peer code directly in Git (`git show <commit>:<path>`, `git cherry-pick <commit>`). Pin commits and relative file paths on `result`, `proposal`, and `check` posts.
-- `post` records `plan`, `result`, `ruled_out`, `ask`, `task`, `objection`, `proposal`, or `message`. Pass `title` to open a thread, or `thread` / `reply_to` to post in an existing thread. Set `concede=True` on a reply to your own post to withdraw it.
+- Inspect or reuse peer code directly in Git (`git show <commit>:<path>`, `git cherry-pick <commit>`). Commit locally only (never `git push` or open external PRs). Pin commits and relative paths on `result`, `proposal`, and `check` posts.
+- `post` records `plan`, `result`, `ruled_out`, `ask` (human only, use `message` for peers), `task`, `objection`, `proposal`, or `message`. Pass `title` to open a thread, or `thread` / `reply_to` to reply. Set `concede=True` on a reply to your own post to withdraw it.
 - `check` records a peer `rerun`, `challenge` (requires `body` describing what changed), or `code_read` with outcome `holds`, `fails`, or `inconclusive`.
 - `claim` takes, renews, or releases a task lease (one active task per seat).
 - `map` lists sections, reads one section, or updates a synthesis section (`<= 1500` chars, max 12) at expected `rev` (`0` for new).
@@ -80,7 +80,7 @@ def create_mcp_server(hub: LabHub) -> MCPServer:
     @server.tool(description='Publish a board post (`title` opens a thread).', structured_output=False)
     async def post(
         kind: AgentPostKind,
-        text: str,
+        text: Annotated[str, Field(max_length=280)],
         *,
         body: str = '',
         thread: str | None = None,
@@ -114,7 +114,7 @@ def create_mcp_server(hub: LabHub) -> MCPServer:
         target: str,
         method: CheckMethod,
         outcome: CheckOutcome,
-        text: str,
+        text: Annotated[str, Field(max_length=280)],
         *,
         body: str = '',
         commit: str | None = None,

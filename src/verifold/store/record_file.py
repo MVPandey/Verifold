@@ -9,15 +9,32 @@ from pathlib import Path
 from types import TracebackType
 from typing import Final, Self
 
-from pydantic import ValidationError
+from pydantic import ConfigDict, ValidationError
 
 from verifold.protocol.events import EVENT_ADAPTER, Event
-from verifold.store.errors import CorruptRecord, RecordClosed, RecordLocked, StoreError
+from verifold.protocol.posts import Record
+from verifold.store.errors import CorruptRecord, LegacyRecord, RecordClosed, RecordLocked, StoreError
 
 __all__ = (
     'RecordFile',
     'read_events',
 )
+
+_LEGACY_EVENT_TYPES: Final = frozenset(
+    {'settings_set', 'seats_granted', 'thread_opened', 'turn_finished', 'finding_posted'}
+)
+
+
+class _EventHeader(Record):
+    model_config = ConfigDict(frozen=True, extra='ignore')
+    type: str
+
+
+def _is_legacy_line(line: bytes) -> bool:
+    try:
+        return _EventHeader.model_validate_json(line).type in _LEGACY_EVENT_TYPES
+    except ValidationError:
+        return False
 
 
 def _parse_complete_lines(path: Path, raw: bytes) -> tuple[Event, ...]:
@@ -29,6 +46,10 @@ def _parse_complete_lines(path: Path, raw: bytes) -> tuple[Event, ...]:
         try:
             events.append(EVENT_ADAPTER.validate_json(line))
         except ValidationError as error:
+            if _is_legacy_line(line):
+                raise LegacyRecord(
+                    f'Legacy pre-0.12 record at {path}. Run verifold "<question>" to archive it and open a new lab.'
+                ) from error
             raise CorruptRecord(f'Invalid event at {path}:{line_number}: {error}') from error
     return tuple(events)
 

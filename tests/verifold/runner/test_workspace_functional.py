@@ -1,11 +1,12 @@
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from verifold.protocol import AgentJoined, LabOpened
+from verifold.protocol import AgentJoined, LabOpened, Posted
 from verifold.runner import PIN_REF_PREFIX, GitLabError, GitWorkspace, run_git
-from verifold.server import LabHub, PostDraft
-from verifold.store import RecordFile
+from verifold.server import CheckDraft, LabHub, PostDraft
+from verifold.store import RecordFile, read_events
 
 
 async def test_git_project_start_snapshot_worktrees_pinning_and_peer_cherry_pick(tmp_path: Path) -> None:
@@ -147,3 +148,47 @@ async def test_plain_folder_unborn_repo_and_git_command_errors(tmp_path: Path) -
             cwd=unborn,
             timeout=0.02,
         )
+
+
+async def test_short_commit_prefix_resolves_to_full_canonical_sha_via_hub(tmp_path: Path) -> None:
+    repo = tmp_path / 'short_sha_repo'
+    repo.mkdir()
+    await run_git('init', '-b', 'main', cwd=repo)
+    (repo / 'notes.txt').write_text('hello\n', encoding='utf-8')
+    await run_git('add', 'notes.txt', cwd=repo)
+    await run_git('commit', '-m', 'init', cwd=repo)
+    full_sha = (await run_git('rev-parse', 'HEAD', cwd=repo)).strip()
+    short_upper = full_sha[:7].upper()
+
+    ws = await GitWorkspace.open_or_init(repo)
+    t0 = datetime(2026, 12, 7, tzinfo=UTC)
+    record_path = ws.lab_dir / 'record.jsonl'
+    async with RecordFile(record_path) as record:
+        hub = LabHub(record, clock=lambda: t0, pin_commit=ws.verify_and_pin)
+        await hub.commit(lambda _b, seq, at: LabOpened(seq=seq, at=at, question='Short SHA test'))
+        await hub.commit(
+            lambda _b, seq, at: AgentJoined(seq=seq, at=at, agent='claude-1', harness='c', model='m', family='a')
+        )
+        await hub.commit(
+            lambda _b, seq, at: AgentJoined(seq=seq, at=at, agent='codex-1', harness='x', model='m', family='o')
+        )
+
+        posted = await hub.record_post(
+            'claude-1',
+            PostDraft(
+                kind='result', title='Lead', text='Short prefix commit', commit=short_upper, files=('notes.txt',)
+            ),
+        )
+        assert posted.post.commit == full_sha
+
+        checked = await hub.record_check(
+            'codex-1',
+            CheckDraft(target=posted.post.id, method='rerun', outcome='holds', text='Verified', commit=full_sha[:8]),
+        )
+        assert checked.post.commit == full_sha
+
+        with pytest.raises(GitLabError, match='Expected 7 to 64 hex'):
+            await ws.verify_and_pin('p-99', 'HEAD')
+
+    persisted = [e for e in read_events(record_path) if isinstance(e, Posted)]
+    assert all(e.post.commit == full_sha for e in persisted)
