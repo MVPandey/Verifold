@@ -391,6 +391,8 @@ class FakeSocietyAgent(acp.Agent):
                         'post',
                         {'kind': 'ask', 'title': 'Split choice', 'text': 'Should we evaluate split A or B?'},
                     )
+            elif '--fresh-result' in self._flags:
+                await self._mcp('post', {'kind': 'result', 'title': 'Follow-up', 'text': 'More evidence needed'})
             else:
                 await self._mcp('notes', {'text': f'No new data on turn {self._turn}'})
             return True

@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from pytest_mock import MockerFixture
 
 from verifold.cli import main
 from verifold.protocol import (
@@ -22,8 +23,9 @@ from verifold.protocol import (
     TaskClaimed,
     TurnStarted,
 )
+from verifold.server import ControlClient, ServerError
 from verifold.society import fold, milestone_since
-from verifold.store import RecordFile, read_events
+from verifold.store import RecordFile, ServerInfo, read_events
 
 
 def test_new_host_recovers_evidence_and_cursor(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -169,3 +171,23 @@ def test_first_contact_keeps_prior_decisions_and_withdrawing_a_check_revises_old
     assert delta['standing_changes'] == {'p-5': 'open', 'p-6': 'conceded'}
     assert [item['seq'] for item in delta['posts']] == [30]
     assert milestone_since(fold(read_events(log)), 29, 'progress') == 'progress'
+
+
+def test_disconnect_only_falls_back_to_disk_when_the_daemon_has_gone(
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    with RecordFile(tmp_path / '.verifold' / 'record.jsonl') as record:
+        record.append(LabOpened(seq=1, at=now, question='Why?', ends_at=now))
+    live = ServerInfo(pid=1234, started=1.0, port=4321, control_token='a' * 20)
+    lookup = mocker.patch('verifold.cli.running_server', return_value=live)
+    mocker.patch.object(ControlClient, 'wait', side_effect=ServerError('Cannot reach daemon'))
+    args = ['-C', str(tmp_path), 'status', '--handoff', '--wait']
+    assert main(args) == 1
+    assert 'Cannot reach daemon' in capsys.readouterr().err
+    lookup.side_effect = [live, None]
+    assert main(args) == 0
+    handoff = json.loads(capsys.readouterr().out)
+    assert handoff['stop_reason'] == 'time_limit_reached'
+    assert handoff['woke_on'] == 'stopped'
+    assert 'daemon_pid' not in handoff

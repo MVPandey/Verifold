@@ -156,6 +156,8 @@ At startup, Verifold snapshots your project (including untracked and uncommitted
 
 Seats claim tasks with expiring leases to signal who is working on each one. Idle seats sleep at zero token cost and wake over an event-driven doorbell when a teammate posts a result, rules out an angle, or asks for a rerun.
 
+When a lab with a deadline goes quiet, the supervisor can wake one worker for an unclaimed task or the latest unresolved result or proposal. It also checks for expiring leases. Each item gets at most one extra turn. The total number of extra turns is capped at the active worker count per run. A pending user request or `--stop-when-idle` disables these extra turns. Ordinary replies still wake peers.
+
 A result starts as `open`. A successful peer check can make it `checked`. A reported successful rerun or challenge by a different family can make it `upheld`. A failure or objection can make it `disputed`. Inspect the method, pinned commit and files before applying a result. A later revision needs its own check.
 
 `--minutes` sets the lab deadline. Dollar and token stops use what harnesses report. Some omit usage, so these stops cannot guarantee a bill. External compute needs its own limits and cleanup.

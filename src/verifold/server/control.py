@@ -48,6 +48,11 @@ class RuntimeController(Protocol):
         """Stop `seat`'s active turn and commit `AgentLeft`."""
         ...
 
+    @property
+    def stopped(self) -> bool:
+        """Return whether the daemon has started to shut down."""
+        ...
+
     def request_stop(self) -> None:
         """Signal the supervisor loop to shut down gracefully."""
         ...
@@ -183,8 +188,13 @@ def create_daemon_app(
         timeout: Annotated[float, Query(gt=0, le=3_600)] = 300.0,
     ) -> WaitResponse:
         try:
-            board = await hub.wait_until(lambda b: milestone_since(b, since, until) is not None, timeout=timeout)
-            hit = milestone_since(board, since, until) or 'timeout'
+            board = await hub.wait_until(
+                lambda b: (
+                    (controller is not None and controller.stopped) or milestone_since(b, since, until) is not None
+                ),
+                timeout=timeout,
+            )
+            hit = milestone_since(board, since, until) or 'stopped'
         except TimeoutError:
             board, hit = hub.board, 'timeout'
         return WaitResponse(woke_on=hit, seq=board.seq, state=board.state)

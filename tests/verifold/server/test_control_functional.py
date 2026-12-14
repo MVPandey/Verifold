@@ -77,6 +77,22 @@ class _FakeController:
         self.stopped = True
 
 
+async def test_pausing_an_open_lab_releases_a_waiting_host(tmp_path: Path) -> None:
+    with RecordFile(tmp_path / 'record.jsonl') as record:
+        hub = LabHub(record)
+        await hub.commit(lambda _b, seq, at: LabOpened(seq=seq, at=at, question='Follow the lab'))
+        controller = _FakeController(hub)
+        app = create_daemon_app(hub, CONTROL_TOK, controller=controller)
+        async with serve_localhost(app) as port:
+            client = ControlClient(port, CONTROL_TOK)
+            follow = asyncio.create_task(asyncio.to_thread(client.wait, since=1, until='progress', timeout=1.0))
+            await asyncio.to_thread(client.close, CloseRequest(mode='stop'))
+            response = await follow
+            assert response.woke_on == 'stopped'
+            assert response.state == 'open'
+            assert response.seq == 1
+
+
 async def test_control_and_mcp_token_isolation_wait_milestones_and_steering(tmp_path: Path) -> None:
     with RecordFile(tmp_path / 'record.jsonl') as record:
         hub = LabHub(record, tokens={'claude-1': SEAT_TOK})
