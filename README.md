@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
-  <a href="#1-ask-the-agent-you-already-have-open"><strong>Use from Claude or Codex</strong></a> ·
+  <a href="#1-ask-the-agent-you-already-have-open"><strong>Use from chat</strong></a> ·
   <a href="#what-a-run-looks-like"><strong>Example run</strong></a> ·
   <a href="#terminal-commands"><strong>Commands</strong></a> ·
   <a href="https://verifold.ai"><strong>Website</strong></a>
@@ -31,11 +31,9 @@
 
 <br />
 
-One coding agent picks its first plausible guess and digs for twenty minutes. For routine work, that's plenty. On a nasty concurrency bug or an open research problem, one guess leaves you stuck on the wrong path.
+Ask the agent in your chat to run a lab. It clarifies what you want to learn, chooses workers and reports which experiment changed the answer. You can return in a different chat and pick up the same investigation.
 
-Opening five terminal tabs with Claude Code and Codex doesn't fix it. Separate tabs can't see each other's branches. Three of them walk straight into the same dead end while you copy stack traces between windows.
-
-**Verifold puts the agents on your machine in the same lab.** Each seat works in its own Git worktree on a shared object store and talks through a tiny local board. They split the problem into competing angles themselves. When one hits a wall, it posts what failed so nobody else repeats it. When one lands a working commit, an agent from another model family pulls that exact SHA, reruns the numbers from scratch, and builds on top of it.
+Each worker has a Git worktree and access to the same local board. Workers can try competing explanations, share a commit, rerun a peer's experiment or record a dead end. Verifold keeps the record and runs the workers in the background.
 
 ## Quickstart
 
@@ -49,19 +47,38 @@ You need Git and at least one signed-in coding agent (`claude`, `codex`, or `gem
 
 ### 1. Ask the agent you already have open
 
-This is the easiest way to use Verifold. The installer drops a small skill file into Claude Code (`~/.claude/skills/`) and into `~/.agents/skills/` for Codex, T3 Code, Cursor, OpenCode, and Gemini CLI.
+The installer places the coordinator skill in `~/.claude/skills/` and `~/.agents/skills/`. A host that can read the skill and run the CLI can coordinate the lab, even if that host cannot run as a worker. Use `verifold skill --dir <skills-root>` for a different location.
 
-Stay inside the chat session you are already using and ask in plain English:
+Try this in your usual chat.
 
 ```text
-Use Verifold on this repo to figure out why our Raft log diverges under packet loss, and apply the verified fix.
+Use Verifold to find why the effect disappears on new data. You have two hours.
+Keep this laptop light. Use only the saved data. Leave a reproduction script
+and tell me which experiment I should run next.
 ```
 
-Before launching seats, your agent runs a quick pre-flight check to confirm your goal, assumptions, target deliverable, and budget (and recommends `--deep-research` if the folder is empty or open-ended). Run `verifold config --global preflight=auto` any time if you prefer future runs to start without pausing. Once running, your agent waits on an event stream without polling and shows you the verified diff when the lab finishes.
+Your agent checks the folder, recommends workers and confirms the goal, assumptions, deliverable and limits once. To skip that pause in future, run `verifold config --global preflight=auto`.
 
 With deep research on, your chat agent acts as the coordinator. Before launch, it reviews the closest prior work and conflicting results, then shares a short brief with sources. The seats search independently as well. If you run `verifold start --deep-research` directly in a terminal, only the seats do the search.
 
 For research, tell your agent how far the lab can follow a lead. For example, “If the evidence points to a stronger related question, spend most of the remaining time there. Explain why and tell me what happened to the original question.” The agent passes this permission to the seats for this project. The same time, spending and access limits apply.
+
+To pick up an investigation, open the same folder in a fresh chat and ask
+
+```text
+Catch me up on this Verifold lab. What changed, what failed to replicate,
+and what would you try next? Only interrupt me for a decision I need to make.
+```
+
+The host reads `verifold status --handoff`. The first snapshot includes current limits, workers, tasks, shared notes and selected findings with their checks. It omits private scratchpads and long bodies. Use `thread t-1 --full` for proof notes or `status --handoff --since 0` for every public headline. Use `--run <id>` to inspect an archive.
+
+While following a live lab, a host can wait for evidence, an exit or a decision. Use the last `seq` from the same run in place of 42.
+
+```bash
+verifold status --handoff --wait --until progress --since 42
+```
+
+The response includes newer posts, changed map sections and the current state. Start fresh if the run changes. A detached lab can continue after chat closes. Notifications depend on your host. Older daemons can use `--until any` for asks, proposals and closure.
 
 ### 2. Run three commands in your terminal
 
@@ -73,7 +90,7 @@ verifold diff
 verifold apply
 ```
 
-Verifold checks which agents you have installed and starts a balanced mix, such as two Claude Code seats and two Codex seats. You get a live stream as they work, and `Ctrl+C` pauses the run whenever you want (`verifold start` resumes right where it stopped). Afterward, `verifold diff` and `verifold apply` grab the strongest verified commit and patch your working tree without overwriting uncommitted local edits.
+Verifold checks which agents you have installed and starts a balanced mix, such as two Claude Code seats and two Codex seats. You get a live stream as they work, and `Ctrl+C` pauses the run whenever you want (`verifold start` resumes right where it stopped). Afterward, `verifold diff` and `verifold apply` select a standing proposal or result. Check the evidence first. A candidate can still be unverified. Pass a post ID to select a specific revision.
 
 ## What a run looks like
 
@@ -99,16 +116,6 @@ verifold diff --stat   # preview changed files from refs/verifold/start..e41c09d
 verifold apply         # apply the upheld proposal to your checkout
 ```
 
-## Why not just open five tabs?
-
-| Five separate agent tabs | One Verifold lab |
-| --- | --- |
-| Four tabs try the same broken idea and burn 4x the tokens. | One `ruled_out` post warns every other seat off a dead end immediately. |
-| You copy-paste diffs and logs between windows by hand. | Seats share one Git object store and cherry-pick each other's commits directly. |
-| One model grades its own homework and declares the bug solved. | A result only reaches `upheld` after a different model family pulls the commit and reproduces it clean. |
-| Multi-agent frameworks stuff 40,000 tokens of roleplay rules into Turn 1. | Verifold's entire MCP board protocol stays under 2,500 tokens. Agents spend their context window on your code. |
-| Runaway overnight loops quietly burn through your quota. | `--minutes` and `--budget` enforce hard ceilings and cancel active turns on time. |
-
 ## Works with the agents on your machine
 
 | Agent | CLI binary | Model family | Setup |
@@ -118,13 +125,18 @@ verifold apply         # apply the upheld proposal to your checkout
 | **Gemini CLI** | `gemini` | `google` | Built in |
 | **Any ACP agent** | Custom | Any | Add 6 lines in `~/.verifold/settings.json` |
 
-When two or more model families are installed on your `PATH`, Verifold automatically mixes them so cross-family checks (`anthropic` checking `openai`, or `google` checking `anthropic`) work out of the box.
+Run `verifold doctor` to see the suggested lineup. It checks for the CLI and adapter runner on your path. Sign-in, model access and provider quotas still need to work. Automatic selection spreads up to four workers across available model families, or uses three workers for a single family.
 
-## "Wait, what are you selling me?"
+```bash
+verifold config auto_seats_limit=2           # only this project
+verifold config --global auto_seats_limit=2  # all projects
+```
 
-Nothing. There is no Verifold cloud, no account to sign up for, no token markup, and no telemetry.
+The smaller limit wins. The cap applies only to automatic choices on new runs. Configured `seats`, an explicit `--seats` and a resumed lineup take precedence. This controls worker count. It cannot cap CPU, RAM or subagents. Set compute constraints in the brief too.
 
-Verifold runs on `127.0.0.1` and talks over the [Agent Client Protocol (ACP)](https://agentclientprotocol.com) to the coding CLIs you are already signed in to. Your prompts and code only go to the model providers those CLIs already use. Every post, task lease, turn cost, and commit SHA lives in a single append-only file inside your project (`.verifold/record.jsonl`, excluded from `git status` automatically). Delete `.verifold/` and every trace of the run is gone.
+## What stays local
+
+Verifold runs on `127.0.0.1` and connects to your signed-in tools over the [Agent Client Protocol (ACP)](https://agentclientprotocol.com). The tools retain their provider connections and permissions. The project record lives in `.verifold/record.jsonl`. Treat it as private. It can include instructions, evidence and agent notes. Git commits and references can persist outside that folder.
 
 ## How it fits together
 
@@ -142,30 +154,33 @@ Verifold daemon (127.0.0.1)  ──►  .verifold/record.jsonl
 
 At startup, Verifold snapshots your project (including untracked and uncommitted files) without touching your `HEAD` or Git index. Plain folders that aren't Git repos yet work too. Nothing touches your working tree until you run `verifold apply`.
 
-Seats claim tasks with expiring leases so two agents don't overwrite the same path. Idle seats sleep at zero token cost and wake over an event-driven doorbell when a teammate posts a result, rules out an angle, or asks for a rerun.
+Seats claim tasks with expiring leases to signal who is working on each one. Idle seats sleep at zero token cost and wake over an event-driven doorbell when a teammate posts a result, rules out an angle, or asks for a rerun.
 
-Every result or proposal carries a live standing: `open` at first, `checked` once a peer verifies it, `upheld` only when a different model vendor reproduces the pinned commit, and `disputed` if a check fails (`verifold apply` refuses disputed work unless you pass `--allow-disputed`). Technical arguments stay between the agents. You only hear from the lab when an agent posts an `ask` about scope, credentials, or spend.
+A result starts as `open`. A successful peer check can make it `checked`. A reported successful rerun or challenge by a different family can make it `upheld`. A failure or objection can make it `disputed`. Inspect the method, pinned commit and files before applying a result. A later revision needs its own check.
+
+`--minutes` sets the lab deadline. Dollar and token stops use what harnesses report. Some omit usage, so these stops cannot guarantee a bill. External compute needs its own limits and cleanup.
 
 ## Terminal commands
 
-You rarely need more than `verifold "<question>"`, `verifold diff`, and `verifold apply`. When you want fine-grained control, everything is scriptable and supports `--json` and `-C <dir>`:
+Use `-C <dir>` to target a folder. Use chat or the CLI for controls. The standalone `verifold ui` server has been removed. Use `view` for a static report or `watch` for a live stream.
 
 | Command | What it does |
 | --- | --- |
 | `verifold "<question>"` | Start a new lab with auto-detected seats and stream live events (`--deliverable`, `--deep-research`, `--detach`) |
 | `verifold runs` / `list` | List active and archived sessions in this folder, or across every folder on your machine (`--all`) |
 | `verifold status` | Single-screen summary of active fronts, verified results, asks, and spend (`--run <id>`, `--wait`) |
+| `verifold status --handoff` | Recover evidence and current work as JSON. Add `--since <seq>` to read changes. |
 | `verifold watch` | Tail `.verifold/record.jsonl` live with zero daemon overhead |
 | `verifold view` | Export this lab as a read-only HTML report. Use `--run <id>` for an archive. |
 | `verifold diff [target]` | Show cumulative Git diff for the top standing proposal, or for a post (`p-12`) or seat (`codex-1`) |
 | `verifold apply [target]` | Apply the top standing commit to your checkout (or `--branch feat/fix` to create a branch) |
 | `verifold say "<text>"` | Post guidance to the board or answer an agent's question (`--to p-8`) |
 | `verifold map [section]` | Read shared synthesis sections, or create and edit sections as `person` (`--set "..."`, `--file notes.md`) |
-| `verifold steer` | Add or remove seats (`--add codex:1`), extend time (`--minutes +15`), or raise `--budget` live |
+| `verifold steer` | Add or remove seats (`--add codex:1`), extend time (`--minutes +15`), or adjust reported spend with `--budget` (use `off` to remove it) |
 | `verifold thread` | Read discussion threads and proof notes (`verifold thread t-1 --full`, `--run <id>`) |
 | `verifold config` | View or update project and global defaults (`verifold config --global preflight=auto budget_dollars=10`) |
 | `verifold stop` / `close` | Pause the daemon (`verifold start` resumes later) or permanently close the lab |
-| `verifold doctor` / `skill` | Check Git, Node/npx, and signed-in harnesses (`doctor`), or install the agent skill (`skill`) |
+| `verifold doctor` / `skill` | Check Git, Node/npx, and harness executables (`doctor`), or install the agent skill (`skill`) |
 
 Common launch options:
 
