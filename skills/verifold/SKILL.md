@@ -33,6 +33,8 @@ When the user allows a change of priority, include the following instruction in 
 
 > If evidence favors a stronger related lead, you may redirect most of the remaining effort. Record why and where the original question stands in the shared map.
 
+When deep research is enabled, the host agent first checks the closest prior work and available evidence. Save a short, source-linked overview in the project before launch. Point the seats to it and leave the choice of methods open.
+
 ## 3. Start the society in the background
 
 Launch a detached run with the agreed problem statement and deliverable (add `--deep-research` when enabled):
