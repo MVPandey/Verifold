@@ -10,6 +10,7 @@ from verifold import DISTRIBUTION
 from verifold.cli import main
 from verifold.cli_parser import normalize_argv
 from verifold.cli_skill import read_bundled_skill
+from verifold.cli_start import load_board_if_exists
 from verifold.runner import PIN_REF_PREFIX, run_git
 
 FAKE_AGENT_SCRIPT = Path(__file__).resolve().parents[1] / 'fakes' / 'fake_acp_agent.py'
@@ -68,7 +69,8 @@ async def test_cli_detached_and_foreground_full_lifecycle(
     _write_home_settings(home_dir, ask_human=True)
     monkeypatch.setenv('HOME', str(home_dir))
 
-    project = tmp_path / 'cli_project'
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / 'research project'
     project.mkdir()
     await run_git('init', '-b', 'main', cwd=project)
     (project / 'README.md').write_text('# CLI Test\n', encoding='utf-8')
@@ -76,7 +78,7 @@ async def test_cli_detached_and_foreground_full_lifecycle(
     await run_git('commit', '-m', 'Init', cwd=project)
 
     def run_cli(*cli_args: str) -> tuple[int, str, str]:
-        code = main(['-C', str(project), *cli_args])
+        code = main(['-C', project.name, *cli_args])
         captured = capsys.readouterr()
         return code, captured.out, captured.err
 
@@ -86,6 +88,8 @@ async def test_cli_detached_and_foreground_full_lifecycle(
     assert 'Started Verifold daemon' in out
 
     try:
+        assert (project / '.verifold' / 'record.jsonl').is_file()
+        assert not (project / project.name).exists()
         # 2. Wait event-driven for the agent's Ask via `status --wait --until ask --since 0 --json`.
         code, out, err = await asyncio.to_thread(
             run_cli, 'status', '--wait', '--until', 'ask', '--since', '0', '--timeout', '10', '--json'
@@ -94,6 +98,16 @@ async def test_cli_detached_and_foreground_full_lifecycle(
         snap = json.loads(out)
         assert snap['woke_on'] == 'ask'
         ask_id = snap['unanswered_asks'][0].split()[0]
+
+        code, out, err = await asyncio.to_thread(
+            run_cli, 'status', '--handoff', '--wait', '--until', 'progress', '--since', '0', '--timeout', '2'
+        )
+        assert code == 0, err
+        handoff = json.loads(out)
+        assert handoff['daemon_pid'] == snap['daemon_pid']
+        assert handoff['unanswered_asks'][0]['id'] == ask_id
+        assert handoff['woke_on'] == 'ask'
+        assert all(s['active'] for s in handoff['seats'])
 
         # 3. Answer the Ask via `verifold say --to <ask_id>`, inspect `thread`, `map`, `watch`, and `steer`.
         code, out, err = await asyncio.to_thread(run_cli, 'say', 'Optimize for batch=64', '--to', ask_id)
@@ -118,6 +132,13 @@ async def test_cli_detached_and_foreground_full_lifecycle(
         assert code == 0
         assert 'opened' in out
 
+        code, out, err = await asyncio.to_thread(run_cli, 'status', '--handoff', '--since', str(handoff['seq']))
+        assert code == 0, err
+        delta = json.loads(out)
+        assert delta['unanswered_asks'] == []
+        assert delta['budget_dollars'] == 15
+        assert any(event['post'].get('reply_to') == ask_id for event in delta['posts'])
+
         # 4. Pause daemon with `verifold stop` (keeps lab open!).
         code, out, err = await asyncio.to_thread(run_cli, 'stop')
         assert code == 0, err
@@ -126,6 +147,16 @@ async def test_cli_detached_and_foreground_full_lifecycle(
         await asyncio.to_thread(run_cli, 'stop')
 
     # 5. Offline `say`, `steer`, `status`, `diff`, `apply`, resume, and `close` work with zero running daemon!
+    record = project / '.verifold' / 'record.jsonl'
+    before = load_board_if_exists(record)
+    assert before.budget_dollars == 15.0
+    code, _, err = await asyncio.to_thread(run_cli, 'steer', '--budget', 'off')
+    assert code == 0, err
+    after = load_board_if_exists(record)
+    assert after.budget_dollars is None
+    assert after.ends_at == before.ends_at
+    assert after.total_cost_dollars == before.total_cost_dollars
+
     code, out, err = await asyncio.to_thread(run_cli, 'say', 'Offline note while paused')
     assert code == 0, err
 

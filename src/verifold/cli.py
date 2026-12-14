@@ -21,17 +21,19 @@ from verifold.cli_parser import build_parser, normalize_argv
 from verifold.cli_runs_config import run_config, run_runs
 from verifold.cli_skill import run_skill
 from verifold.cli_start import load_board_if_exists, run_start
-from verifold.cli_ui import run_ui, run_view
+from verifold.cli_view import run_view
 from verifold.cli_watch import run_watch
 from verifold.protocol import VerifoldError
 from verifold.server import (
     ControlClient,
+    ServerError,
     build_status_snapshot,
     format_map,
     format_status,
     format_thread,
     format_threads,
 )
+from verifold.server.handoff import build_handoff
 from verifold.store import resolve_record_path, running_server
 
 __all__ = ('main',)
@@ -45,20 +47,35 @@ def _run_status(args: argparse.Namespace, project_dir: Path) -> int:
     board = load_board_if_exists(record_path)
     woke_on: str | None = None
 
+    if args.since is not None and not 0 <= args.since <= board.seq:
+        raise ServerError(f'Choose a cursor from 0 to {board.seq} for this run.')
     if args.wait and live is not None and board.state != 'closed':
         cursor = args.since if args.since is not None else board.seq
-        wait_resp = ControlClient(live.port, live.control_token).wait(
-            since=cursor,
-            until=args.until,
-            timeout=args.timeout,
-        )
-        woke_on = wait_resp.woke_on
+        client = ControlClient(live.port, live.control_token)
+        try:
+            woke_on = client.wait(since=cursor, until=args.until, timeout=args.timeout).woke_on
+        except ServerError:
+            # The daemon may have exited between discovery and the request.
+            if running_server(lab_dir / 'server.json') is not None:
+                raise
+            woke_on = 'stopped'
         board = load_board_if_exists(record_path)
-        live = running_server(lab_dir / 'server.json')
+        live = None if woke_on == 'stopped' else running_server(lab_dir / 'server.json')
 
     now = datetime.now(UTC)
     pid = live.pid if live is not None else None
-    if args.as_json:
+    if args.handoff:
+        handoff = build_handoff(board, now, daemon_pid=pid, woke_on=woke_on, since=args.since)
+        print(
+            handoff.model_dump_json(
+                exclude_none=True,
+                exclude={
+                    'posts': {'__all__': {'post': {'body'}}},
+                    'unanswered_asks': {'__all__': {'body'}},
+                },
+            )
+        )
+    elif args.as_json:
         snap = build_status_snapshot(board, now, daemon_pid=pid, woke_on=woke_on)
         print(snap.model_dump_json(exclude_none=True))
     else:
@@ -109,8 +126,6 @@ async def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             no_follow=bool(args.no_follow),
             as_json=bool(args.as_json),
         )
-    elif args.command == 'ui':
-        code = await run_ui(args, project_dir)
     elif args.command == 'start':
         code = await run_start(args, project_dir, raw_argv)
     elif args.command in {'stop', 'close'}:

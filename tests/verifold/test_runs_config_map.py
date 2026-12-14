@@ -91,6 +91,7 @@ def test_config_cli_global_project_clamping_and_validation(
                 '--global',
                 'preflight=confirm',
                 'sandbox=true',
+                'auto_seats_limit=2',
                 'budget_dollars=12.5',
                 'minutes=30',
             ]
@@ -100,8 +101,9 @@ def test_config_cli_global_project_clamping_and_validation(
     global_out = json.loads(capsys.readouterr().out)
     assert global_out['effective']['preflight'] == 'confirm'
     assert global_out['effective']['sandbox'] is True
+    assert global_out['effective']['auto_seats_limit'] == 2
 
-    # Project overlay cannot weaken global preflight=confirm, sandbox=True, or budget_dollars=12.5!
+    # Project overlay cannot weaken global preflight=confirm, sandbox=True, auto_seats_limit=2, or budget_dollars=12.5!
     assert (
         main(
             [
@@ -111,6 +113,7 @@ def test_config_cli_global_project_clamping_and_validation(
                 'preflight=auto',
                 'deep_research=true',
                 'sandbox=false',
+                'auto_seats_limit=4',
                 'budget_dollars=50',
                 'deliverable=Paper with plots',
             ]
@@ -122,6 +125,7 @@ def test_config_cli_global_project_clamping_and_validation(
     assert 'preflight: confirm' in out
     assert 'deep_research: True' in out
     assert 'sandbox: True' in out
+    assert 'auto_seats_limit: 2' in out
     assert 'budget_dollars: 12.5' in out
     assert 'deliverable: Paper with plots' in out
 
@@ -143,6 +147,12 @@ def test_config_cli_global_project_clamping_and_validation(
     assert main(['-C', str(proj_dir), 'config', 'minutes=abc']) == 1
     capsys.readouterr()
     assert main(['-C', str(proj_dir), 'config', 'budget_dollars=xyz']) == 1
+    capsys.readouterr()
+    assert main(['-C', str(proj_dir), 'config', 'auto_seats_limit=0']) == 1
+    capsys.readouterr()
+    assert main(['-C', str(proj_dir), 'config', 'auto_seats_limit=17']) == 1
+    capsys.readouterr()
+    assert main(['-C', str(proj_dir), 'config', 'auto_seats_limit=abc']) == 1
     capsys.readouterr()
 
 

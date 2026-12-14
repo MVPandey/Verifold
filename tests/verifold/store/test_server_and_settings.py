@@ -70,6 +70,7 @@ def test_two_level_settings_merge_and_project_harness_restriction(tmp_path: Path
     # Empty directories return clean defaults.
     empty = load_settings(project_dir, home_dir=home_dir)
     assert empty.seats is None
+    assert empty.auto_seats_limit is None
     assert empty.harness_map() == {}
 
     # Global settings may define executable custom harnesses; project settings overlay scalar bounds.
@@ -77,6 +78,7 @@ def test_two_level_settings_merge_and_project_harness_restriction(tmp_path: Path
         json.dumps(
             {
                 'seats': 'custom-acp:2',
+                'auto_seats_limit': 3,
                 'minutes': 45,
                 'budget_dollars': 15.0,
                 'harnesses': [
@@ -93,22 +95,24 @@ def test_two_level_settings_merge_and_project_harness_restriction(tmp_path: Path
         encoding='utf-8',
     )
     (project_dir / '.verifold' / 'settings.json').write_text(
-        json.dumps({'minutes': 20, 'lease_minutes': 15}),
+        json.dumps({'auto_seats_limit': 2, 'minutes': 20, 'lease_minutes': 15}),
         encoding='utf-8',
     )
 
     merged = load_settings(project_dir, home_dir=home_dir)
     assert merged.seats == 'custom-acp:2'
+    assert merged.auto_seats_limit == 2
     assert merged.minutes == 20
     assert merged.budget_dollars == pytest.approx(15.0)
     assert merged.lease_minutes == 15
     assert 'custom-acp' in merged.harness_map()
 
-    # Untrusted project settings CANNOT raise or erase (`null`) global spend/time limits or override global seats!
+    # Untrusted project settings CANNOT raise or erase (`null`) global spend/time/seat limits or override global seats!
     (project_dir / '.verifold' / 'settings.json').write_text(
         json.dumps(
             {
                 'seats': 'codex:16',
+                'auto_seats_limit': 6,
                 'minutes': 999,
                 'budget_dollars': None,
             }
@@ -117,8 +121,15 @@ def test_two_level_settings_merge_and_project_harness_restriction(tmp_path: Path
     )
     clamped = load_settings(project_dir, home_dir=home_dir)
     assert clamped.seats == 'custom-acp:2'
+    assert clamped.auto_seats_limit == 3
     assert clamped.minutes == 45
     assert clamped.budget_dollars == pytest.approx(15.0)
+
+    (project_dir / '.verifold' / 'settings.json').write_text(
+        json.dumps({'auto_seats_limit': None}),
+        encoding='utf-8',
+    )
+    assert load_settings(project_dir, home_dir=home_dir).auto_seats_limit == 3
 
     # Project settings defining executable `harnesses` is rejected!
     (project_dir / '.verifold' / 'settings.json').write_text(

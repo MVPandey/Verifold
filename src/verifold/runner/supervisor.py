@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from starlette.types import ASGIApp
 
 from verifold.harnesses import HarnessSpec
-from verifold.protocol import PERSON, AgentJoined, AgentLeft, LabOpened, LabUpdated, SeatId, TurnEnded
+from verifold.protocol import PERSON, AgentJoined, AgentLeft, LabOpened, LabUpdated, PostId, SeatId, TurnEnded
 from verifold.runner.errors import RunnerError
 from verifold.runner.http_host import serve_localhost
 from verifold.runner.seat_specs import SeatAssignment, parse_seat_assignments
@@ -15,6 +15,7 @@ from verifold.runner.seat_worker import LabRunConfig, SeatWorkerEnv, run_seat_wo
 from verifold.runner.workspace import GitWorkspace
 from verifold.server import LabHub, create_mcp_server
 from verifold.society import budget_stop_reason, wakeup_prompt
+from verifold.society.doorbell import idle_recovery
 from verifold.store import RecordFile
 
 __all__ = ('LabRunConfig', 'LabSupervisor')
@@ -40,7 +41,13 @@ class LabSupervisor:
         self._stop_event = asyncio.Event()
         self._seen_seq: dict[SeatId, int] = {}
         self._seat_tasks: dict[SeatId, asyncio.Task[None]] = {}
+        self._pending: dict[SeatId, tuple[int, str]] = {}
         self._mcp_url = ''
+
+    @property
+    def stopped(self) -> bool:
+        """Let waiting hosts observe shutdown even when the board stays open."""
+        return self._stop_event.is_set()
 
     def request_stop(self) -> None:
         """Signal the supervisor loop to stop gracefully."""
@@ -48,7 +55,9 @@ class LabSupervisor:
         self.hub.notify()
 
     def _worker_env(self) -> SeatWorkerEnv:
-        return SeatWorkerEnv(self.workspace, self.hub, self._stop_event, self._seen_seq, self._mcp_url, self._config)
+        return SeatWorkerEnv(
+            self.workspace, self.hub, self._stop_event, self._seen_seq, self._mcp_url, self._config, self._pending
+        )
 
     async def add_seats(self, spec: str, starting_angle: str = '') -> tuple[SeatId, ...]:
         """Provision, register, and start new seat workers on the running lab."""
@@ -144,6 +153,7 @@ class LabSupervisor:
         """Run all seats until closed, stopped, out of budget, or quiescent."""
         tokens = await self.prepare(config)
         self._stop_event.clear()
+        self._pending.clear()
         self._seen_seq = {spec.seat: 0 for spec in self._seats}
         app = app_factory(self.hub) if app_factory is not None else create_mcp_server(self.hub).streamable_http_app()
 
@@ -157,7 +167,7 @@ class LabSupervisor:
             try:
                 return await self._watch_stop(stop_when_idle=config.stop_when_idle)
             finally:
-                self._stop_event.set()
+                self.request_stop()
                 tasks = list(self._seat_tasks.values())
                 for task in tasks:
                     task.cancel()
@@ -173,27 +183,39 @@ class LabSupervisor:
         return False
 
     async def _watch_stop(self, *, stop_when_idle: bool) -> str:
+        attempted: set[PostId] = set()
         while not self._stop_event.is_set():
             self._has_failed_worker(raise_first=True)
             board, now = self.hub.board, self.hub.now()
             if (reason := budget_stop_reason(board, now)) is not None:
                 return reason
-            active = [s for s in board.seats if s.active]
-            if self._seats and not active:
+            active = [s for s in board.seats if s.active and s.id in self._seat_tasks]
+            if not active:
                 return 'all_seats_left'
+            until = board.ends_at
+            nudge = None
             if (
-                stop_when_idle
+                (stop_when_idle or (until and len(attempted) < len(active)))
+                and not self._pending
                 and not any(s.in_turn for s in active)
                 and all(wakeup_prompt(board, s.id, self._seen_seq.get(s.id, 0)) is None for s in active)
             ):
-                return 'quiescent'
-            deadline = max(0.005, (board.ends_at - now).total_seconds()) if board.ends_at is not None else None
-            cur = board.seq
+                if stop_when_idle:
+                    return 'quiescent'
+                nudge, expiry = idle_recovery(board, now, active, attempted)
+                until = expiry or until
+            timeout = (until - now).total_seconds() if until else None
+            if nudge and timeout is not None:
+                timeout = min(timeout, self._config.quiet_seconds)
             try:
                 await self.hub.wait_until(
-                    lambda b, seq=cur: b.seq > seq or self._stop_event.is_set() or self._has_failed_worker(),
-                    deadline,
+                    lambda b, seq=board.seq: b.seq > seq or self._stop_event.is_set() or self._has_failed_worker(),
+                    timeout,
                 )
+                self._pending.clear()
             except TimeoutError:
-                continue
-        return 'lab_closed' if self.hub.board.state == 'closed' else 'stopped'
+                if nudge and self.hub.board.seq == board.seq and budget_stop_reason(board, self.hub.now()) is None:
+                    attempted.add(nudge.target)
+                    self._pending[nudge.seat] = (board.seq, nudge.prompt)
+                    self.hub.notify()
+        return budget_stop_reason(self.hub.board, self.hub.now()) or 'stopped'

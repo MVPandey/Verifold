@@ -1,13 +1,22 @@
 """Pure budget stop conditions and event-driven doorbell wakeup prompts."""
 
+from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
 
-from verifold.protocol.ids import SeatId
-from verifold.society.board import Board
+from verifold.protocol.ids import PostId, SeatId
+from verifold.protocol.posts import Check, Proposal, Result, RuledOut
+from verifold.society.board import Board, Seat
+from verifold.society.health import unanswered_asks
+from verifold.society.standing import author_family, is_standing, standings
+from verifold.society.tasks import task_views
 
 __all__ = (
+    'IdleNudge',
     'budget_stop_reason',
+    'idle_recovery',
     'wakeup_prompt',
 )
 
@@ -64,3 +73,75 @@ def wakeup_prompt(board: Board, seat_id: SeatId, last_seen_seq: int) -> str | No
         f'Doorbell: {updates} peer update(s) arrived since seq={last_seen_seq} (board seq={board.seq}). '
         f'Call `brief(since={last_seen_seq})` to inspect new peer results, tasks, or objections.'
     )
+
+
+@dataclass(frozen=True, slots=True)
+class IdleNudge:
+    """Ask one seat to follow up on a specific task or finding."""
+
+    seat: SeatId
+    target: PostId
+    prompt: str
+
+
+def idle_recovery(
+    board: Board, now: datetime, active: Sequence[Seat], attempted: AbstractSet[PostId]
+) -> tuple[IdleNudge | None, datetime | None]:
+    """Choose a follow-up for a quiet lab, or the next lease expiry worth waiting for."""
+    if board.ends_at is None or budget_stop_reason(board, now) is not None or unanswered_asks(board):
+        return None, None
+    if not active or any(s.in_turn for s in active):
+        return None, None
+    resolved = standings(board)
+    checks = {
+        e.post.reply_to: e.post.outcome
+        for e in board.posts
+        if isinstance(e.post, Check) and is_standing(resolved[e.post.id])
+    }
+    ruled_out = {
+        target
+        for e in board.posts
+        if isinstance(e.post, RuledOut) and is_standing(resolved[e.post.id])
+        for target in (e.post.reply_to, *e.post.builds_on)
+    }
+    expiry = board.ends_at
+    for work in task_views(board, now, resolved):
+        task = work.entry.post
+        if task.id in attempted or task.id in ruled_out:
+            continue
+        if work.status == 'claimed' and work.lease is not None:
+            expiry = min(expiry, work.lease.until)
+        if work.status == 'open':
+            previous = {claim.agent for claim in board.claims if claim.task == task.id}
+            owner = min(active, key=lambda s: (s.id in previous, s.id == task.author, s.turns_completed))
+            prompt = f'Idle recovery: task {task.id} has no owner. Read {task.thread}, then claim it or explain the obstacle.'
+            return IdleNudge(owner.id, task.id, prompt), None
+
+    # An idle lab should not reopen old findings after a more recent experiment settled the question.
+    latest = next(
+        (
+            e.post
+            for e in reversed(board.posts)
+            if isinstance(e.post, Result | Proposal) and resolved[e.post.id] != 'conceded'
+        ),
+        None,
+    )
+    if latest and latest.id not in attempted and latest.id not in ruled_out:
+        disputed = resolved[latest.id] == 'disputed' or checks.get(latest.id) == 'inconclusive'
+        if disputed or resolved[latest.id] == 'open':
+            family = author_family(board, latest.author)
+            # A peer can check a new result. Its author can respond to a failed or inconclusive check.
+            owner = min(
+                active,
+                key=lambda s: (
+                    s.id != latest.author if disputed else s.id == latest.author,
+                    s.family == family,
+                    s.turns_completed,
+                ),
+            )
+            prompt = (
+                f'Idle recovery: post {latest.id} remains unresolved. Read {latest.thread}. '
+                'Run a check that distinguishes the explanations or explain why no useful test remains.'
+            )
+            return IdleNudge(owner.id, latest.id, prompt), None
+    return None, expiry if expiry < board.ends_at else None

@@ -66,7 +66,7 @@ HARNESS_CATALOG: Final[Mapping[str, HarnessSpec]] = MappingProxyType(
                 name='codex',
                 title='Codex',
                 executable='codex',
-                command=_npx_adapter('@agentclientprotocol/codex-acp@2.7.0'),
+                command=_npx_adapter('@agentclientprotocol/codex-acp@2.15.0'),
                 family='openai',
                 auto_mode='agent',
             ),

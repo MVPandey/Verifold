@@ -44,6 +44,7 @@ class SeatWorkerEnv:
     seen_seq: dict[SeatId, int]
     mcp_url: str
     config: LabRunConfig
+    pending: dict[SeatId, tuple[int, str]]
 
 
 def _peer_activity_seq(board: Board, seat: SeatId) -> int:
@@ -55,10 +56,12 @@ def _peer_activity_seq(board: Board, seat: SeatId) -> int:
 async def _await_prompt(env: SeatWorkerEnv, seat: SeatId) -> str | None:
     quiet = env.config.quiet_seconds
     while not env.stop_event.is_set():
+        if (pending := env.pending.pop(seat, None)) and pending[0] == env.hub.board.seq:
+            return pending[1] if budget_stop_reason(env.hub.board, env.hub.now()) is None else None
         seen = env.seen_seq.get(seat, 0)
         if (prompt := wakeup_prompt(env.hub.board, seat, seen)) is None:
             cur = env.hub.board.seq
-            await env.hub.wait_until(lambda b, seq=cur: b.seq > seq or env.stop_event.is_set())
+            await env.hub.wait_until(lambda b, seq=cur: b.seq > seq or seat in env.pending or env.stop_event.is_set())
             continue
 
         if seen > 0 and quiet > 0:
@@ -80,8 +83,7 @@ async def _await_prompt(env: SeatWorkerEnv, seat: SeatId) -> str | None:
             if (prompt := wakeup_prompt(env.hub.board, seat, seen)) is None:
                 continue
 
-        if budget_stop_reason(env.hub.board, env.hub.now()) is not None:
-            env.stop_event.set()
+        if env.stop_event.is_set() or budget_stop_reason(env.hub.board, env.hub.now()) is not None:
             return None
         return prompt
     return None
@@ -93,6 +95,7 @@ async def run_seat_worker(env: SeatWorkerEnv, spec: SeatAssignment, token: str) 
     launch = SeatLaunch(
         seat=spec.seat,
         harness=spec.harness,
+        model=spec.model,
         worktree=worktree,
         common_dir=env.workspace.common_dir,
         mcp_url=env.mcp_url,

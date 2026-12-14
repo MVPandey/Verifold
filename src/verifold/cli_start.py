@@ -60,26 +60,23 @@ def _resolve_seats(args: argparse.Namespace, board: Board, settings: LabSettings
             for s in board.seats
             if s.active
         )
-    spec = args.seats or settings.seats or runner.default_seat_spec(custom)
+    spec = args.seats or settings.seats or runner.default_seat_spec(custom, auto_seats_limit=settings.auto_seats_limit)
     existing = [s.id for s in board.seats] if board.state == 'open' else ()
     return runner.parse_seat_assignments(spec, custom=custom, existing_ids=existing, angle_overrides=overrides)
 
 
-def _launch_detached_daemon(cmd: Sequence[str], project_dir: Path, log_path: Path) -> subprocess.Popen[bytes]:
+def _launch_detached_daemon(cmd: Sequence[str], log_path: Path) -> subprocess.Popen[bytes]:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open('ab') as log_file:
         log_path.chmod(0o600)
-        return subprocess.Popen(
-            cmd, cwd=project_dir, stdin=subprocess.DEVNULL, stdout=log_file, stderr=log_file, start_new_session=True
-        )
+        # The child parses the same relative -C path from the caller's directory.
+        return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log_file, stderr=log_file, start_new_session=True)
 
 
-async def _spawn_detached(
-    project_dir: Path, server_path: Path, record_path: Path, raw_argv: Sequence[str], *, as_json: bool
-) -> int:
+async def _spawn_detached(server_path: Path, record_path: Path, raw_argv: Sequence[str], *, as_json: bool) -> int:
     cmd = [sys.executable, '-m', 'verifold', *[a for a in raw_argv if a != '--detach'], '--daemon-child']
     log_path = server_path.parent / 'daemon.log'
-    proc = await asyncio.to_thread(_launch_detached_daemon, cmd, project_dir, log_path)
+    proc = await asyncio.to_thread(_launch_detached_daemon, cmd, log_path)
 
     for _ in range(500):
         if (info := await asyncio.to_thread(store.running_server, server_path)) is not None:
@@ -144,7 +141,7 @@ async def run_start(args: argparse.Namespace, project_dir: Path, raw_argv: Seque
     settings = await asyncio.to_thread(store.load_settings, project_dir)
     seats = _resolve_seats(args, Board() if board.state == 'closed' else board, settings)
     if args.detach and not args.daemon_child:
-        return await _spawn_detached(project_dir, server_path, record_path, raw_argv, as_json=bool(args.as_json))
+        return await _spawn_detached(server_path, record_path, raw_argv, as_json=bool(args.as_json))
     if board.state == 'closed' or legacy:
         await _archive_closed_lab(project_dir, lab_dir, board)
         board = Board()

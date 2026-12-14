@@ -60,11 +60,12 @@ def apply(board: Board, event: Event) -> Board:
                 closed_summary=event.summary,
             )
         case LabUpdated():
+            dollars = event.budget_dollars if event.budget_dollars is not None else base.budget_dollars
             result = replace(
                 base,
                 ends_at=event.ends_at if event.ends_at is not None else base.ends_at,
                 budget_tokens=event.budget_tokens if event.budget_tokens is not None else base.budget_tokens,
-                budget_dollars=event.budget_dollars if event.budget_dollars is not None else base.budget_dollars,
+                budget_dollars=None if dollars == 'off' else dollars,
             )
         case AgentJoined():
             seat = Seat(

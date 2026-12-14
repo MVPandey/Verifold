@@ -15,6 +15,10 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.types import TextContent
 
 _RESULT_RE = re.compile(r'\[(p-\d+)\].*?result by (\S+).*?commit=([0-9a-f]{40})')
+_PROPOSAL_RE = re.compile(r'\[(p-\d+)\].*?proposal by (\S+).*?commit=([0-9a-f]{40})')
+_OPEN_TASK_RE = re.compile(r'\[(p-\d+)\]\s+(t-\d+)\s+\(open\)')
+_IDLE_TARGET_RE = re.compile(r'^Idle recovery: (?:task|post) (p-\d+)')
+_RECORDED_RE = re.compile(r'Recorded (p-\d+) in (t-\d+)')
 _THREAD_RE = re.compile(r'^(t-\d+):', re.MULTILINE)
 
 type _McpServerSpec = schema.HttpMcpServer | schema.SseMcpServer | schema.AcpMcpServer | schema.McpServerStdio
@@ -49,7 +53,16 @@ class FakeSocietyAgent(acp.Agent):
         self._cost = 0.0
         self._turn = 0
         self._checked: set[str] = set()
+        self._claimed_once = False
         self._cancelled = asyncio.Event()
+        self._model = schema.SessionConfigOptionSelect(
+            id='engine',
+            name='Model',
+            category='model',
+            type='select',
+            currentValue='base',
+            options=[schema.SessionConfigSelectOption(value=m, name=m) for m in ('base', 'gpt', 'opus')],
+        )
 
     @override
     def on_connect(self, conn: acp.Client) -> None:
@@ -87,6 +100,7 @@ class FakeSocietyAgent(acp.Agent):
                 self._headers = {item.name: item.value for item in srv.headers}
         return schema.NewSessionResponse(
             session_id=f'sess-{self._seat}',
+            config_options=None if '--no-selector' in self._flags else [self._model],
             modes=schema.SessionModeState(
                 currentModeId='ask',
                 availableModes=[
@@ -167,7 +181,11 @@ class FakeSocietyAgent(acp.Agent):
         value: str | bool,
         **_: object,
     ) -> schema.SetSessionConfigOptionResponse | None:
-        _unsupported('session/set_config_option')
+        if config_id != self._model.id or value not in {'gpt', 'opus'}:
+            raise acp.RequestError.invalid_params()
+        if '--ignore-model' not in self._flags:
+            self._model = self._model.model_copy(update={'current_value': value})
+        return schema.SetSessionConfigOptionResponse(config_options=[self._model])
 
     @override
     async def ext_method(self, method: str, params: dict[str, object]) -> dict[str, object]:
@@ -195,6 +213,13 @@ class FakeSocietyAgent(acp.Agent):
         **_: object,
     ) -> schema.PromptResponse:
         self._turn += 1
+        prompt_text = '\n'.join(block.text for block in prompt if isinstance(block, schema.TextContentBlock))
+        if '--record-prompts' in self._flags:
+            first_line = prompt_text.splitlines()[0] if prompt_text else ''
+            with (self._cwd / 'prompts.log').open('a', encoding='utf-8') as log_file:
+                log_file.write(first_line + '\n')
+        if '--record-model' in self._flags:
+            (self._cwd / 'selected-model').write_text(self._model.current_value, encoding='utf-8')
         if '--hang' in self._flags:
             await self._cancelled.wait()
             return schema.PromptResponse(stop_reason='cancelled')
@@ -215,7 +240,7 @@ class FakeSocietyAgent(acp.Agent):
                 )
 
         if self._url:
-            await self._act_on_board()
+            await self._act_on_board(prompt_text)
 
         self._cost += 0.05
         if self._client is not None:
@@ -233,8 +258,151 @@ class FakeSocietyAgent(acp.Agent):
             usage=schema.Usage(total_tokens=200, input_tokens=120, output_tokens=80),
         )
 
-    async def _act_on_board(self) -> None:
+    def _commit_file(self, rel_path: str, content: str, message: str) -> str:
+        target = self._cwd / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding='utf-8')
+        _git('add', rel_path, cwd=self._cwd)
+        _git('commit', '-m', message, cwd=self._cwd)
+        return _git('rev-parse', 'HEAD', cwd=self._cwd)
+
+    async def _verify_matching_posts(self, pattern: re.Pattern[str], expected_rel: str | None, outcome: str) -> None:
+        threads_text = await self._mcp('thread', {})
+        for tid in _THREAD_RE.findall(threads_text):
+            full_text = await self._mcp('thread', {'id': tid, 'full': True})
+            for post_id, author, sha in pattern.findall(full_text):
+                if author == self._seat or post_id in self._checked:
+                    continue
+                self._checked.add(post_id)
+                if expected_rel is not None:
+                    _git('cherry-pick', sha, cwd=self._cwd)
+                    assert (self._cwd / expected_rel).is_file()
+                await self._mcp(
+                    'check',
+                    {
+                        'target': post_id,
+                        'method': 'rerun',
+                        'outcome': outcome,
+                        'text': f'Checked {post_id} with outcome={outcome}',
+                    },
+                )
+
+    async def _act_on_idle_scenario(self, prompt_text: str, brief_text: str) -> bool:
+        if '--idle-task-owner' in self._flags:
+            if self._turn == 1:
+                await self._mcp(
+                    'post',
+                    {'kind': 'task', 'title': 'Recovery task thread', 'text': 'Implement recovered_solver'},
+                )
+            elif (match := _IDLE_TARGET_RE.match(prompt_text)) is not None:
+                task_id = match.group(1)
+                await self._mcp('claim', {'task': task_id})
+                sha = self._commit_file(
+                    'src/recovered_solver.py',
+                    'def recovered_solve(x: int) -> int:\n    return x + 1\n',
+                    'Implement recovered_solver',
+                )
+                rec = await self._mcp(
+                    'post',
+                    {
+                        'kind': 'result',
+                        'reply_to': task_id,
+                        'text': 'Completed recovered_solver',
+                        'commit': sha,
+                        'files': ['src/recovered_solver.py'],
+                    },
+                )
+                rec_match = _RECORDED_RE.search(rec)
+                assert rec_match is not None
+                await self._mcp(
+                    'post',
+                    {
+                        'kind': 'proposal',
+                        'thread': rec_match.group(2),
+                        'builds_on': [rec_match.group(1)],
+                        'text': 'Ship recovered_solver',
+                        'commit': sha,
+                        'files': ['src/recovered_solver.py'],
+                    },
+                )
+            return True
+
+        if '--idle-task-abandoner' in self._flags:
+            if not self._claimed_once and (task_match := _OPEN_TASK_RE.search(brief_text)) is not None:
+                self._claimed_once = True
+                await self._mcp('claim', {'task': task_match.group(1)})
+                return True
+            await self._verify_matching_posts(_PROPOSAL_RE, 'src/recovered_solver.py', 'holds')
+            return True
+
+        if '--idle-inconclusive-author' in self._flags:
+            if self._turn == 1:
+                sha = self._commit_file('src/noisy_trial.py', 'SAMPLE = 4\n', 'Record noisy trial')
+                await self._mcp(
+                    'post',
+                    {
+                        'kind': 'result',
+                        'title': 'Calibration sweep',
+                        'text': 'Small-sample noisy trial',
+                        'commit': sha,
+                        'files': ['src/noisy_trial.py'],
+                    },
+                )
+            elif (match := _IDLE_TARGET_RE.match(prompt_text)) is not None:
+                target_id = match.group(1)
+                sha = self._commit_file(
+                    'src/calibrated_solver.py',
+                    'def calibrated(x: int) -> int:\n    return x * 4\n',
+                    'Add calibrated solver',
+                )
+                await self._mcp(
+                    'post',
+                    {
+                        'kind': 'proposal',
+                        'reply_to': target_id,
+                        'builds_on': [target_id],
+                        'text': 'Calibrated deterministic solver',
+                        'commit': sha,
+                        'files': ['src/calibrated_solver.py'],
+                    },
+                )
+            else:
+                await self._mcp('notes', {'text': 'Paused after reading inconclusive check'})
+            return True
+
+        if '--idle-inconclusive-checker' in self._flags:
+            if self._turn == 1:
+                await self._mcp(
+                    'post',
+                    {'kind': 'plan', 'title': 'Verification front', 'text': 'Check peer calibration sweeps'},
+                )
+            await self._verify_matching_posts(_RESULT_RE, None, 'inconclusive')
+            await self._verify_matching_posts(_PROPOSAL_RE, 'src/calibrated_solver.py', 'holds')
+            return True
+
+        if '--idle-noop-after-result' in self._flags:
+            if self._turn == 1:
+                await self._mcp(
+                    'post',
+                    {'kind': 'result', 'title': 'Pilot probe', 'text': 'Pilot signal inconclusive at n=8'},
+                )
+                if '--ask-human' in self._flags:
+                    await self._mcp(
+                        'post',
+                        {'kind': 'ask', 'title': 'Split choice', 'text': 'Should we evaluate split A or B?'},
+                    )
+            elif '--fresh-result' in self._flags:
+                await self._mcp('post', {'kind': 'result', 'title': 'Follow-up', 'text': 'More evidence needed'})
+            else:
+                await self._mcp('notes', {'text': f'No new data on turn {self._turn}'})
+            return True
+
+        return False
+
+    async def _act_on_board(self, prompt_text: str) -> None:
         brief_text = await self._mcp('brief', {'since': 0})
+        if await self._act_on_idle_scenario(prompt_text, brief_text):
+            return
         header = brief_text.splitlines()[1] if len(brief_text.splitlines()) > 1 else 'lab'
         if self._seat == 'claude-1' and self._turn == 1:
             target_file = self._cwd / 'src' / 'fast_solver.py'

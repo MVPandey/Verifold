@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Final
 
 from verifold.protocol.ids import SeatId, SectionKey, ThreadId
-from verifold.protocol.posts import Result
+from verifold.protocol.posts import Check, Result
 from verifold.server.errors import ServerError
 from verifold.society import (
     Board,
@@ -36,7 +36,7 @@ def clip(text: str, limit: int = 72) -> str:
     return compact if len(compact) <= limit else compact[: limit - 3] + '...'
 
 
-def _post_summary_line(entry: PostEntry, standing: Standing, *, full_sha: bool = False) -> str:
+def _post_summary_line(entry: PostEntry, standing: Standing, *, full_sha: bool = False, full_text: bool = False) -> str:
     post = entry.post
     parts = [f'[{post.id}] seq={entry.seq} {post.kind} by {post.author}']
     if standing != 'open':
@@ -46,7 +46,7 @@ def _post_summary_line(entry: PostEntry, standing: Standing, *, full_sha: bool =
     if post.commit is not None:
         sha = post.commit if full_sha else post.commit[:12]
         parts.append(f'commit={sha}')
-    return ' '.join(parts) + f': {clip(post.text, 80)}'
+    return ' '.join(parts) + f': {post.text if full_text else clip(post.text, 80)}'
 
 
 def _append_capped(lines: list[str], heading: str, items: Sequence[str], limit: int) -> None:
@@ -166,7 +166,9 @@ def format_thread(board: Board, thread_id: ThreadId, *, since: int = 0, full: bo
     lines = [f'# {target.id}: {target.title} (seq={board.seq}, {len(entries)} posts shown)']
     for entry in entries:
         post = entry.post
-        header = _post_summary_line(entry, resolved[post.id], full_sha=True)
+        header = _post_summary_line(entry, resolved[post.id], full_sha=True, full_text=full)
+        if isinstance(post, Check):
+            header += f' {post.method}={post.outcome}'
         if post.builds_on:
             header += f' builds_on={",".join(post.builds_on)}'
         if post.files:

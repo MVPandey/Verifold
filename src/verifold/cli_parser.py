@@ -78,9 +78,10 @@ def _register_lifecycle_commands(sub: _SubParsers, common: argparse.ArgumentPars
 def _register_board_commands(sub: _SubParsers, common: argparse.ArgumentParser) -> None:
     status = sub.add_parser('status', parents=[common], help='Show lab status or wait on a milestone.')
     status.add_argument('--run', dest='run_id', default=None, help='Inspect an archived run ID or prefix.')
-    status.add_argument('--wait', action='store_true', help='Block until an ask, proposal, or close arrives.')
-    status.add_argument('--until', choices=('any', 'ask', 'proposal', 'closed'), default='any')
-    status.add_argument('--since', type=int, default=None, help='Sequence cursor for --wait.')
+    status.add_argument('--handoff', action='store_true', help='Give a host agent a JSON summary with pinned evidence.')
+    status.add_argument('--wait', action='store_true', help='Block until a milestone arrives.')
+    status.add_argument('--until', choices=('any', 'ask', 'proposal', 'progress', 'closed'), default='any')
+    status.add_argument('--since', type=int, default=None, help='Sequence cursor for --wait or --handoff.')
     status.add_argument('--timeout', type=float, default=300.0, help='Max wait seconds for --wait.')
 
     watch = sub.add_parser('watch', parents=[common], help='Stream committed society events.')
@@ -117,7 +118,7 @@ def _register_board_commands(sub: _SubParsers, common: argparse.ArgumentParser) 
     steer.add_argument('--angle', default='', help='Starting angle for added seats.')
     steer.add_argument('--remove', dest='remove_seat', default=None, help='Active SeatId to remove.')
     steer.add_argument('--minutes', default=None, help='Minutes limit (N from now, or +N extension).')
-    steer.add_argument('--budget', type=float, default=None, help='Updated dollar ceiling.')
+    steer.add_argument('--budget', metavar='USD|off', help='Set the dollar ceiling or use off to remove it.')
     steer.add_argument('--tokens', type=int, default=None, help='Updated token ceiling.')
 
 
@@ -159,10 +160,6 @@ def _register_git_and_setup_commands(sub: _SubParsers, common: argparse.Argument
     view_cmd.add_argument('--run', dest='run_id', default=None, help='Inspect an archived run ID or prefix.')
     view_cmd.add_argument('--out', dest='out_path', type=Path, default=None, help='Output HTML path.')
     view_cmd.add_argument('--open', dest='open_browser', action='store_true', help='Open HTML in default browser.')
-
-    ui_cmd = sub.add_parser('ui', parents=[common], help='Start the local browser UI on 127.0.0.1.')
-    ui_cmd.add_argument('--port', type=int, default=0, help='Localhost TCP port (0 picks an open port).')
-    ui_cmd.add_argument('--no-open', action='store_true', help='Do not open a browser tab automatically.')
 
 
 def build_parser() -> argparse.ArgumentParser:
