@@ -2,6 +2,7 @@
 
 import asyncio
 import secrets
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 
 from starlette.types import ASGIApp
@@ -15,6 +16,7 @@ from verifold.runner.seat_worker import LabRunConfig, SeatWorkerEnv, run_seat_wo
 from verifold.runner.workspace import GitWorkspace
 from verifold.server import LabHub, create_mcp_server
 from verifold.society import budget_stop_reason, wakeup_prompt
+from verifold.society.doorbell import IdleStateKey, IdleTargetKey
 from verifold.store import RecordFile
 
 __all__ = ('LabRunConfig', 'LabSupervisor')
@@ -39,6 +41,8 @@ class LabSupervisor:
         self._config = LabRunConfig()
         self._stop_event = asyncio.Event()
         self._seen_seq: dict[SeatId, int] = {}
+        self._nudged_states: set[IdleStateKey] = set()
+        self._nudge_counts: Counter[IdleTargetKey] = Counter()
         self._seat_tasks: dict[SeatId, asyncio.Task[None]] = {}
         self._mcp_url = ''
 
@@ -48,7 +52,16 @@ class LabSupervisor:
         self.hub.notify()
 
     def _worker_env(self) -> SeatWorkerEnv:
-        return SeatWorkerEnv(self.workspace, self.hub, self._stop_event, self._seen_seq, self._mcp_url, self._config)
+        return SeatWorkerEnv(
+            self.workspace,
+            self.hub,
+            self._stop_event,
+            self._seen_seq,
+            self._mcp_url,
+            self._config,
+            self._nudged_states,
+            self._nudge_counts,
+        )
 
     async def add_seats(self, spec: str, starting_angle: str = '') -> tuple[SeatId, ...]:
         """Provision, register, and start new seat workers on the running lab."""
@@ -145,6 +158,8 @@ class LabSupervisor:
         tokens = await self.prepare(config)
         self._stop_event.clear()
         self._seen_seq = {spec.seat: 0 for spec in self._seats}
+        self._nudged_states.clear()
+        self._nudge_counts.clear()
         app = app_factory(self.hub) if app_factory is not None else create_mcp_server(self.hub).streamable_http_app()
 
         async with serve_localhost(app) as port:
@@ -191,7 +206,12 @@ class LabSupervisor:
             cur = board.seq
             try:
                 await self.hub.wait_until(
-                    lambda b, seq=cur: b.seq > seq or self._stop_event.is_set() or self._has_failed_worker(),
+                    lambda b, seq=cur: (
+                        b.seq > seq
+                        or self._stop_event.is_set()
+                        or self._has_failed_worker()
+                        or budget_stop_reason(b, self.hub.now()) is not None
+                    ),
                     deadline,
                 )
             except TimeoutError:

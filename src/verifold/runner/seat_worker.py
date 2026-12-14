@@ -1,8 +1,10 @@
 """Per-seat ACP worker loop, run configuration, and coalesced doorbell scheduling."""
 
 import asyncio
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Final
 
 import acp
 
@@ -13,8 +15,18 @@ from verifold.runner.seat_specs import SeatAssignment
 from verifold.runner.workspace import GitWorkspace
 from verifold.server import LabHub
 from verifold.society import Board, budget_stop_reason, wakeup_prompt
+from verifold.society.doorbell import (
+    IdleNudge,
+    IdleStateKey,
+    IdleTargetKey,
+    idle_recovery_nudge,
+    next_idle_wakeup,
+)
 
 __all__ = ('LabRunConfig', 'SeatWorkerEnv', 'run_seat_worker')
+
+_MAX_QUIET_MULTIPLIER: Final = 5.0
+_MIN_WAIT_SECONDS: Final = 0.005
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +56,8 @@ class SeatWorkerEnv:
     seen_seq: dict[SeatId, int]
     mcp_url: str
     config: LabRunConfig
+    nudged_states: set[IdleStateKey] = field(default_factory=set)
+    nudge_counts: Counter[IdleTargetKey] = field(default_factory=Counter)
 
 
 def _peer_activity_seq(board: Board, seat: SeatId) -> int:
@@ -52,38 +66,92 @@ def _peer_activity_seq(board: Board, seat: SeatId) -> int:
     return max(last_post, last_map)
 
 
+def _seat_idle_nudge(env: SeatWorkerEnv, board: Board, seat: SeatId) -> IdleNudge | None:
+    if env.config.stop_when_idle:
+        return None
+    nudge = idle_recovery_nudge(
+        board,
+        env.hub.now(),
+        env.seen_seq,
+        nudged_states=env.nudged_states,
+        nudge_counts=env.nudge_counts,
+    )
+    return nudge if nudge is not None and nudge.seat == seat else None
+
+
+def _within_budget(env: SeatWorkerEnv) -> bool:
+    if budget_stop_reason(env.hub.board, env.hub.now()) is not None:
+        env.stop_event.set()
+        env.hub.notify()
+        return False
+    return True
+
+
+async def _coalesce_peer_updates(env: SeatWorkerEnv, seat: SeatId, quiet: float) -> None:
+    loop = asyncio.get_running_loop()
+    max_deadline = loop.time() + (_MAX_QUIET_MULTIPLIER * quiet)
+    settled = _peer_activity_seq(env.hub.board, seat)
+    while not env.stop_event.is_set():
+        remaining = min(quiet, max_deadline - loop.time())
+        if remaining <= 0:
+            return
+        try:
+            await env.hub.wait_until(
+                lambda b, prev=settled: _peer_activity_seq(b, seat) > prev or env.stop_event.is_set(),
+                timeout=remaining,
+            )
+            settled = _peer_activity_seq(env.hub.board, seat)
+        except TimeoutError:
+            return
+
+
+async def _board_changed_within(env: SeatWorkerEnv, timeout: float) -> bool:
+    cur = env.hub.board.seq
+    try:
+        await env.hub.wait_until(lambda b, seq=cur: b.seq > seq or env.stop_event.is_set(), timeout=timeout)
+    except TimeoutError:
+        return False
+    return True
+
+
+async def _wait_for_board_or_lease(env: SeatWorkerEnv, seat: SeatId) -> None:
+    board, now = env.hub.board, env.hub.now()
+    cur = board.seq
+    expiry = None if env.config.stop_when_idle else next_idle_wakeup(board, now)
+    timeout = max(_MIN_WAIT_SECONDS, (expiry - now).total_seconds()) if expiry is not None else None
+    try:
+        await env.hub.wait_until(
+            lambda b, seq=cur: b.seq > seq or env.stop_event.is_set() or _seat_idle_nudge(env, b, seat) is not None,
+            timeout=timeout,
+        )
+    except TimeoutError:
+        return
+
+
 async def _await_prompt(env: SeatWorkerEnv, seat: SeatId) -> str | None:
     quiet = env.config.quiet_seconds
     while not env.stop_event.is_set():
         seen = env.seen_seq.get(seat, 0)
-        if (prompt := wakeup_prompt(env.hub.board, seat, seen)) is None:
-            cur = env.hub.board.seq
-            await env.hub.wait_until(lambda b, seq=cur: b.seq > seq or env.stop_event.is_set())
+        if (prompt := wakeup_prompt(env.hub.board, seat, seen)) is not None:
+            if seen > 0 and quiet > 0:
+                await _coalesce_peer_updates(env, seat, quiet)
+                if (prompt := wakeup_prompt(env.hub.board, seat, seen)) is None:
+                    continue
+            return prompt if _within_budget(env) else None
+
+        if _seat_idle_nudge(env, env.hub.board, seat) is None:
+            await _wait_for_board_or_lease(env, seat)
             continue
 
-        if seen > 0 and quiet > 0:
-            loop = asyncio.get_running_loop()
-            max_deadline = loop.time() + (5.0 * quiet)
-            settled = _peer_activity_seq(env.hub.board, seat)
-            while not env.stop_event.is_set():
-                remaining = min(quiet, max_deadline - loop.time())
-                if remaining <= 0:
-                    break
-                try:
-                    await env.hub.wait_until(
-                        lambda b, prev=settled: _peer_activity_seq(b, seat) > prev or env.stop_event.is_set(),
-                        timeout=remaining,
-                    )
-                    settled = _peer_activity_seq(env.hub.board, seat)
-                except TimeoutError:
-                    break
-            if (prompt := wakeup_prompt(env.hub.board, seat, seen)) is None:
-                continue
-
-        if budget_stop_reason(env.hub.board, env.hub.now()) is not None:
-            env.stop_event.set()
+        if quiet > 0 and await _board_changed_within(env, quiet):
+            continue
+        if not _within_budget(env):
             return None
-        return prompt
+        if (nudge := _seat_idle_nudge(env, env.hub.board, seat)) is None:
+            continue
+        env.nudged_states.add(nudge.state_key)
+        env.nudge_counts[(nudge.reason, nudge.target)] += 1
+        return nudge.prompt
     return None
 
 
