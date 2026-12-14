@@ -55,6 +55,7 @@ class _FakeController:
     def __init__(self, hub: LabHub) -> None:
         self._hub = hub
         self.stopped = False
+        self.idle = False
 
     async def add_seats(self, spec: str, starting_angle: str = '') -> tuple[SeatId, ...]:
         await self._hub.commit(

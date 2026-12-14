@@ -62,7 +62,8 @@ Read all returned posts and changed sections, even on timeout. Apply `standing_c
 
 - Explain a material change in plain language. Lead with the finding, what changed your mind and the next experiment. Cite a post, revision or file. Say which alternative explanation remains. Distinguish a plan from a result and a code read from an independent rerun.
 - Check `unanswered_asks` against the evidence and existing instructions. Handle routine coordination yourself. Only interrupt the user for a real unresolved decision. Record their answer with `verifold say "<answer>" --to p-8`. Never invent approval.
-- If a test is inconclusive, pursue a discriminating follow-up within scope. Check for an owner before asking for work. Use `say` for guidance and `map` for durable decisions. Avoid repeating a failed experiment or waking idle agents with routine updates.
+- If a test is inconclusive, identify the smallest experiment that could distinguish the explanations. Check for an owner before asking for work. Use `map` for durable decisions.
+- When a progress wait expires with `woke_on` set to `idle`, the runner has no follow-up scheduled. Check outstanding requests, leases and external jobs. If an authorized test could change the decision and nobody owns it, post it once with `verifold say "Test on a fresh split" --kind task --builds-on p-12`. Name the evidence that would change your conclusion. If the task stalls again, explain the blocker. If the question is settled, report the evidence. A plain `timeout` alone does not imply idle workers.
 - Continue while useful work remains and the user asked you to follow it. Stop waiting when the daemon exits, a limit is reached or the lab closes. A proposal alone does not finish an investigation. If the chat ends, the detached daemon can continue. Promise notifications only if the host supports them.
 
 ## Deliver and verify

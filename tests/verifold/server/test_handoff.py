@@ -23,7 +23,7 @@ from verifold.protocol import (
     TaskClaimed,
     TurnStarted,
 )
-from verifold.server import ControlClient, ServerError
+from verifold.server import ControlClient, ServerError, WaitResponse
 from verifold.society import fold, milestone_since
 from verifold.store import RecordFile, ServerInfo, read_events
 
@@ -171,6 +171,30 @@ def test_first_contact_keeps_prior_decisions_and_withdrawing_a_check_revises_old
     assert delta['standing_changes'] == {'p-5': 'open', 'p-6': 'conceded'}
     assert [item['seq'] for item in delta['posts']] == [30]
     assert milestone_since(fold(read_events(log)), 29, 'progress') == 'progress'
+
+
+def test_host_discards_idle_when_work_resumes_before_the_reread(
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    log = tmp_path / '.verifold' / 'record.jsonl'
+    with RecordFile(log) as record:
+        record.append(
+            LabOpened(seq=1, at=now, question='Why?'),
+            AgentJoined(seq=2, at=now, agent='a', harness='cli', model='actual', family='family'),
+        )
+    live = ServerInfo(pid=1234, started=1.0, port=4321, control_token='a' * 20)
+    mocker.patch('verifold.cli.running_server', return_value=live)
+    mocker.patch.object(ControlClient, 'wait', return_value=WaitResponse(woke_on='idle', seq=2, state='open'))
+    args = ['-C', str(tmp_path), 'status', '--handoff', '--wait', '--until', 'progress', '--since', '2']
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out)['woke_on'] == 'idle'
+    with RecordFile(log) as record:
+        record.append(TurnStarted(seq=3, at=now, agent='a'))
+    assert main(args) == 0
+    current = json.loads(capsys.readouterr().out)
+    assert current['woke_on'] == 'timeout'
+    assert current['seats'][0]['in_turn']
 
 
 def test_disconnect_only_falls_back_to_disk_when_the_daemon_has_gone(

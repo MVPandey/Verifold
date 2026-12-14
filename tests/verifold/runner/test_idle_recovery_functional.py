@@ -8,7 +8,7 @@ import pytest
 from verifold.harnesses import HarnessSpec
 from verifold.protocol import LabUpdated
 from verifold.runner import GitWorkspace, LabRunConfig, LabSupervisor, SeatAssignment, run_git
-from verifold.server import ControlClient, create_daemon_app
+from verifold.server import ControlClient, SayRequest, create_daemon_app
 from verifold.society import active_proposals, fold, task_views, unanswered_asks
 from verifold.store import RecordFile, read_events
 
@@ -77,6 +77,7 @@ async def test_idle_follow_up_reaches_independently_checked_proposal(
                 )
                 lease = task_views(hub.board, hub.now())[0].lease
                 assert lease is not None
+                assert not supervisor.idle
                 # Re-arm the supervisor timer just before expiry without waking a worker.
                 offset = lease.until - datetime.now(UTC) - timedelta(milliseconds=50)
                 await hub.update_notes('beta-1', 'idle before lease expiry')
@@ -128,11 +129,21 @@ async def test_idle_wakeup_bound_and_deadline_release_the_host(
                 timeout=10,
             )
             assert bool(unanswered_asks(hub.board)) == ('--ask-human' in flags)
+            client = ControlClient(ports[0], token)
+            cursor = hub.board.seq
+            evidence = await asyncio.to_thread(client.wait, since=0, until='progress', timeout=1)
+            assert evidence.woke_on == ('ask' if '--ask-human' in flags else 'progress')
+            quiet = await asyncio.to_thread(client.wait, since=cursor, until='progress', timeout=0.02)
+            assert quiet.woke_on == 'idle'
+            assert quiet.seq == cursor
+            other = await asyncio.to_thread(client.wait, since=cursor, until='any', timeout=0.02)
+            assert other.woke_on == 'timeout'
+            assert hub.board.seq == cursor
             deadline = await hub.commit(
                 lambda _b, seq, at: LabUpdated(seq=seq, at=at, ends_at=at + timedelta(milliseconds=160))
             )
             response = await asyncio.to_thread(
-                ControlClient(ports[0], token).wait,
+                client.wait,
                 since=deadline.seq,
                 until='progress',
                 timeout=3,
@@ -143,3 +154,39 @@ async def test_idle_wakeup_bound_and_deadline_release_the_host(
             supervisor.request_stop()
             await running
         assert hub.board.seats[0].turns_completed == turns
+        assert not supervisor.idle
+
+
+async def test_host_can_start_one_new_test_after_a_quiet_lab(workspace: GitWorkspace) -> None:
+    seat = _worker('alpha', '--idle-noop-after-result')
+    with RecordFile(workspace.lab_dir / 'record.jsonl') as record:
+        supervisor = LabSupervisor(workspace=workspace, record=record, seats=(seat,))
+        hub = supervisor.hub
+        ports: list[int] = []
+        token = 'control-test-token'
+        running = asyncio.create_task(
+            supervisor.run(
+                LabRunConfig(question='Test the signal.', quiet_seconds=0.2),
+                app_factory=lambda h: create_daemon_app(h, token, controller=supervisor),
+                on_listening=ports.append,
+            )
+        )
+        try:
+            first = await hub.wait_until(lambda b: bool(b.seats and b.seats[0].turns_completed), timeout=10)
+            client = ControlClient(ports[0], token)
+            quiet = await asyncio.to_thread(client.wait, since=first.seq, until='progress', timeout=0.02)
+            assert quiet.woke_on == 'idle'
+            new_task = await asyncio.to_thread(
+                client.say,
+                SayRequest(kind='task', text='Test on a fresh split.', builds_on=(first.posts[0].post.id,)),
+            )
+            queued = await asyncio.to_thread(client.wait, since=new_task.seq, until='progress', timeout=0.02)
+            assert queued.woke_on == 'timeout'
+            second = await hub.wait_until(lambda b: b.seats[0].turns_completed == 2, timeout=10)
+            quiet = await asyncio.to_thread(client.wait, since=second.seq, until='progress', timeout=0.02)
+            assert quiet.woke_on == 'idle'
+            assert quiet.seq == second.seq
+            assert task_views(hub.board, hub.now())[0].status == 'open'
+        finally:
+            supervisor.request_stop()
+            await running

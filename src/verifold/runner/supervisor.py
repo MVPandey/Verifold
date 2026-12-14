@@ -42,7 +42,14 @@ class LabSupervisor:
         self._seen_seq: dict[SeatId, int] = {}
         self._seat_tasks: dict[SeatId, asyncio.Task[None]] = {}
         self._pending: dict[SeatId, tuple[int, str]] = {}
+        self._idle_seq: int | None = None
         self._mcp_url = ''
+
+    @property
+    def idle(self) -> bool:
+        """Report idle only while the supervisor's last decision still applies."""
+        board = self.hub.board
+        return self._idle_seq == board.seq and not self.stopped and budget_stop_reason(board, self.hub.now()) is None
 
     @property
     def stopped(self) -> bool:
@@ -154,6 +161,7 @@ class LabSupervisor:
         tokens = await self.prepare(config)
         self._stop_event.clear()
         self._pending.clear()
+        self._idle_seq = None
         self._seen_seq = {spec.seat: 0 for spec in self._seats}
         app = app_factory(self.hub) if app_factory is not None else create_mcp_server(self.hub).streamable_http_app()
 
@@ -192,18 +200,20 @@ class LabSupervisor:
             active = [s for s in board.seats if s.active and s.id in self._seat_tasks]
             if not active:
                 return 'all_seats_left'
-            until = board.ends_at
-            nudge = None
+            nudge = expiry = None
+            self._idle_seq = None
             if (
-                (stop_when_idle or (until and len(attempted) < len(active)))
-                and not self._pending
+                not self._pending
                 and not any(s.in_turn for s in active)
                 and all(wakeup_prompt(board, s.id, self._seen_seq.get(s.id, 0)) is None for s in active)
             ):
                 if stop_when_idle:
                     return 'quiescent'
-                nudge, expiry = idle_recovery(board, now, active, attempted)
-                until = expiry or until
+                if board.ends_at and len(attempted) < len(active):
+                    nudge, expiry = idle_recovery(board, now, active, attempted)
+                if nudge is None and expiry is None:
+                    self._idle_seq = board.seq
+            until = expiry or board.ends_at
             timeout = (until - now).total_seconds() if until else None
             if nudge and timeout is not None:
                 timeout = min(timeout, self._config.quiet_seconds)
