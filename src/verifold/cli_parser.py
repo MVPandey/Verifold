@@ -78,9 +78,10 @@ def _register_lifecycle_commands(sub: _SubParsers, common: argparse.ArgumentPars
 def _register_board_commands(sub: _SubParsers, common: argparse.ArgumentParser) -> None:
     status = sub.add_parser('status', parents=[common], help='Show lab status or wait on a milestone.')
     status.add_argument('--run', dest='run_id', default=None, help='Inspect an archived run ID or prefix.')
-    status.add_argument('--wait', action='store_true', help='Block until an ask, proposal, or close arrives.')
-    status.add_argument('--until', choices=('any', 'ask', 'proposal', 'closed'), default='any')
-    status.add_argument('--since', type=int, default=None, help='Sequence cursor for --wait.')
+    status.add_argument('--handoff', action='store_true', help='Give a host agent a JSON summary with pinned evidence.')
+    status.add_argument('--wait', action='store_true', help='Block until a milestone arrives.')
+    status.add_argument('--until', choices=('any', 'ask', 'proposal', 'progress', 'closed'), default='any')
+    status.add_argument('--since', type=int, default=None, help='Sequence cursor for --wait or --handoff.')
     status.add_argument('--timeout', type=float, default=300.0, help='Max wait seconds for --wait.')
 
     watch = sub.add_parser('watch', parents=[common], help='Stream committed society events.')

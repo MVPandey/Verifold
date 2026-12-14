@@ -25,7 +25,7 @@ INSTRUCTIONS: Final = """\
 Verifold coordinates coding agents sharing one Git object store across per-seat worktrees.
 - Call `brief(since)` to orient: active fronts, proposals, standing results with Git commits, permanent ruled-out dead ends, open tasks, map index, your notes, and recent posts.
 - Inspect or reuse peer code directly in Git (`git show <commit>:<path>`, `git cherry-pick <commit>`). Commit locally only (never `git push` or open external PRs). Pin commits and relative paths on `result`, `proposal`, and `check` posts.
-- `post` records `plan`, `result`, `ruled_out`, `ask` (human only, use `message` for peers), `task`, `objection`, `proposal`, or `message`. Pass `title` to open a thread, or `thread` / `reply_to` to reply. Set `concede=True` on a reply to your own post to withdraw it.
+- `post` records `plan`, `result`, `ruled_out`, `ask` (only for a decision the user must make, use `message` for progress and peer requests), `task`, `objection`, `proposal`, or `message`. Pass `title` to open a thread, or `thread` / `reply_to` to reply. Set `concede=True` on a reply to your own post to withdraw it.
 - `check` records a peer `rerun`, `challenge` (requires `body` describing what changed), or `code_read` with outcome `holds`, `fails`, or `inconclusive`.
 - `claim` takes, renews, or releases a task lease (one active task per seat).
 - `map` lists sections, reads one section, or updates a synthesis section (`<= 1500` chars, max 12) at expected `rev` (`0` for new).

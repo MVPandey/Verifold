@@ -32,6 +32,7 @@ from verifold.server import (
     format_thread,
     format_threads,
 )
+from verifold.server.handoff import build_handoff
 from verifold.store import resolve_record_path, running_server
 
 __all__ = ('main',)
@@ -45,6 +46,8 @@ def _run_status(args: argparse.Namespace, project_dir: Path) -> int:
     board = load_board_if_exists(record_path)
     woke_on: str | None = None
 
+    if args.handoff and args.since is not None and not 0 <= args.since <= board.seq:
+        raise ValueError(f'Choose a cursor from 0 to {board.seq} for this run.')
     if args.wait and live is not None and board.state != 'closed':
         cursor = args.since if args.since is not None else board.seq
         wait_resp = ControlClient(live.port, live.control_token).wait(
@@ -58,7 +61,18 @@ def _run_status(args: argparse.Namespace, project_dir: Path) -> int:
 
     now = datetime.now(UTC)
     pid = live.pid if live is not None else None
-    if args.as_json:
+    if args.handoff:
+        handoff = build_handoff(board, now, daemon_pid=pid, woke_on=woke_on, since=args.since)
+        print(
+            handoff.model_dump_json(
+                exclude_none=True,
+                exclude={
+                    'posts': {'__all__': {'post': {'body'}}},
+                    'unanswered_asks': {'__all__': {'body'}},
+                },
+            )
+        )
+    elif args.as_json:
         snap = build_status_snapshot(board, now, daemon_pid=pid, woke_on=woke_on)
         print(snap.model_dump_json(exclude_none=True))
     else:

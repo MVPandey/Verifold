@@ -139,6 +139,17 @@ async def test_control_and_mcp_token_isolation_wait_milestones_and_steering(tmp_
                 timed_out = await asyncio.to_thread(ctrl.wait, since=hub.board.seq, until='ask', timeout=0.05)
                 assert timed_out.woke_on == 'timeout'
 
+                cursor = hub.board.seq
+                await mcp_client.call_tool(
+                    'post', {'kind': 'result', 'title': 'First measurement', 'text': 'The effect disappeared.'}
+                )
+                evidence = await asyncio.to_thread(ctrl.wait, since=cursor, until='progress', timeout=1.0)
+                assert evidence.woke_on == 'progress'
+                assert evidence.seq > cursor
+                assert (
+                    await asyncio.to_thread(ctrl.wait, since=cursor, until='any', timeout=0.02)
+                ).woke_on == 'timeout'
+
                 # Steer adds codex-2, updates limits, then removes codex-2, then closes lab.
                 steered = await asyncio.to_thread(
                     ctrl.steer,

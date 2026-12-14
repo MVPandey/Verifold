@@ -1,0 +1,120 @@
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from verifold.cli import main
+from verifold.protocol import (
+    PERSON,
+    AgentJoined,
+    AgentLeft,
+    Ask,
+    Check,
+    LabClosed,
+    LabOpened,
+    MapUpdated,
+    Message,
+    NotesUpdated,
+    Posted,
+    Result,
+    Task,
+    TaskClaimed,
+    TurnStarted,
+)
+from verifold.society import fold, milestone_since
+from verifold.store import RecordFile, read_events
+
+
+def test_new_host_recovers_evidence_and_cursor(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    now = datetime.now(UTC)
+    deadline = now + timedelta(hours=1)
+    log = tmp_path / '.verifold' / 'record.jsonl'
+    with RecordFile(log) as record:
+        record.append(
+            LabOpened(seq=1, at=now, question='Why?', deliverable='A result', ends_at=deadline, budget_dollars=4),
+            AgentJoined(seq=2, at=now, agent='a', harness='cli', model='actual', family='family'),
+            NotesUpdated(seq=3, at=now, agent='a', content='private scratchpad'),
+            Posted(
+                seq=4,
+                at=now,
+                title='Method',
+                post=Result(
+                    id='p-4',
+                    thread='t-4',
+                    author='a',
+                    text='A small effect',
+                    body='long body',
+                    commit='f' * 40,
+                    files=('analysis.py',),
+                ),
+            ),
+            Posted(
+                seq=5, at=now, post=Ask(id='p-5', thread='t-4', author='a', text='Buy more time?', body='long body')
+            ),
+            MapUpdated(seq=6, at=now, author=PERSON, section='context', content='CPU only', rev=1),
+            Posted(seq=7, at=now, post=Task(id='p-7', thread='t-4', author='a', text='Test it')),
+            TaskClaimed(seq=8, at=now, agent='a', task='p-7'),
+            TurnStarted(seq=9, at=now, agent='a'),
+        )
+        for i in range(10, 24):
+            record.append(Posted(seq=i, at=now, post=Message(id=f'p-{i}', thread='t-4', author='a', text='working')))
+    args = ['-C', str(tmp_path), 'status', '--handoff']
+    assert main(args) == 0
+    out = capsys.readouterr().out
+    assert 'private scratchpad' not in out
+    assert 'long body' not in out
+    snap = json.loads(out)
+    assert snap['seq'] == 23
+    assert snap['stop_reason'] == 'daemon_stopped'
+    assert snap['seats'][0]['in_turn'] is False
+    assert snap['seats'][0]['model'] == 'actual'
+    assert snap['budget_dollars'] == 4
+    assert datetime.fromisoformat(snap['ends_at']) == deadline
+    assert snap['tasks'][0]['holder'] == 'a'
+    assert snap['sections'][0]['content'] == 'CPU only'
+    assert snap['unanswered_asks'][0]['id'] == 'p-5'
+    assert snap['omitted_posts'] > 0
+    assert snap['posts'][0]['post']['commit'] == 'f' * 40
+    assert snap['posts'][0]['post']['files'] == ['analysis.py']
+    with RecordFile(log) as record:
+        record.append(
+            Posted(seq=24, at=now, post=Message(id='p-24', thread='t-4', author=PERSON, text='No', reply_to='p-5')),
+            Posted(
+                seq=25,
+                at=now,
+                post=Check(
+                    id='p-25', thread='t-4', author='b', text='Fails', reply_to='p-4', method='rerun', outcome='fails'
+                ),
+            ),
+            AgentLeft(seq=26, at=now, agent='a', reason='Disconnected'),
+        )
+    assert main([*args, '--since', '23']) == 0
+    delta = json.loads(capsys.readouterr().out)
+    assert [event['seq'] for event in delta['posts']] == [24, 25]
+    assert delta['posts'][1]['post']['outcome'] == 'fails'
+    assert delta['unanswered_asks'] == []
+    assert delta['sections'] == []
+    assert delta['seats'][0]['left_reason'] == 'Disconnected'
+    assert delta['stop_reason'] == 'all_seats_left'
+    assert main([*args, '--since', '27', '--wait']) == 1
+    assert 'cursor' in capsys.readouterr().err
+    assert main([*args, '--since', '0']) == 0
+    assert json.loads(capsys.readouterr().out)['posts'][0]['standing'] == 'disputed'
+    board = fold(read_events(log))
+    assert milestone_since(board, 25, 'progress') == 'progress'
+    assert milestone_since(board, 26, 'progress') is None
+
+
+def test_archived_handoff_never_wakes_active_session(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    now = datetime.now(UTC)
+    with RecordFile(tmp_path / '.verifold' / 'archive' / 'previous-lab.jsonl') as record:
+        record.append(
+            LabOpened(seq=1, at=now, question='Previous question'),
+            LabClosed(seq=2, at=now, by=PERSON, summary='Negative result'),
+        )
+    assert main(['-C', str(tmp_path), 'status', '--handoff', '--run', 'previous', '--wait']) == 0
+    snapshot = json.loads(capsys.readouterr().out)
+    assert snapshot['closed_summary'] == 'Negative result'
+    assert snapshot['state'] == 'closed'
+    assert 'daemon_pid' not in snapshot

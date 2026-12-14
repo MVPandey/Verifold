@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Literal
 
 from verifold.protocol.ids import PERSON, PostId
-from verifold.protocol.posts import Ask, Check, Proposal
+from verifold.protocol.posts import Ask, Check, Objection, Proposal, Result, RuledOut
 from verifold.society.board import Board, PostEntry
 from verifold.society.standing import is_standing, standings
 from verifold.society.tasks import task_views
@@ -19,7 +19,7 @@ __all__ = (
     'unanswered_asks',
 )
 
-type WaitTarget = Literal['any', 'ask', 'proposal', 'closed']
+type WaitTarget = Literal['any', 'ask', 'proposal', 'progress', 'closed']
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,26 +72,30 @@ def swarm_health(board: Board, now: datetime) -> SwarmHealth:
 
 
 def milestone_since(board: Board, since: int, until: WaitTarget) -> str | None:
-    """Return the milestone label (`closed`, `ask`, `proposal`) reached after `since`, or None."""
-    if board.state == 'closed' and until in {'any', 'closed'}:
+    """Wake for the requested milestone. Progress adds new evidence and seat exits."""
+    if board.state == 'closed' and until in {'any', 'progress', 'closed'}:
         return 'closed'
-
-    if until in {'any', 'ask'} and any(entry.seq > since for entry in unanswered_asks(board)):
+    if until in {'any', 'progress', 'ask'} and any(entry.seq > since for entry in unanswered_asks(board)):
         return 'ask'
-
-    if until in {'any', 'proposal'}:
+    if until in {'any', 'progress', 'proposal'}:
         resolved = standings(board)
-        for entry in board.posts:
+        for entry in reversed(board.posts):
+            if entry.seq <= since:
+                break
             post = entry.post
-            if isinstance(post, Proposal) and is_standing(resolved[post.id]) and entry.seq > since:
+            if isinstance(post, Proposal) and is_standing(resolved[post.id]):
                 return 'proposal'
             if (
                 isinstance(post, Check)
-                and entry.seq > since
                 and post.reply_to is not None
                 and (target := board.post_entry(post.reply_to)) is not None
                 and isinstance(target.post, Proposal)
                 and resolved[target.post.id] == 'upheld'
             ):
                 return 'proposal'
+    if until == 'progress' and (
+        any(s.left_seq > since for s in board.seats)
+        or any(e.seq > since and isinstance(e.post, Result | RuledOut | Check | Objection) for e in board.posts)
+    ):
+        return 'progress'
     return None

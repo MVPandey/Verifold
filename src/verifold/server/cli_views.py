@@ -167,16 +167,16 @@ def format_status(
     if board.deliverable:
         lines.append(f'Deliverable: {clip(board.deliverable, 100)}')
     if asks := unanswered_asks(board):
-        lines.append(f'Needs you ({len(asks)} unanswered ask):')
+        lines.append(f'Unanswered requests ({len(asks)}):')
         lines.extend(
             f'  [{a.post.id}] {a.post.thread} {a.post.author}: {clip(a.post.text, 64)} -> verifold say "..." --to {a.post.id}'
             for a in asks[:3]
         )
     if fronts := active_fronts(board, resolved):
-        lines.append(f'Seats ({len(fronts)} active):')
+        lines.append(f'Seats ({len(fronts)}):')
         for front in fronts[:8]:
             seat_obj = board.seat(front.seat)
-            busy = ' *running*' if seat_obj is not None and seat_obj.in_turn else ''
+            busy = ' *running*' if daemon_pid and board.state == 'open' and seat_obj and seat_obj.in_turn else ''
             tag = f'[{front.plan_id}] ' if front.plan_id else ''
             lines.append(f'  {front.seat} ({front.family}){busy}: {tag}{clip(front.headline, 64)}')
 
