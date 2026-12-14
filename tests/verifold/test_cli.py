@@ -99,6 +99,16 @@ async def test_cli_detached_and_foreground_full_lifecycle(
         assert snap['woke_on'] == 'ask'
         ask_id = snap['unanswered_asks'][0].split()[0]
 
+        code, out, err = await asyncio.to_thread(
+            run_cli, 'status', '--handoff', '--wait', '--until', 'progress', '--since', '0', '--timeout', '2'
+        )
+        assert code == 0, err
+        handoff = json.loads(out)
+        assert handoff['daemon_pid'] == snap['daemon_pid']
+        assert handoff['unanswered_asks'][0]['id'] == ask_id
+        assert handoff['woke_on'] == 'ask'
+        assert all(s['active'] for s in handoff['seats'])
+
         # 3. Answer the Ask via `verifold say --to <ask_id>`, inspect `thread`, `map`, `watch`, and `steer`.
         code, out, err = await asyncio.to_thread(run_cli, 'say', 'Optimize for batch=64', '--to', ask_id)
         assert code == 0, err
@@ -121,6 +131,13 @@ async def test_cli_detached_and_foreground_full_lifecycle(
         code, out, _ = await asyncio.to_thread(run_cli, 'watch', '--since', '0', '--no-follow')
         assert code == 0
         assert 'opened' in out
+
+        code, out, err = await asyncio.to_thread(run_cli, 'status', '--handoff', '--since', str(handoff['seq']))
+        assert code == 0, err
+        delta = json.loads(out)
+        assert delta['unanswered_asks'] == []
+        assert delta['budget_dollars'] == 15
+        assert any(event['post'].get('reply_to') == ask_id for event in delta['posts'])
 
         # 4. Pause daemon with `verifold stop` (keeps lab open!).
         code, out, err = await asyncio.to_thread(run_cli, 'stop')

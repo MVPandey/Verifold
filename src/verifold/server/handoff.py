@@ -12,6 +12,7 @@ from verifold.society import (
     active_fronts,
     active_proposals,
     budget_stop_reason,
+    default_artifact_post,
     standings,
     task_views,
     unanswered_asks,
@@ -33,6 +34,7 @@ class Member(Record):
     active: bool
     in_turn: bool
     left_reason: str | None
+    left_seq: int | None
 
 
 class Work(Record):
@@ -50,6 +52,8 @@ class Evidence(Record):
     seq: int
     at: datetime
     standing: Standing
+    target_standing: Standing | None
+    has_body: bool
     post: Post
 
 
@@ -97,8 +101,8 @@ def build_handoff(
         keep = set(latest.values())
         keep.update(p.entry.post.id for p in active_proposals(board, resolved))
         keep.update(entry.post.id for entry in board.posts[-_RECENT:])
-        if board.closed_proposal:
-            keep.add(board.closed_proposal)
+        if artifact := board.closed_proposal or default_artifact_post(board):
+            keep.add(artifact)
         # Include the claim behind a recent challenge and the checks on selected claims.
         targets = {e.post.reply_to for e in board.posts if e.post.id in keep}
         entries = tuple(
@@ -139,9 +143,10 @@ def build_handoff(
                 model=s.model,
                 family=s.family,
                 plan=fronts.get(s.id),
-                active=s.active and board.state == 'open',
+                active=bool(daemon_pid and s.active and board.state == 'open'),
                 in_turn=bool(daemon_pid and s.active and s.in_turn and board.state == 'open'),
                 left_reason=s.left_reason or None,
+                left_seq=s.left_seq or None,
             )
             for s in board.seats
         ),
@@ -152,7 +157,17 @@ def build_handoff(
             if t.status in {'open', 'claimed'}
         ),
         sections=tuple(s for s in board.sections if s.updated_seq > (since or 0)),
-        posts=tuple(Evidence(seq=e.seq, at=e.at, standing=resolved[e.post.id], post=e.post) for e in entries),
+        posts=tuple(
+            Evidence(
+                seq=e.seq,
+                at=e.at,
+                standing=resolved[e.post.id],
+                target_standing=resolved.get(e.post.reply_to) if e.post.reply_to else None,
+                has_body=bool(e.post.body),
+                post=e.post,
+            )
+            for e in entries
+        ),
         omitted_posts=len(board.posts) - len(entries) if since is None else 0,
         closed_summary=board.closed_summary,
         closed_proposal=board.closed_proposal,

@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Final
 
 from verifold.protocol.ids import SeatId, SectionKey, ThreadId
-from verifold.protocol.posts import Result
+from verifold.protocol.posts import Check, Result
 from verifold.server.errors import ServerError
 from verifold.society import (
     Board,
@@ -167,6 +167,8 @@ def format_thread(board: Board, thread_id: ThreadId, *, since: int = 0, full: bo
     for entry in entries:
         post = entry.post
         header = _post_summary_line(entry, resolved[post.id], full_sha=True, full_text=full)
+        if isinstance(post, Check):
+            header += f' {post.method}={post.outcome}'
         if post.builds_on:
             header += f' builds_on={",".join(post.builds_on)}'
         if post.files:

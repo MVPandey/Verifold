@@ -35,8 +35,8 @@ def run_view(args: argparse.Namespace, project_dir: Path) -> int:
         f'<h1>{escape(board.question or "Verifold lab report")}</h1>{content}</html>'
     )
     path = args.out_path or lab_dir / 'view.html'
-    if path.resolve() == record.resolve():
-        raise StoreError('Choose an output file other than the lab record.')
+    if '.verifold' in path.resolve().parts and path.suffix.lower() not in {'.html', '.htm'}:
+        raise StoreError('Choose an HTML report path to protect lab records and settings.')
     write_bytes_atomic(path, report.encode('utf-8'))
     out = path.resolve()
     if args.open_browser:

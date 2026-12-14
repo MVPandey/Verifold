@@ -46,6 +46,10 @@ def test_export_only_selected_lab(tmp_path: Path, capsys: pytest.CaptureFixture[
     before = record.read_bytes()
     assert main([*args, '--out', str(record)]) == 1
     assert record.read_bytes() == before
+    active = tmp_path / '.verifold' / 'record.jsonl'
+    before = active.read_bytes()
+    assert main([*args, '--out', str(active)]) == 1
+    assert active.read_bytes() == before
     symlink = tmp_path / 'link.html'
     symlink.symlink_to(path)
     assert main([*args, '--out', str(symlink)]) == 1

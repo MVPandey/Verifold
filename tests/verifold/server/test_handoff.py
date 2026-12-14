@@ -67,6 +67,7 @@ def test_new_host_recovers_evidence_and_cursor(tmp_path: Path, capsys: pytest.Ca
     snap = json.loads(out)
     assert snap['seq'] == 23
     assert snap['stop_reason'] == 'daemon_stopped'
+    assert snap['seats'][0]['active'] is False
     assert snap['seats'][0]['in_turn'] is False
     assert snap['seats'][0]['model'] == 'actual'
     assert snap['budget_dollars'] == 4
@@ -75,6 +76,7 @@ def test_new_host_recovers_evidence_and_cursor(tmp_path: Path, capsys: pytest.Ca
     assert snap['sections'][0]['content'] == 'CPU only'
     assert snap['unanswered_asks'][0]['id'] == 'p-5'
     assert snap['omitted_posts'] > 0
+    assert snap['posts'][0]['has_body'] is True
     assert snap['posts'][0]['post']['commit'] == 'f' * 40
     assert snap['posts'][0]['post']['files'] == ['analysis.py']
     with RecordFile(log) as record:
@@ -93,6 +95,9 @@ def test_new_host_recovers_evidence_and_cursor(tmp_path: Path, capsys: pytest.Ca
     delta = json.loads(capsys.readouterr().out)
     assert [event['seq'] for event in delta['posts']] == [24, 25]
     assert delta['posts'][1]['post']['outcome'] == 'fails'
+    assert delta['posts'][1]['target_standing'] == 'disputed'
+    assert main(['-C', str(tmp_path), 'thread', 't-4', '--full']) == 0
+    assert 'rerun=fails' in capsys.readouterr().out
     assert delta['unanswered_asks'] == []
     assert delta['sections'] == []
     assert delta['seats'][0]['left_reason'] == 'Disconnected'
