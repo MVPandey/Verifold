@@ -49,6 +49,11 @@ class RuntimeController(Protocol):
         ...
 
     @property
+    def idle(self) -> bool:
+        """Return whether all workers are quiet with no follow-up scheduled."""
+        ...
+
+    @property
     def stopped(self) -> bool:
         """Return whether the daemon has started to shut down."""
         ...
@@ -197,6 +202,8 @@ def create_daemon_app(
             hit = milestone_since(board, since, until) or 'stopped'
         except TimeoutError:
             board, hit = hub.board, 'timeout'
+            if until == 'progress' and controller is not None and controller.idle:
+                hit = 'idle'
         return WaitResponse(woke_on=hit, seq=board.seq, state=board.state)
 
     app.mount('/', mcp_app)

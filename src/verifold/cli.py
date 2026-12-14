@@ -53,14 +53,18 @@ def _run_status(args: argparse.Namespace, project_dir: Path) -> int:
         cursor = args.since if args.since is not None else board.seq
         client = ControlClient(live.port, live.control_token)
         try:
-            woke_on = client.wait(since=cursor, until=args.until, timeout=args.timeout).woke_on
+            response = client.wait(since=cursor, until=args.until, timeout=args.timeout)
         except ServerError:
             # The daemon may have exited between discovery and the request.
             if running_server(lab_dir / 'server.json') is not None:
                 raise
-            woke_on = 'stopped'
+            response = None
+        woke_on = response.woke_on if response else 'stopped'
         board = load_board_if_exists(record_path)
-        live = None if woke_on == 'stopped' else running_server(lab_dir / 'server.json')
+        current = None if woke_on == 'stopped' else running_server(lab_dir / 'server.json')
+        if response and woke_on == 'idle' and (current != live or board.seq != response.seq):
+            woke_on = 'timeout'
+        live = current
 
     now = datetime.now(UTC)
     pid = live.pid if live is not None else None

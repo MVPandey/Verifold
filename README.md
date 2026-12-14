@@ -78,7 +78,11 @@ While following a live lab, a host can wait for evidence, an exit or a decision.
 verifold status --handoff --wait --until progress --since 42 --timeout 90
 ```
 
-The response includes newer posts, changed map sections, revisions to earlier findings in `standing_changes` and the current state. Keep the timeout below your host tool’s limit. Start fresh if the run changes. A detached lab can continue after chat closes. Notifications depend on your host. Older daemons can use `--until any` for asks, proposals and closure.
+The response includes newer posts, changed map sections, revisions to earlier findings in `standing_changes` and the current state. Keep the timeout below your host tool’s limit. Start fresh if the run changes.
+
+If the wait expires with `woke_on` set to `idle`, all workers are quiet and the runner has no follow-up scheduled. A question can still be open. Your host can check what's blocked, give the lab one useful next test within the agreed limits, or explain why it stopped. A plain `timeout` can mean a worker is still busy.
+
+A detached lab can continue after chat closes. Notifications depend on your host. Older daemons can use `--until any` for asks, proposals and closure.
 
 ### 2. Run three commands in your terminal
 
