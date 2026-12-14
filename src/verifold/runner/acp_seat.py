@@ -36,6 +36,7 @@ class SeatLaunch:
     common_dir: Path
     mcp_url: str
     bearer_token: str
+    model: str = 'default'
     sandbox: bool = False
     allow_permissions: bool = True
     startup_timeout: float = 30.0
@@ -80,6 +81,20 @@ class AcpSeatSession:
         tokens = int(response.usage.total_tokens or 0) if response.usage is not None else 0
         delta_cost = max(0.0, self._client.latest_cost - cost_before)
         return TurnOutcome(tokens=tokens, cost_dollars=delta_cost, stop_reason=str(response.stop_reason))
+
+
+async def _select_model(conn: ClientSideConnection, opened: schema.NewSessionResponse, model: str) -> None:
+    option = next((o for o in opened.config_options or () if o.category == 'model' or o.id == 'model'), None)
+    if option is None:
+        raise RunnerError(f'The harness has no ACP model selector for {model}.')
+    if option.current_value == model:
+        return
+    try:
+        updated = await conn.set_config_option(config_id=option.id, session_id=opened.session_id, value=model)
+    except acp.RequestError as error:
+        raise RunnerError(f'The harness rejected model {model}.') from error
+    if not any(o.id == option.id and o.current_value == model for o in updated.config_options):
+        raise RunnerError(f'The harness did not confirm model {model}.')
 
 
 @asynccontextmanager
@@ -132,6 +147,8 @@ async def open_acp_seat(launch: SeatLaunch) -> AsyncGenerator[AcpSeatSession]:
                         available = {mode.id for mode in opened.modes.available_modes}
                         if auto_mode in available and opened.modes.current_mode_id != auto_mode:
                             await conn.set_session_mode(session_id=opened.session_id, mode_id=auto_mode)
+                    if launch.model != 'default':
+                        await _select_model(conn, opened, launch.model)
             except TimeoutError as error:
                 raise RunnerError(
                     f'Timed out starting harness {launch.harness.name} for {launch.seat} after {launch.startup_timeout:g}s.'

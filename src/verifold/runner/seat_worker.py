@@ -93,6 +93,7 @@ async def run_seat_worker(env: SeatWorkerEnv, spec: SeatAssignment, token: str) 
     launch = SeatLaunch(
         seat=spec.seat,
         harness=spec.harness,
+        model=spec.model,
         worktree=worktree,
         common_dir=env.workspace.common_dir,
         mcp_url=env.mcp_url,

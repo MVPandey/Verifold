@@ -55,13 +55,13 @@ async def test_two_seat_acp_society_shares_git_commits_via_doorbell_and_reaches_
     seats = (
         SeatAssignment(
             seat='claude-1',
-            harness=_fake_spec('claude-code', 'anthropic'),
+            harness=_fake_spec('claude-code', 'anthropic', '--record-model'),
             model='opus',
             starting_angle='Build linear-time fast_solve',
         ),
         SeatAssignment(
             seat='codex-1',
-            harness=_fake_spec('codex', 'openai'),
+            harness=_fake_spec('codex', 'openai', '--record-model'),
             model='gpt',
             starting_angle='Verify and stress-test peer implementations',
         ),
@@ -79,6 +79,8 @@ async def test_two_seat_acp_society_shares_git_commits_via_doorbell_and_reaches_
     assert final_board == fold(read_events(record_path))
     assert final_board.total_tokens >= 400
     assert final_board.total_cost_dollars > 0.0
+    for seat in seats:
+        assert (workspace.lab_dir / 'seats' / seat.seat / 'selected-model').read_text() == seat.model
 
     codex_wt = workspace.lab_dir / 'seats' / 'codex-1'
     assert (codex_wt / 'src' / 'fast_solver.py').is_file()

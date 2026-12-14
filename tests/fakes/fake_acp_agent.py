@@ -50,6 +50,14 @@ class FakeSocietyAgent(acp.Agent):
         self._turn = 0
         self._checked: set[str] = set()
         self._cancelled = asyncio.Event()
+        self._model = schema.SessionConfigOptionSelect(
+            id='engine',
+            name='Model',
+            category='model',
+            type='select',
+            currentValue='base',
+            options=[schema.SessionConfigSelectOption(value=m, name=m) for m in ('base', 'gpt', 'opus')],
+        )
 
     @override
     def on_connect(self, conn: acp.Client) -> None:
@@ -87,6 +95,7 @@ class FakeSocietyAgent(acp.Agent):
                 self._headers = {item.name: item.value for item in srv.headers}
         return schema.NewSessionResponse(
             session_id=f'sess-{self._seat}',
+            config_options=None if '--no-selector' in self._flags else [self._model],
             modes=schema.SessionModeState(
                 currentModeId='ask',
                 availableModes=[
@@ -167,7 +176,11 @@ class FakeSocietyAgent(acp.Agent):
         value: str | bool,
         **_: object,
     ) -> schema.SetSessionConfigOptionResponse | None:
-        _unsupported('session/set_config_option')
+        if config_id != self._model.id or value not in {'gpt', 'opus'}:
+            raise acp.RequestError.invalid_params()
+        if '--ignore-model' not in self._flags:
+            self._model = self._model.model_copy(update={'current_value': value})
+        return schema.SetSessionConfigOptionResponse(config_options=[self._model])
 
     @override
     async def ext_method(self, method: str, params: dict[str, object]) -> dict[str, object]:
@@ -195,6 +208,8 @@ class FakeSocietyAgent(acp.Agent):
         **_: object,
     ) -> schema.PromptResponse:
         self._turn += 1
+        if '--record-model' in self._flags:
+            (self._cwd / 'selected-model').write_text(self._model.current_value, encoding='utf-8')
         if '--hang' in self._flags:
             await self._cancelled.wait()
             return schema.PromptResponse(stop_reason='cancelled')
