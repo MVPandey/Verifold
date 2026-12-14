@@ -21,11 +21,17 @@ Inspect `<project_dir>` briefly (`README`, `AGENTS.md`, recent files, or whether
 When `preflight == "confirm"` and the user has not already approved the brief in chat, pause once before calling `verifold start` and share four short items:
 
 1. **Goal from first principles:** One plain sentence stating what the user wants to solve, build, or prove.
-2. **Assumptions:** Key assumptions you and the user are making about inputs, constraints, and offline or online access.
+2. **Scope and assumptions** about inputs, access and limits. For research, include whether the user allows a related question to take priority in this project.
 3. **Deliverable (`--deliverable`):** Concrete files, tests, report, or branch that define a finished run.
 4. **Setup and deep research:** Proposed seats, minutes, and budget. Keep `--deep-research` off by default, and recommend enabling `--deep-research` when `<project_dir>` is empty, has little existing direction, or poses an open research question. Mention in one line that `verifold config --global preflight=auto` skips this confirmation on future runs.
 
 Wait for the user's confirmation or edits before starting. When `preflight == "auto"`, state those four lines briefly and launch immediately.
+
+For research, put the user's scope near the start of the question so every seat sees it. Agents can try methods from other fields and follow up on results. Without permission to change priorities, keep the original question first and save related leads. Neither `--deep-research` nor automatic preflight grants that permission.
+
+When the user allows a change of priority, include the following instruction in the question. Keep the agreed goal, access and resource limits.
+
+> If evidence favors a stronger related lead, you may redirect most of the remaining effort. Record why and where the original question stands in the shared map.
 
 ## 3. Start the society in the background
 
@@ -55,7 +61,7 @@ Inspect `woke_on` and `daemon_pid` in the returned JSON:
    verifold -C <project_dir> say "<user answer>" --to <ask_post_id>
    ```
 2. **`woke_on == "timeout"` and `daemon_pid` is non-null**: Pass `--since <seq>` from the previous snapshot and call `status --wait` again until a proposal, ask, or stop arrives.
-3. **`woke_on == "proposal"`, `woke_on == "closed"`, or `daemon_pid` is null**: Inspect the society's findings.
+3. When `woke_on == "proposal"`, inspect the evidence. If the user asked for an ongoing investigation and useful work remains, continue waiting with `--since <seq>`. When `woke_on == "closed"` or `daemon_pid` is null, review the findings.
 
 To steer a running lab at the user's request, use `verifold -C <project_dir> say "<guidance>"`, `verifold -C <project_dir> map <section> --set "<text>"`, or `verifold -C <project_dir> steer --minutes +15 --budget 10.0`.
 
@@ -69,6 +75,7 @@ To steer a running lab at the user's request, use `verifold -C <project_dir> say
    ```
    Use `verifold -C <project_dir> thread`, `verifold -C <project_dir> map`, or `verifold -C <project_dir> runs` (including `--all` across folders) when you need proof notes, synthesis sections, or past run history.
 2. Summarize the outcome for the user:
+   - If the lab changed direction, explain the evidence for that decision and what remains open on the original question.
    - What solution won and its verification standing (`upheld` across model families, `checked`, or `open`).
    - Which dead ends the society ruled out (`ruled_out`).
    - Which files changed and total spend.

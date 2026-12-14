@@ -59,6 +59,8 @@ Use Verifold on this repo to figure out why our Raft log diverges under packet l
 
 Before launching seats, your agent runs a quick pre-flight check to confirm your goal, assumptions, target deliverable, and budget (and recommends `--deep-research` if the folder is empty or open-ended). Run `verifold config --global preflight=auto` any time if you prefer future runs to start without pausing. Once running, your agent waits on an event stream without polling and shows you the verified diff when the lab finishes.
 
+For research, tell your agent how far the lab can follow a lead. For example, “If the evidence points to a stronger related question, spend most of the remaining time there. Explain why and tell me what happened to the original question.” The agent passes this permission to the seats for this project. The same time, spending and access limits apply.
+
 ### 2. Run three commands in your terminal
 
 If you prefer working from a shell, run `verifold` directly inside any repo or folder:
