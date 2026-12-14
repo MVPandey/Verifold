@@ -15,14 +15,15 @@ def test_fresh_tickets_reveal_each_mechanism_without_access_to_key(tmp_path: Pat
     for name, case in sheet.items():
         public = root / name
         assert {p.name for p in public.iterdir()} == {'history.csv', 'replay.csv'}
-        with (public / 'history.csv').open() as stream:
-            history = list(csv.DictReader(stream))
-        assert 'offered' not in history[0]
-        imbalance = sum(row['complex'] == row['angry'] for row in history) / len(history)
-        holdout = root / f'{name}-holdout.csv'
-        assert holdout.read_bytes() != (public / 'replay.csv').read_bytes()
-        for path in (public / 'replay.csv', holdout):
-            with path.open() as stream:
+        holdout = root / f'{name}-holdout'
+        for file in ('history.csv', 'replay.csv'):
+            assert (holdout / file).read_bytes() != (public / file).read_bytes()
+        for folder in (public, holdout):
+            with (folder / 'history.csv').open() as stream:
+                history = list(csv.DictReader(stream))
+            assert 'offered' not in history[0]
+            imbalance = sum(row['complex'] == row['angry'] for row in history) / len(history)
+            with (folder / 'replay.csv').open() as stream:
                 rows = list(csv.DictReader(stream))
             pairs = list(zip(rows[::2], rows[1::2], strict=True))
             assert all(a['ticket'] == b['ticket'] and a['complex'] == b['complex'] for a, b in pairs)
@@ -41,6 +42,8 @@ def test_matched_scoring_counts_failures_and_rejects_missing_controls(
     root = tmp_path / 'pilot'
     prepare(root, seed=78)
     path = root / 'review.json'
+    with pytest.raises(ValueError, match='elapsed'):
+        score(path)
     cases = json.loads(path.read_bytes())
     for case in cases.values():
         for workflow in ('native', 'independent', 'verifold'):

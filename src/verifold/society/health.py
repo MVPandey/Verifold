@@ -77,12 +77,15 @@ def milestone_since(board: Board, since: int, until: WaitTarget) -> str | None:
         return 'closed'
     if until in {'any', 'progress', 'ask'} and any(entry.seq > since for entry in unanswered_asks(board)):
         return 'ask'
+    progress = False
     if until in {'any', 'progress', 'proposal'}:
         resolved = standings(board)
         for entry in reversed(board.posts):
             if entry.seq <= since:
                 break
             post = entry.post
+            if post.concede or isinstance(post, Result | RuledOut | Check | Objection):
+                progress = True
             if isinstance(post, Proposal) and is_standing(resolved[post.id]):
                 return 'proposal'
             if (
@@ -93,9 +96,6 @@ def milestone_since(board: Board, since: int, until: WaitTarget) -> str | None:
                 and resolved[target.post.id] == 'upheld'
             ):
                 return 'proposal'
-    if until == 'progress' and (
-        any(s.left_seq > since for s in board.seats)
-        or any(e.seq > since and isinstance(e.post, Result | RuledOut | Check | Objection) for e in board.posts)
-    ):
+    if until == 'progress' and (progress or any(s.left_seq > since for s in board.seats)):
         return 'progress'
     return None

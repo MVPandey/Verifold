@@ -20,9 +20,12 @@ def run_view(args: argparse.Namespace, project_dir: Path) -> int:
     lab_dir = project_dir / '.verifold'
     record = resolve_record_path(project_dir, args.run_id)
     board = load_board_if_exists(record)
+    if board.state == 'unopened':
+        raise StoreError('No lab opened yet in this directory.')
     live = running_server(lab_dir / 'server.json') if args.run_id in {None, 'active'} else None
-    status = format_status(board, datetime.now(UTC), daemon_pid=live.pid if live else None)
-    sections = [status, board.closed_summary]
+    now = datetime.now(UTC)
+    status = format_status(board, now, daemon_pid=live.pid if live else None)
+    sections = [f'Exported {now.isoformat(timespec="seconds")} at seq {board.seq}', status, board.closed_summary]
     sections.extend(format_map(board, section.key) for section in board.sections)
     sections.extend(format_thread(board, thread.id, full=True) for thread in board.threads)
     content = ''.join(f'<pre>{escape(section)}</pre>' for section in sections if section)

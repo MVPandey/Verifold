@@ -26,6 +26,7 @@ from verifold.cli_watch import run_watch
 from verifold.protocol import VerifoldError
 from verifold.server import (
     ControlClient,
+    ServerError,
     build_status_snapshot,
     format_map,
     format_status,
@@ -46,8 +47,8 @@ def _run_status(args: argparse.Namespace, project_dir: Path) -> int:
     board = load_board_if_exists(record_path)
     woke_on: str | None = None
 
-    if args.handoff and args.since is not None and not 0 <= args.since <= board.seq:
-        raise ValueError(f'Choose a cursor from 0 to {board.seq} for this run.')
+    if args.since is not None and not 0 <= args.since <= board.seq:
+        raise ServerError(f'Choose a cursor from 0 to {board.seq} for this run.')
     if args.wait and live is not None and board.state != 'closed':
         cursor = args.since if args.since is not None else board.seq
         wait_resp = ControlClient(live.port, live.control_token).wait(

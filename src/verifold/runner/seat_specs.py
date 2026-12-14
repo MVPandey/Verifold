@@ -18,10 +18,10 @@ __all__ = (
 )
 
 _DEFAULT_ANGLES: Final = (
-    'Map bottlenecks, break down concrete tasks, and synthesize peer wins.',
-    'Explore direct implementation with clean baseline benchmarks.',
-    'Explore an alternative algorithm or data layout to avoid local optima.',
-    'Build adversarial edge-case inputs and challenge assumptions.',
+    'Identify the main uncertainty. Test it and combine useful findings from peers.',
+    'Reproduce the baseline and test the simplest explanation.',
+    'Try a different approach and compare it with the baseline.',
+    'Challenge an assumption with a counterexample or fresh data.',
 )
 _SLUG_RE = re.compile(r'[^a-z0-9-]+')
 _SINGLE_FAMILY_DEFAULT_SEATS: Final = 3

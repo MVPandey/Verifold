@@ -1,5 +1,6 @@
 """Give a host agent the public evidence it needs to continue a lab."""
 
+from dataclasses import replace
 from datetime import datetime
 from typing import Final
 
@@ -13,6 +14,7 @@ from verifold.society import (
     active_proposals,
     budget_stop_reason,
     default_artifact_post,
+    is_standing,
     standings,
     task_views,
     unanswered_asks,
@@ -52,7 +54,6 @@ class Evidence(Record):
     seq: int
     at: datetime
     standing: Standing
-    target_standing: Standing | None
     has_body: bool
     post: Post
 
@@ -80,6 +81,7 @@ class Handoff(Record):
     tasks: tuple[Work, ...]
     sections: tuple[MapSection, ...]
     posts: tuple[Evidence, ...]
+    standing_changes: dict[PostId, Standing]
     omitted_posts: int
     closed_summary: str
     closed_proposal: PostId | None
@@ -90,15 +92,19 @@ def build_handoff(
 ) -> Handoff:
     """Select recent evidence on first contact and all public changes after an explicit cursor."""
     resolved = standings(board)
-    fronts = {front.seat: front.headline for front in active_fronts(board, resolved)}
+    fronts = {front.seat: front.headline for front in active_fronts(board, resolved) if front.plan_id}
+    changes: dict[PostId, Standing] = {}
     if since is None:
         # Keep each researcher's findings visible even when one seat dominates the discussion.
-        latest: dict[tuple[AuthorId, str], PostId] = {}
+        keep: set[PostId] = set()
+        latest: dict[tuple[AuthorId, str, bool], PostId] = {}
         for entry in board.posts:
             post = entry.post
-            if isinstance(post, Result | RuledOut | Check | Objection) or post.author == PERSON:
-                latest[post.author, post.kind] = post.id
-        keep = set(latest.values())
+            if post.author == PERSON:
+                keep.add(post.id)
+            elif isinstance(post, Result | RuledOut | Check | Objection):
+                latest[post.author, post.kind, is_standing(resolved[post.id])] = post.id
+        keep.update(latest.values())
         keep.update(p.entry.post.id for p in active_proposals(board, resolved))
         keep.update(entry.post.id for entry in board.posts[-_RECENT:])
         if artifact := board.closed_proposal or default_artifact_post(board):
@@ -114,9 +120,13 @@ def build_handoff(
         )
     else:
         entries = tuple(e for e in board.posts if e.seq > since)
+        if entries and since:
+            # Withdrawing a check can change a claim from before the cursor.
+            previous = standings(replace(board, posts=board.posts[: -len(entries)]))
+            changes = {pid: resolved[pid] for pid, old in previous.items() if old != resolved[pid]}
     reason = budget_stop_reason(board, now) if board.state == 'open' else None
     if board.state == 'open' and reason is None:
-        if not fronts:
+        if not any(s.active for s in board.seats):
             reason = 'all_seats_left'
         elif daemon_pid is None:
             reason = 'daemon_stopped'
@@ -162,12 +172,12 @@ def build_handoff(
                 seq=e.seq,
                 at=e.at,
                 standing=resolved[e.post.id],
-                target_standing=resolved.get(e.post.reply_to) if e.post.reply_to else None,
                 has_body=bool(e.post.body),
                 post=e.post,
             )
             for e in entries
         ),
+        standing_changes=changes,
         omitted_posts=len(board.posts) - len(entries) if since is None else 0,
         closed_summary=board.closed_summary,
         closed_proposal=board.closed_proposal,

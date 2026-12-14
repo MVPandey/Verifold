@@ -95,7 +95,7 @@ def test_new_host_recovers_evidence_and_cursor(tmp_path: Path, capsys: pytest.Ca
     delta = json.loads(capsys.readouterr().out)
     assert [event['seq'] for event in delta['posts']] == [24, 25]
     assert delta['posts'][1]['post']['outcome'] == 'fails'
-    assert delta['posts'][1]['target_standing'] == 'disputed'
+    assert delta['standing_changes'] == {'p-4': 'disputed'}
     assert main(['-C', str(tmp_path), 'thread', 't-4', '--full']) == 0
     assert 'rerun=fails' in capsys.readouterr().out
     assert delta['unanswered_asks'] == []
@@ -123,3 +123,49 @@ def test_archived_handoff_never_wakes_active_session(tmp_path: Path, capsys: pyt
     assert snapshot['closed_summary'] == 'Negative result'
     assert snapshot['state'] == 'closed'
     assert 'daemon_pid' not in snapshot
+
+
+def test_first_contact_keeps_prior_decisions_and_withdrawing_a_check_revises_older_claim(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    log = tmp_path / '.verifold' / 'record.jsonl'
+    messages = [
+        Message(id='p-4', thread='t-4', author=PERSON, text='Use only the saved data'),
+        Result(id='p-5', thread='t-4', author='a', text='First estimate'),
+        Check(id='p-6', thread='t-4', author='b', text='Confirmed', reply_to='p-5', method='rerun', outcome='holds'),
+        Result(id='p-7', thread='t-4', author='a', text='New estimate'),
+        Check(id='p-8', thread='t-4', author='b', text='Failed', reply_to='p-7', method='rerun', outcome='fails'),
+        *(Message(id=f'p-{i}', thread='t-4', author='b', text='Update') for i in range(9, 29)),
+        Message(id='p-29', thread='t-4', author=PERSON, text='Skip the paper'),
+    ]
+    with RecordFile(log) as record:
+        record.append(
+            LabOpened(seq=1, at=now, question='Why?'),
+            AgentJoined(seq=2, at=now, agent='a', harness='cli', model='x', family='x', starting_angle='Hypothesis'),
+            AgentJoined(seq=3, at=now, agent='b', harness='cli', model='y', family='y'),
+            *(Posted(seq=i, at=now, post=post, title='Data' if i == 4 else None) for i, post in enumerate(messages, 4)),
+        )
+    args = ['-C', str(tmp_path), 'status', '--handoff']
+    assert main(args) == 0
+    snapshot = json.loads(capsys.readouterr().out)
+    assert 'plan' not in snapshot['seats'][0]
+    selected = {e['post']['id']: e['standing'] for e in snapshot['posts']}
+    assert {'p-4', 'p-29', 'p-6', 'p-8'} <= selected.keys()
+    assert selected['p-5'] == 'upheld'
+    assert selected['p-7'] == 'disputed'
+    with RecordFile(log) as record:
+        record.append(
+            Posted(
+                seq=30,
+                at=now,
+                post=Message(
+                    id='p-30', thread='t-4', author='b', text='Retracting rerun', reply_to='p-6', concede=True
+                ),
+            )
+        )
+    assert main([*args, '--since', '29']) == 0
+    delta = json.loads(capsys.readouterr().out)
+    assert delta['standing_changes'] == {'p-5': 'open', 'p-6': 'conceded'}
+    assert [item['seq'] for item in delta['posts']] == [30]
+    assert milestone_since(fold(read_events(log)), 29, 'progress') == 'progress'

@@ -11,6 +11,8 @@ from verifold.store import RecordFile
 
 
 def test_export_only_selected_lab(tmp_path: Path, capsys: pytest.CaptureFixture[str], mocker: MockerFixture) -> None:
+    assert main(['-C', str(tmp_path), 'view']) == 1
+    assert not (tmp_path / '.verifold').exists()
     now = datetime.now(UTC)
     record = tmp_path / '.verifold' / 'archive' / 'old-session.jsonl'
     with RecordFile(record) as log:
@@ -42,6 +44,8 @@ def test_export_only_selected_lab(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert 'A &amp; B' in report
     assert 'conclusion' in report
     assert 'Finished.' in report
+    assert 'Exported ' in report
+    assert 'at seq 6' in report
     assert all(secret not in report for secret in ('private note', 'Unrelated session', '<script'))
     before = record.read_bytes()
     assert main([*args, '--out', str(record)]) == 1

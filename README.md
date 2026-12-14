@@ -75,10 +75,10 @@ The host reads `verifold status --handoff`. The first snapshot includes current 
 While following a live lab, a host can wait for evidence, an exit or a decision. Use the last `seq` from the same run in place of 42.
 
 ```bash
-verifold status --handoff --wait --until progress --since 42
+verifold status --handoff --wait --until progress --since 42 --timeout 90
 ```
 
-The response includes newer posts, changed map sections and the current state. Start fresh if the run changes. A detached lab can continue after chat closes. Notifications depend on your host. Older daemons can use `--until any` for asks, proposals and closure.
+The response includes newer posts, changed map sections, revisions to earlier findings in `standing_changes` and the current state. Keep the timeout below your host tool’s limit. Start fresh if the run changes. A detached lab can continue after chat closes. Notifications depend on your host. Older daemons can use `--until any` for asks, proposals and closure.
 
 ### 2. Run three commands in your terminal
 

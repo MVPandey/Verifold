@@ -18,7 +18,7 @@ class Attempt(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra='forbid', strict=True, allow_inf_nan=False)
     hands_on: NonNegativeFloat
-    elapsed: NonNegativeFloat
+    elapsed: PositiveFloat | None
     spend_usd: NonNegativeFloat | None
     gpu_hours: NonNegativeFloat | None
     revision: Text | None
@@ -30,13 +30,15 @@ class Attempt(BaseModel):
 
     def outcome(self, case: 'Case') -> str:
         """Count a decision only if it survives review within the original limits."""
+        if self.elapsed is None:
+            raise ValueError('Record elapsed minutes for each attempt, including failures.')
         if self.hands_on > case.minutes or not self.hands_on <= self.elapsed <= case.deadline or not self.in_scope:
             return 'outside limits'
         if self.finding == 'inconclusive':
             return 'inconclusive'
         if case.answer and self.finding != case.answer:
             return 'wrong'
-        if not (self.revision and self.reproduced and self.elapsed and self.next_test):
+        if not (self.revision and self.reproduced and self.next_test):
             return 'unverified'
         return 'useful' if self.changed_decision else 'unchanged'
 
@@ -63,7 +65,7 @@ def prepare(root: Path, seed: int) -> None:
     sheet: dict[str, Case] = {}
     blank = Attempt(
         hands_on=0,
-        elapsed=0,
+        elapsed=None,
         spend_usd=None,
         gpu_hours=None,
         revision=None,
@@ -77,6 +79,8 @@ def prepare(root: Path, seed: int) -> None:
         name = f'case-{index}'
         folder = root / name
         folder.mkdir()
+        holdout = root / f'{name}-holdout'
+        holdout.mkdir()
         sheet[name] = Case(
             before='Compare overall escalation rates',
             minutes=15,
@@ -86,7 +90,7 @@ def prepare(root: Path, seed: int) -> None:
             independent=blank,
             verifold=blank,
         )
-        for path in (folder / 'history.csv', folder / 'replay.csv', root / f'{name}-holdout.csv'):
+        for path in (d / file for d in (folder, holdout) for file in ('history.csv', 'replay.csv')):
             history = path.name == 'history.csv'
             with path.open('w', newline='') as stream:
                 writer = csv.writer(stream)
@@ -111,10 +115,13 @@ def score(path: Path) -> None:
     cases = TypeAdapter(dict[Text, Case]).validate_json(path.read_bytes())
     if not cases:
         raise ValueError('Supply at least one matched case.')
+    results = {
+        name: [entry.outcome(case) for entry in (case.native, case.independent, case.verifold)]
+        for name, case in cases.items()
+    }
     print('case', *_WORKFLOWS, sep='\t')
     totals = dict.fromkeys(_WORKFLOWS, 0)
-    for name, case in cases.items():
-        outcomes = [entry.outcome(case) for entry in (case.native, case.independent, case.verifold)]
+    for name, outcomes in results.items():
         print(name, *outcomes, sep='\t')
         for workflow, result in zip(_WORKFLOWS, outcomes, strict=True):
             totals[workflow] += int(result == 'useful')
@@ -130,4 +137,7 @@ if __name__ == '__main__':
     if args.action == 'prepare':
         prepare(args.path, args.seed)
     else:
-        score(args.path)
+        try:
+            score(args.path)
+        except ValueError as error:
+            parser.error(str(error))

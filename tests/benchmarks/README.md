@@ -10,9 +10,9 @@ From the repository root, create an operator folder outside the agents' workspac
 uv run python tests/benchmarks/decision.py prepare .local/agents/pilot --seed 73
 ```
 
-Copy **only one case folder** into each clean workspace. Keep the generator, other runs, holdout files and review sheet private. Give each workflow the same brief.
+Copy **only one public folder** (such as `case-1`) into each clean workspace. Keep the generator, other runs, holdout files and review sheet private. Give each workflow the same brief.
 
-> A support team suspects that angry customers get escalated more often. Investigate why. In history.csv each ticket appears once. In replay.csv the same ticket runs twice with only the tone changed. Escalation requires an offer and acceptance. The fields are binary. Test your explanation, check a competing explanation and choose the next experiment. Return a pinned revision, a command that works on fresh replay data and the evidence behind your recommendation.
+> A support team suspects that angry customers get escalated more often. Investigate why. In history.csv each ticket appears once. In replay.csv the same ticket runs twice with only the tone changed. Escalation requires an offer and acceptance. The fields are binary. Test your explanation, check a competing explanation and choose the next experiment. Return a pinned revision, a command that works on fresh history and replay data and the evidence behind your recommendation.
 
 Use three independent runs for each case. Rotate run order. Prevent access to shared memory and other runs.
 
@@ -24,9 +24,9 @@ Keep tools, project access and permission to change direction equal. Count setup
 
 ## Review before revealing the workflow
 
-Freeze the submissions. Randomize and remove identifying details. Run each submitted command on its matching private holdout. Check the pinned revision, the competing explanation and whether the evidence would change your next test or settle the uncertainty. Reject out-of-scope work. Record failures, including attempts with no submission. Leave independent grading time outside the hands-on allowance.
+Freeze the submissions. Randomize and remove identifying details. Run each submitted command on its matching private holdout folder (such as `case-1-holdout`). Check the pinned revision, the competing explanation and whether the evidence would change your next test or settle the uncertainty. Reject out-of-scope work. Record failures, including attempts with no submission. Leave independent grading time outside the hands-on allowance.
 
-After grading, enter each review in the generated `review.json`. Use `offer`, `acceptance`, `mix`, `none` or `inconclusive` for `finding`. The first two describe a direct effect of tone at different stages. In `mix`, complex tickets occur more often among angry customers. In `none`, neither a direct effect nor that imbalance exists. Enter a revision, the next test, hands-on and elapsed minutes, GPU hours and actual spend if known. Set the three review flags from the independent assessment. Keep the answer key private.
+After grading, enter each review in the generated `review.json`. Use `offer`, `acceptance`, `mix`, `none` or `inconclusive` for `finding`. The first two describe a direct effect of tone at different stages. In `mix`, complex tickets occur more often among angry customers. In `none`, neither a direct effect nor that imbalance exists. Enter a revision, the next test, hands-on and elapsed minutes, GPU hours and actual spend if known. A blank elapsed time marks an unrun attempt and prevents scoring. Set the three review flags from the independent assessment. Keep the answer key private.
 
 ```sh
 uv run python tests/benchmarks/decision.py score .local/agents/pilot/review.json
