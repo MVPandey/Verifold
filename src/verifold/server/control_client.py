@@ -5,7 +5,7 @@ import urllib.parse
 from http import HTTPStatus
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, ValidationError, model_validator
 
 from verifold.protocol import MapContent, PostId, Record, SeatId, SectionKey, ThreadId
 from verifold.server.drafts import AgentPostKind
@@ -54,7 +54,7 @@ class SteerRequest(Record):
     remove_seat: SeatId | None = None
     add_minutes: int | None = Field(default=None, ge=1, le=10_080)
     set_minutes: int | None = Field(default=None, ge=1, le=10_080)
-    budget_dollars: float | None = Field(default=None, gt=0)
+    budget_dollars: PositiveFloat | Literal['off'] | None = None
     budget_tokens: int | None = Field(default=None, ge=1)
 
     @model_validator(mode='after')

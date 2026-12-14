@@ -2,7 +2,15 @@
 
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import AfterValidator, AwareDatetime, Field, StringConstraints, TypeAdapter, model_validator
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    Field,
+    PositiveFloat,
+    StringConstraints,
+    TypeAdapter,
+    model_validator,
+)
 
 from verifold.protocol.ids import PERSON, AuthorId, PostId, SeatId, SectionKey
 from verifold.protocol.posts import Post, Record, single_line
@@ -71,7 +79,7 @@ class LabUpdated(_EventBase):
     by: AuthorId = PERSON
     ends_at: AwareDatetime | None = None
     budget_tokens: int | None = Field(default=None, ge=1)
-    budget_dollars: float | None = Field(default=None, gt=0)
+    budget_dollars: PositiveFloat | Literal['off'] | None = None
 
     @model_validator(mode='after')
     def _require_limit(self) -> Self:

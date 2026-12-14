@@ -117,7 +117,7 @@ def _register_board_commands(sub: _SubParsers, common: argparse.ArgumentParser) 
     steer.add_argument('--angle', default='', help='Starting angle for added seats.')
     steer.add_argument('--remove', dest='remove_seat', default=None, help='Active SeatId to remove.')
     steer.add_argument('--minutes', default=None, help='Minutes limit (N from now, or +N extension).')
-    steer.add_argument('--budget', type=float, default=None, help='Updated dollar ceiling.')
+    steer.add_argument('--budget', metavar='USD|off', help='Set the dollar ceiling or use off to remove it.')
     steer.add_argument('--tokens', type=int, default=None, help='Updated token ceiling.')
 
 

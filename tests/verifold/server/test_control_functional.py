@@ -150,6 +150,12 @@ async def test_control_and_mcp_token_isolation_wait_milestones_and_steering(tmp_
                     SteerRequest(remove_seat='codex-2', add_minutes=10, budget_tokens=50_000),
                 )
                 assert steered2.removed == 'codex-2'
+                assert hub.board.budget_dollars == 9.5
+                deadline = hub.board.ends_at
+                await asyncio.to_thread(ctrl.steer, SteerRequest(budget_dollars='off'))
+                assert hub.board.budget_dollars is None
+                assert hub.board.budget_tokens == 50_000
+                assert hub.board.ends_at == deadline
 
                 closed = await asyncio.to_thread(ctrl.close, CloseRequest(mode='close', summary='Done'))
                 assert closed.state == 'closed'

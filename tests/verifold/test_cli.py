@@ -10,6 +10,7 @@ from verifold import DISTRIBUTION
 from verifold.cli import main
 from verifold.cli_parser import normalize_argv
 from verifold.cli_skill import read_bundled_skill
+from verifold.cli_start import load_board_if_exists
 from verifold.runner import PIN_REF_PREFIX, run_git
 
 FAKE_AGENT_SCRIPT = Path(__file__).resolve().parents[1] / 'fakes' / 'fake_acp_agent.py'
@@ -129,6 +130,16 @@ async def test_cli_detached_and_foreground_full_lifecycle(
         await asyncio.to_thread(run_cli, 'stop')
 
     # 5. Offline `say`, `steer`, `status`, `diff`, `apply`, resume, and `close` work with zero running daemon!
+    record = project / '.verifold' / 'record.jsonl'
+    before = load_board_if_exists(record)
+    assert before.budget_dollars == 15.0
+    code, _, err = await asyncio.to_thread(run_cli, 'steer', '--budget', 'off')
+    assert code == 0, err
+    after = load_board_if_exists(record)
+    assert after.budget_dollars is None
+    assert after.ends_at == before.ends_at
+    assert after.total_cost_dollars == before.total_cost_dollars
+
     code, out, err = await asyncio.to_thread(run_cli, 'say', 'Offline note while paused')
     assert code == 0, err
 
