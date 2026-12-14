@@ -1,8 +1,10 @@
 """Seat specification parser (`claude-code/opus:2,codex:2`) and starting angles."""
 
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import cycle, islice
 from typing import Final
 
 from verifold.harnesses import HARNESS_CATALOG, HarnessSpec, is_harness_installed, resolve_harness
@@ -22,7 +24,8 @@ _DEFAULT_ANGLES: Final = (
     'Build adversarial edge-case inputs and challenge assumptions.',
 )
 _SLUG_RE = re.compile(r'[^a-z0-9-]+')
-_DUAL_FAMILY_THRESHOLD: Final = 2
+_SINGLE_FAMILY_DEFAULT_SEATS: Final = 3
+_MULTI_FAMILY_DEFAULT_SEATS: Final = 4
 _MAX_SEATS_PER_GROUP: Final = 16
 
 
@@ -62,15 +65,26 @@ def _split_part(part: str) -> tuple[str, str, int]:
     return harness_name.strip(), model_part.strip() or 'default', count
 
 
-def default_seat_spec(custom: Mapping[str, HarnessSpec] | None = None) -> str:
-    """Choose a default `--seats` specification from installed harnesses."""
-    merged = {**HARNESS_CATALOG, **(custom or {})}
-    installed = [spec.name for spec in merged.values() if is_harness_installed(spec)]
-    if len(installed) >= _DUAL_FAMILY_THRESHOLD:
-        return f'{installed[0]}:2,{installed[1]}:2'
-    if len(installed) == 1:
-        return f'{installed[0]}:3'
-    raise RunnerError('No supported ACP harness found on PATH. Install claude-code/codex or pass --seats.')
+def default_seat_spec(
+    custom: Mapping[str, HarnessSpec] | None = None,
+    *,
+    auto_seats_limit: int | None = None,
+) -> str:
+    """Choose a default `--seats` specification from ready harnesses across distinct families."""
+    if auto_seats_limit is not None and auto_seats_limit < 1:
+        raise RunnerError('auto_seats_limit must be at least 1.')
+    selected: dict[str, str] = {}
+    for spec in {**HARNESS_CATALOG, **(custom or {})}.values():
+        if is_harness_installed(spec):
+            selected.setdefault(spec.family.strip().casefold(), spec.name)
+    if not selected:
+        raise RunnerError(
+            'No ready ACP harness found. Install a supported CLI and adapter, run verifold doctor, or pass --seats.'
+        )
+    default_total = _SINGLE_FAMILY_DEFAULT_SEATS if len(selected) == 1 else _MULTI_FAMILY_DEFAULT_SEATS
+    total = min(default_total, auto_seats_limit) if auto_seats_limit is not None else default_total
+    counts = Counter(islice(cycle(selected.values()), total))
+    return ','.join(f'{name}:{count}' for name, count in counts.items())
 
 
 def parse_seat_assignments(

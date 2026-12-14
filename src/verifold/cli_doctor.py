@@ -7,6 +7,7 @@ from pathlib import Path
 
 from verifold.harnesses import HARNESS_CATALOG, HarnessSpec
 from verifold.protocol.posts import Record
+from verifold.runner import default_seat_spec
 from verifold.store import load_settings
 
 __all__ = ('DoctorReport', 'build_doctor_report', 'format_doctor_report', 'run_doctor')
@@ -36,6 +37,8 @@ class DoctorReport(Record):
     npx_found: bool
     skills_installed: tuple[str, ...]
     harnesses: tuple[HarnessCheck, ...]
+    auto_seats_limit: int | None = None
+    recommended_seats: str | None = None
 
 
 def _check_harness(spec: HarnessSpec) -> HarnessCheck:
@@ -58,7 +61,8 @@ def build_doctor_report(project_dir: Path, *, home_dir: Path | None = None) -> D
     """Inspect host tools, ACP harnesses, and installed skill files."""
     resolved_home = (home_dir if home_dir is not None else Path.home()).resolve()
     settings = load_settings(project_dir, home_dir=resolved_home)
-    merged_specs: dict[str, HarnessSpec] = {**HARNESS_CATALOG, **settings.harness_map()}
+    custom_harnesses = settings.harness_map()
+    merged_specs: dict[str, HarnessSpec] = {**HARNESS_CATALOG, **custom_harnesses}
     checks = tuple(_check_harness(spec) for spec in merged_specs.values())
 
     skill_targets = (
@@ -68,6 +72,9 @@ def build_doctor_report(project_dir: Path, *, home_dir: Path | None = None) -> D
     installed = tuple(str(path) for path in skill_targets if path.is_file())
     git_ok = shutil.which('git') is not None
     any_ready = any(item.ready for item in checks)
+    recommended_seats = (
+        default_seat_spec(custom_harnesses, auto_seats_limit=settings.auto_seats_limit) if any_ready else None
+    )
     return DoctorReport(
         ok=git_ok and any_ready,
         python_version=sys.version.split()[0],
@@ -77,6 +84,8 @@ def build_doctor_report(project_dir: Path, *, home_dir: Path | None = None) -> D
         npx_found=shutil.which('npx') is not None,
         skills_installed=installed,
         harnesses=checks,
+        auto_seats_limit=settings.auto_seats_limit,
+        recommended_seats=recommended_seats,
     )
 
 
@@ -99,6 +108,10 @@ def format_doctor_report(report: DoctorReport) -> str:
         else:
             detail = f'missing adapter runner {item.adapter!r} (install Node.js 20+)'
         lines.append(f'  {item.name:<12} {detail}')
+
+    cap_suffix = f' (auto_seats_limit={report.auto_seats_limit})' if report.auto_seats_limit is not None else ''
+    recommended = report.recommended_seats or 'none'
+    lines.append(f'Recommended seats: {recommended}{cap_suffix}')
 
     if report.skills_installed:
         lines.append(f'Agent skill: installed ({len(report.skills_installed)} paths)')

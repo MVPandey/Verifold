@@ -80,6 +80,7 @@ def run_config(args: argparse.Namespace, project_dir: Path) -> int:
 
     effective: dict[str, SettingValue | list[str]] = {
         'seats': merged.seats or '(auto-detect)',
+        'auto_seats_limit': merged.auto_seats_limit,
         'minutes': merged.minutes,
         'budget_dollars': merged.budget_dollars,
         'budget_tokens': merged.budget_tokens,

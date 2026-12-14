@@ -56,6 +56,24 @@ def test_harness_catalog_lookup_custom_override_and_install_check() -> None:
     )
     assert is_harness_installed(missing_spec) is False
 
+    missing_adapter_spec = HarnessSpec(
+        name='missing-adapter',
+        title='Missing Adapter',
+        executable='python3',
+        command=('definitely-not-installed-adapter-xyz',),
+        family='local',
+    )
+    assert is_harness_installed(missing_adapter_spec) is False
+
+    missing_cli_spec = HarnessSpec(
+        name='missing-cli',
+        title='Missing CLI',
+        executable='definitely-not-installed-cli-xyz',
+        command=('python3', '-V'),
+        family='local',
+    )
+    assert is_harness_installed(missing_cli_spec) is False
+
     with pytest.raises(UnknownHarness, match='Unknown harness'):
         resolve_harness('unknown-harness')
 

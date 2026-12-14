@@ -60,7 +60,7 @@ def _resolve_seats(args: argparse.Namespace, board: Board, settings: LabSettings
             for s in board.seats
             if s.active
         )
-    spec = args.seats or settings.seats or runner.default_seat_spec(custom)
+    spec = args.seats or settings.seats or runner.default_seat_spec(custom, auto_seats_limit=settings.auto_seats_limit)
     existing = [s.id for s in board.seats] if board.state == 'open' else ()
     return runner.parse_seat_assignments(spec, custom=custom, existing_ids=existing, angle_overrides=overrides)
 

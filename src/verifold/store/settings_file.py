@@ -30,6 +30,7 @@ class ProjectSettings(Record):
     """Per-project `.verifold/settings.json` schema (excludes custom harness binaries)."""
 
     seats: _SeatSpecStr | None = None
+    auto_seats_limit: int | None = Field(default=None, ge=1, le=16)
     minutes: int | None = Field(default=None, ge=1, le=10_080)
     budget_dollars: float | None = Field(default=None, gt=0)
     budget_tokens: int | None = Field(default=None, ge=1)
@@ -90,6 +91,7 @@ def load_settings(project_dir: Path, *, home_dir: Path | None = None) -> LabSett
             ) from error
         base = LabSettings(
             seats=base.seats if base.seats is not None else overlay.seats,
+            auto_seats_limit=_clamp_limit(base.auto_seats_limit, overlay.auto_seats_limit),
             minutes=_clamp_limit(base.minutes, overlay.minutes),
             budget_dollars=_clamp_limit(base.budget_dollars, overlay.budget_dollars),
             budget_tokens=_clamp_limit(base.budget_tokens, overlay.budget_tokens),
