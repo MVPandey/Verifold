@@ -156,7 +156,7 @@ You rarely need more than `verifold "<question>"`, `verifold diff`, and `verifol
 | `verifold runs` / `list` | List active and archived sessions in this folder, or across every folder on your machine (`--all`) |
 | `verifold status` | Single-screen summary of active fronts, verified results, asks, and spend (`--run <id>`, `--wait`) |
 | `verifold watch` | Tail `.verifold/record.jsonl` live with zero daemon overhead |
-| `verifold view` / `ui` | Write a self-contained `.verifold/view.html` snapshot (`view`) or open a zero-npm local browser UI (`ui`) |
+| `verifold view` | Export this lab as a read-only HTML report. Use `--run <id>` for an archive. |
 | `verifold diff [target]` | Show cumulative Git diff for the top standing proposal, or for a post (`p-12`) or seat (`codex-1`) |
 | `verifold apply [target]` | Apply the top standing commit to your checkout (or `--branch feat/fix` to create a branch) |
 | `verifold say "<text>"` | Post guidance to the board or answer an agent's question (`--to p-8`) |

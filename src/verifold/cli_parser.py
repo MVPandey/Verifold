@@ -160,10 +160,6 @@ def _register_git_and_setup_commands(sub: _SubParsers, common: argparse.Argument
     view_cmd.add_argument('--out', dest='out_path', type=Path, default=None, help='Output HTML path.')
     view_cmd.add_argument('--open', dest='open_browser', action='store_true', help='Open HTML in default browser.')
 
-    ui_cmd = sub.add_parser('ui', parents=[common], help='Start the local browser UI on 127.0.0.1.')
-    ui_cmd.add_argument('--port', type=int, default=0, help='Localhost TCP port (0 picks an open port).')
-    ui_cmd.add_argument('--no-open', action='store_true', help='Do not open a browser tab automatically.')
-
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level and subcommand `argparse.ArgumentParser`."""
