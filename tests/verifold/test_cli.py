@@ -68,7 +68,8 @@ async def test_cli_detached_and_foreground_full_lifecycle(
     _write_home_settings(home_dir, ask_human=True)
     monkeypatch.setenv('HOME', str(home_dir))
 
-    project = tmp_path / 'cli_project'
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / 'research project'
     project.mkdir()
     await run_git('init', '-b', 'main', cwd=project)
     (project / 'README.md').write_text('# CLI Test\n', encoding='utf-8')
@@ -76,7 +77,7 @@ async def test_cli_detached_and_foreground_full_lifecycle(
     await run_git('commit', '-m', 'Init', cwd=project)
 
     def run_cli(*cli_args: str) -> tuple[int, str, str]:
-        code = main(['-C', str(project), *cli_args])
+        code = main(['-C', project.name, *cli_args])
         captured = capsys.readouterr()
         return code, captured.out, captured.err
 
@@ -86,6 +87,8 @@ async def test_cli_detached_and_foreground_full_lifecycle(
     assert 'Started Verifold daemon' in out
 
     try:
+        assert (project / '.verifold' / 'record.jsonl').is_file()
+        assert not (project / project.name).exists()
         # 2. Wait event-driven for the agent's Ask via `status --wait --until ask --since 0 --json`.
         code, out, err = await asyncio.to_thread(
             run_cli, 'status', '--wait', '--until', 'ask', '--since', '0', '--timeout', '10', '--json'
