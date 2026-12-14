@@ -192,6 +192,10 @@ verifold "Prove or refute monotonicity for N <= 12" \
   --sandbox
 ```
 
+## Measuring research progress
+
+The [offline rehearsal](tests/benchmarks/README.md) compares a native host, independent workers and a shared lab at equal hands-on time. It tests whether reproducible evidence changes the next experiment.
+
 ## Contributing
 
 ```bash
