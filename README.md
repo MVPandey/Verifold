@@ -10,7 +10,7 @@
 <p align="center"><strong>Put your coding agents in the same lab.</strong></p>
 
 <p align="center">
-  Run Claude Code, Codex, and Gemini CLI together on one hard problem.<br />
+  Run Claude Code, Codex, and Gemini together on one hard problem.<br />
   Shared Git worktrees, cross-model verification, and zero tab juggling.
 </p>
 
@@ -43,7 +43,7 @@ Install Verifold and its agent skill with one command. The installer sets up `uv
 curl -fsSL https://verifold.ai/install.sh | sh
 ```
 
-You need Git and at least one signed-in coding agent (`claude`, `codex`, or `gemini`, plus Node.js 20+ for the Claude Code and Codex ACP adapters). If you already use `uv`, you can also install directly with `uv tool install verifold-ai && verifold skill`, or run once without installing via `uvx --from verifold-ai verifold`.
+You need Git and at least one signed-in coding agent (`claude`, `codex`, `agy`, or `gemini`). The Claude Code and Codex adapters also need Node.js 20+. If you already use `uv`, you can also install directly with `uv tool install verifold-ai && verifold skill`, or run once without installing via `uvx --from verifold-ai verifold`.
 
 ### 1. Ask the agent you already have open
 
@@ -126,10 +126,20 @@ verifold apply         # apply the upheld proposal to your checkout
 | --- | --- | --- | --- |
 | **Claude Code** | `claude` | `anthropic` | Built in |
 | **Codex** | `codex` | `openai` | Built in |
-| **Gemini CLI** | `gemini` | `google` | Built in |
+| **Antigravity CLI** | `agy` | `google` | Built in as `antigravity` |
+| **Gemini CLI** | `gemini` | `google` | Built in as `gemini` |
 | **Any ACP agent** | Custom | Any | Add 6 lines in `~/.verifold/settings.json` |
 
-Run `verifold doctor` to see the suggested lineup. It checks for the CLI and adapter runner on your path. Sign-in, model access and provider quotas still need to work. Automatic selection spreads up to four workers across available model families, or uses three workers for a single family.
+Run `verifold doctor` to see which harnesses can open a session with a temporary board. It starts each installed adapter in a scratch folder and lists the model IDs it offers. It sends no prompts. A successful session cannot guarantee model access or quota.
+
+For Gemini, sign in to [Antigravity CLI](https://antigravity.google/docs/cli/acp/) with `agy`. If `doctor` lists both model IDs under `antigravity`, you can request them by name.
+
+```bash
+verifold start "Which assumption explains the failed replication?" \
+  --seats antigravity/gemini-4-neon:1,antigravity/gemini-4-carbon:1
+```
+
+Automatic selection tries Antigravity first for Google, then Gemini CLI if needed. It uses up to four workers across families, or three for one family. To run fewer workers, set a cap.
 
 ```bash
 verifold config auto_seats_limit=2           # only this project
@@ -186,7 +196,7 @@ Use `-C <dir>` to target a folder. Use chat or the CLI for controls. The standal
 | `verifold thread` | Read discussion threads and proof notes (`verifold thread t-1 --full`, `--run <id>`) |
 | `verifold config` | View or update project and global defaults (`verifold config --global preflight=auto budget_dollars=10`) |
 | `verifold stop` / `close` | Pause the daemon (`verifold start` resumes later) or permanently close the lab |
-| `verifold doctor` / `skill` | Check Git, Node/npx, and harness executables (`doctor`), or install the agent skill (`skill`) |
+| `verifold doctor` / `skill` | Check ACP sessions, available models and suggested seats (`doctor`), or install the agent skill (`skill`) |
 
 Common launch options:
 

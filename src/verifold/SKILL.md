@@ -22,7 +22,7 @@ Read the shared sections, recent posts and their standing. The first response se
 
 ## Agree on a new investigation
 
-Inspect project instructions, recent work and open questions. Read `verifold config --json` (effective settings) and `verifold doctor --json` (executables and suggested lineup). Give the researcher a short brief.
+Inspect project instructions, recent work and open questions. Read `verifold config --json` (effective settings) and `verifold doctor --json` (board sessions, model IDs and suggested lineup). Give the researcher a short brief.
 
 1. State the decision they want to make, their current hypothesis and what evidence could change it. Separate their assumptions from yours.
 2. Name the deliverable, the starting evidence and what would count as a useful negative result. For code, specify how to test and deliver the change.
@@ -31,7 +31,9 @@ Inspect project instructions, recent work and open questions. Read `verifold con
 
 With `preflight=confirm`, ask once about unresolved choices before starting. Use any approval already given. Mention `verifold config --global preflight=auto` to skip this pause in future. With `auto`, proceed within existing authority. Neither setting authorizes a purchase or broader data access.
 
-Respect named models and counts. Otherwise prefer configured `seats`, then the `recommended_seats` from doctor. Check sign-in and model availability separately if uncertain. Never silently substitute a requested model. Use fewer seats for a constrained laptop. `verifold config auto_seats_limit=2` caps future automatic choices in this project. It does not limit explicit seats, CPU or memory. Change preferences only on request.
+Respect named models and counts. Match a requested model to a ready harness in `doctor` using its `models` list. For example, use `antigravity/gemini-4-carbon:1` when Antigravity offers that ID. The check sends no prompts and cannot verify quota. Never silently substitute a requested model.
+
+Otherwise prefer configured `seats`, then pass `recommended_seats` from doctor as `--seats` to avoid a second check. Use fewer seats for a constrained laptop. `verifold config auto_seats_limit=2` caps future automatic choices in this project. It does not limit explicit seats, CPU or memory. Change preferences only on request.
 
 Deep research defaults to off. Recommend it for a sparse folder or an open research question. When enabled, **before launch**, read primary sources on the closest work, replications and counterevidence. State what each tested, disagreements, gaps and access limits. Put a short source-linked review in the starting files and name it in the question. The seats also search independently.
 

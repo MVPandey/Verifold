@@ -71,10 +71,17 @@ HARNESS_CATALOG: Final[Mapping[str, HarnessSpec]] = MappingProxyType(
                 auto_mode='agent',
             ),
             HarnessSpec(
+                name='antigravity',
+                title='Antigravity CLI',
+                executable='agy',
+                command=('agy', 'acp'),
+                family='google',
+            ),
+            HarnessSpec(
                 name='gemini',
                 title='Gemini CLI',
                 executable='gemini',
-                command=('gemini', '--experimental-acp'),
+                command=('gemini', '--acp'),
                 family='google',
                 auto_mode='auto',
             ),

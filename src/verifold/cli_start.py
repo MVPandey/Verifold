@@ -18,6 +18,7 @@ from pathlib import Path
 import psutil
 
 from verifold import runner, store
+from verifold.cli_doctor import check_harnesses
 from verifold.cli_parser import parse_angle_flags
 from verifold.cli_watch import run_watch
 from verifold.harnesses import resolve_harness
@@ -50,19 +51,29 @@ async def _archive_closed_lab(project_dir: Path, lab_dir: Path, board: Board) ->
         await runner.run_git('worktree', 'prune', cwd=ws.repo_dir)
 
 
-def _resolve_seats(args: argparse.Namespace, board: Board, settings: LabSettings) -> tuple[SeatAssignment, ...]:
+async def _resolve_seats(
+    args: argparse.Namespace, board: Board, settings: LabSettings
+) -> tuple[tuple[SeatAssignment, ...], str | None]:
     custom, overrides = settings.harness_map(), parse_angle_flags(args.angle)
     if board.state == 'open' and not args.seats:
-        return tuple(
+        seats = tuple(
             SeatAssignment(
                 s.id, resolve_harness(s.harness, custom=custom), s.model, overrides.get(s.id, s.starting_angle)
             )
             for s in board.seats
             if s.active
         )
-    spec = args.seats or settings.seats or runner.default_seat_spec(custom, auto_seats_limit=settings.auto_seats_limit)
+        return seats, None
+    spec = args.seats or settings.seats
+    if not spec:
+        if args.sandbox:
+            settings = settings.model_copy(update={'sandbox': True})
+        _, spec = await check_harnesses(settings, automatic=True)
+        if not spec:
+            raise runner.RunnerError('No harness could open a board session. Run verifold doctor.')
     existing = [s.id for s in board.seats] if board.state == 'open' else ()
-    return runner.parse_seat_assignments(spec, custom=custom, existing_ids=existing, angle_overrides=overrides)
+    seats = runner.parse_seat_assignments(spec, custom=custom, existing_ids=existing, angle_overrides=overrides)
+    return seats, spec
 
 
 def _launch_detached_daemon(cmd: Sequence[str], log_path: Path) -> subprocess.Popen[bytes]:
@@ -139,8 +150,10 @@ async def run_start(args: argparse.Namespace, project_dir: Path, raw_argv: Seque
 
     board, legacy = await asyncio.to_thread(_load_start_board, record_path, args.question)
     settings = await asyncio.to_thread(store.load_settings, project_dir)
-    seats = _resolve_seats(args, Board() if board.state == 'closed' else board, settings)
+    seats, spec = await _resolve_seats(args, Board() if board.state == 'closed' else board, settings)
     if args.detach and not args.daemon_child:
+        if spec and not args.seats:
+            raw_argv = (*raw_argv, '--seats', spec)
         return await _spawn_detached(server_path, record_path, raw_argv, as_json=bool(args.as_json))
     if board.state == 'closed' or legacy:
         await _archive_closed_lab(project_dir, lab_dir, board)

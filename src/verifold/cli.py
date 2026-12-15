@@ -108,7 +108,6 @@ _SYNC_COMMANDS: dict[str, Callable[[argparse.Namespace, Path], int]] = {
     'runs': run_runs,
     'list': run_runs,
     'config': run_config,
-    'doctor': run_doctor,
     'view': run_view,
     'skill': lambda args, _proj: run_skill(args),
 }
@@ -130,6 +129,8 @@ async def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             no_follow=bool(args.no_follow),
             as_json=bool(args.as_json),
         )
+    elif args.command == 'doctor':
+        code = await run_doctor(args, project_dir)
     elif args.command == 'start':
         code = await run_start(args, project_dir, raw_argv)
     elif args.command in {'stop', 'close'}:

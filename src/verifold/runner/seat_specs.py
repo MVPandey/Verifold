@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import cycle, islice
 from typing import Final
@@ -69,13 +69,14 @@ def default_seat_spec(
     custom: Mapping[str, HarnessSpec] | None = None,
     *,
     auto_seats_limit: int | None = None,
+    is_ready: Callable[[HarnessSpec], bool] = is_harness_installed,
 ) -> str:
     """Choose a default `--seats` specification from ready harnesses across distinct families."""
     if auto_seats_limit is not None and auto_seats_limit < 1:
         raise RunnerError('auto_seats_limit must be at least 1.')
     selected: dict[str, str] = {}
     for spec in {**HARNESS_CATALOG, **(custom or {})}.values():
-        if is_harness_installed(spec):
+        if is_ready(spec):
             selected.setdefault(spec.family.strip().casefold(), spec.name)
     if not selected:
         raise RunnerError(

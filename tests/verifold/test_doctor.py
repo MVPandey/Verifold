@@ -5,118 +5,93 @@ from pathlib import Path
 import pytest
 
 from verifold.cli import main
-from verifold.cli_doctor import build_doctor_report, format_doctor_report
+from verifold.cli_doctor import DoctorReport, check_harnesses, format_doctor_report
+from verifold.harnesses import HARNESS_CATALOG, HarnessSpec
+from verifold.store import LabSettings
+
+FAKE = Path(__file__).resolve().parents[1] / 'fakes' / 'fake_acp_agent.py'
 
 
-def test_doctor_ready_and_missing_states(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+def _settings(**flags: str) -> LabSettings:
+    harnesses = tuple(
+        HarnessSpec(
+            name=spec.name,
+            title=spec.title,
+            executable=sys.executable,
+            command=(sys.executable, str(FAKE), flags.get(spec.name, '--no-http')),
+            family=spec.family,
+        )
+        for spec in HARNESS_CATALOG.values()
+    )
+    return LabSettings(harnesses=harnesses, auto_seats_limit=3)
+
+
+def test_missing_prerequisites(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    home_dir = tmp_path / 'home'
-    proj_dir = tmp_path / 'proj'
-    home_dir.mkdir()
-    proj_dir.mkdir()
-    monkeypatch.setenv('HOME', str(home_dir))
-
-    # 1. When no agent CLI is on PATH, doctor returns 1 with clear next step.
+    monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setattr('shutil.which', lambda name: '/usr/bin/git' if name == 'git' else None)
-    assert main(['-C', str(proj_dir), 'doctor']) == 1
-    out = capsys.readouterr().out
-    assert 'action needed' in out
-    assert 'Next step: install and sign in' in out
-
-    # 2. Missing git branch + missing adapter runner branch in format_doctor_report.
+    assert main(['-C', str(tmp_path), 'doctor', '--json']) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report['ok'] is False
+    assert report['recommended_seats'] is None
+    assert main(['-C', str(tmp_path), 'start', 'No working harness']) == 1
+    assert 'Run verifold doctor' in capsys.readouterr().err
+    assert not (tmp_path / '.verifold').exists()
+    assert main(['-C', str(tmp_path), 'doctor']) == 1
+    assert 'Next step: install and sign in' in capsys.readouterr().out
     monkeypatch.setattr('shutil.which', lambda name: '/usr/bin/claude' if name == 'claude' else None)
-    report = build_doctor_report(proj_dir, home_dir=home_dir)
-    assert report.ok is False
-    rendered = format_doctor_report(report)
-    assert 'missing adapter runner' in rendered
-    assert 'install Git' in rendered
+    assert main(['-C', str(tmp_path), 'doctor']) == 1
+    text = capsys.readouterr().out
+    assert 'missing adapter runner' in text
+    assert 'install Git' in text
 
-    # 3. With a ready custom harness + installed skill, doctor returns 0 and emits clean JSON!
+
+def test_doctor_opens_board_without_a_prompt_and_start_uses_the_same_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = tmp_path / 'home'
+    project = tmp_path / 'project'
+    (home / '.verifold').mkdir(parents=True)
+    (project / '.verifold').mkdir(parents=True)
+    monkeypatch.setenv('HOME', str(home))
+    settings = _settings(codex='--auth-required', antigravity='--reject-board', gemini='--probe')
+    (home / '.verifold/settings.json').write_text(settings.model_dump_json())
+    (project / '.verifold/settings.json').write_text('{"auto_seats_limit": 1}')
     assert main(['skill']) == 0
     capsys.readouterr()
-    (home_dir / '.verifold').mkdir(parents=True, exist_ok=True)
-    (home_dir / '.verifold' / 'settings.json').write_text(
-        json.dumps(
-            {
-                'harnesses': [
-                    {
-                        'name': 'claude-code',
-                        'title': 'Claude Code',
-                        'executable': sys.executable,
-                        'command': [sys.executable, '-V'],
-                        'family': 'anthropic',
-                        'auto_mode': 'auto',
-                    }
-                ]
-            }
-        ),
-        encoding='utf-8',
-    )
-    monkeypatch.setattr('shutil.which', lambda _name: sys.executable)
-
-    assert main(['-C', str(proj_dir), '--json', 'doctor']) == 0
+    assert main(['-C', str(project), 'doctor', '--json']) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload['ok'] is True
     assert len(payload['skills_installed']) == 2
-    assert payload['auto_seats_limit'] is None
-    assert payload['recommended_seats'] == 'claude-code:2,codex:1,gemini:1'
+    assert payload['auto_seats_limit'] == 1
+    assert payload['recommended_seats'] == 'gemini:1'
+    checks = {item['name']: item for item in payload['harnesses']}
+    assert 'HTTP MCP' in checks['claude-code']['error']
+    assert 'Sign in' in checks['codex']['error']
+    assert '-32602' in checks['antigravity']['error']
+    assert 'Bearer' not in str(payload)
+    assert [name for name, item in checks.items() if item['ready']] == ['gemini']
+    assert checks['gemini']['models'] == ['base', 'gpt', 'opus']
+    assert not (home / 'unexpected-prompt').exists()
+    assert not (project / '.verifold/record.jsonl').exists()
+    assert not (project / '.git').exists()
+    text = format_doctor_report(DoctorReport.model_validate(payload))
+    assert 'models: base, gpt, opus' in text
+    assert 'Recommended seats: gemini:1 (auto_seats_limit=1)' in text
 
-    assert main(['-C', str(proj_dir), 'doctor']) == 0
-    ready_text = capsys.readouterr().out
-    assert 'Verifold doctor: ready' in ready_text
-    assert 'Recommended seats: claude-code:2,codex:1,gemini:1' in ready_text
-    assert 'Agent skill: installed' in ready_text
+    assert main(['-C', str(project), 'start', 'Test the fallback', '--stop-when-idle']) == 0
+    assert (project / '.verifold/seats/gemini-1').is_dir()
+    assert (home / 'unexpected-prompt').exists()
 
 
-def test_doctor_json_recommended_seats_with_effective_cap_and_no_harness(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    home_dir = tmp_path / 'home'
-    proj_dir = tmp_path / 'proj'
-    (home_dir / '.verifold').mkdir(parents=True)
-    (proj_dir / '.verifold').mkdir(parents=True)
-    monkeypatch.setenv('HOME', str(home_dir))
-
-    (home_dir / '.verifold' / 'settings.json').write_text(json.dumps({'auto_seats_limit': 3}), encoding='utf-8')
-    (proj_dir / '.verifold' / 'settings.json').write_text(json.dumps({'auto_seats_limit': 2}), encoding='utf-8')
-
-    # No ready harness: recommended_seats is null while effective cap is still reported.
-    monkeypatch.setattr('shutil.which', lambda name: '/usr/bin/git' if name == 'git' else None)
-    assert main(['-C', str(proj_dir), '--json', 'doctor']) == 1
-    no_harness = json.loads(capsys.readouterr().out)
-    assert no_harness['ok'] is False
-    assert no_harness['auto_seats_limit'] == 2
-    assert no_harness['recommended_seats'] is None
-
-    # Ready harnesses respect effective cap (project tightened global 3 -> 2).
-    monkeypatch.setattr(
-        'shutil.which', lambda name: f'/bin/{name}' if name in {'git', 'claude', 'codex', 'gemini', 'npx'} else None
-    )
-    assert main(['-C', str(proj_dir), '--json', 'doctor']) == 0
-    capped = json.loads(capsys.readouterr().out)
-    assert capped['ok'] is True
-    assert capped['auto_seats_limit'] == 2
-    assert capped['recommended_seats'] == 'claude-code:1,codex:1'
-
-    # Project cannot raise above global cap (global=2, project=4 -> effective=2).
-    (home_dir / '.verifold' / 'settings.json').write_text(json.dumps({'auto_seats_limit': 2}), encoding='utf-8')
-    (proj_dir / '.verifold' / 'settings.json').write_text(json.dumps({'auto_seats_limit': 4}), encoding='utf-8')
-    assert main(['-C', str(proj_dir), '--json', 'doctor']) == 0
-    clamped = json.loads(capsys.readouterr().out)
-    assert clamped['auto_seats_limit'] == 2
-    assert clamped['recommended_seats'] == 'claude-code:1,codex:1'
-
-    # Missing npx leaves only native gemini ready, capped to 2.
-    monkeypatch.setattr(
-        'shutil.which', lambda name: f'/bin/{name}' if name in {'git', 'claude', 'codex', 'gemini'} else None
-    )
-    assert main(['-C', str(proj_dir), '--json', 'doctor']) == 0
-    native_only = json.loads(capsys.readouterr().out)
-    assert native_only['recommended_seats'] == 'gemini:2'
-    assert main(['-C', str(proj_dir), 'doctor']) == 0
-    assert 'Recommended seats: gemini:2 (auto_seats_limit=2)' in capsys.readouterr().out
+async def test_auto_skips_a_redundant_harness_and_doctor_bounds_startup() -> None:
+    settings = _settings(antigravity='--no-selector', gemini='--probe')
+    checks, spec = await check_harnesses(settings, automatic=True)
+    assert spec == 'antigravity:3'
+    assert checks[-1].name == 'antigravity'
+    assert checks[-1].ready
+    assert checks[-1].models == ()
+    checks, spec = await check_harnesses(settings, timeout=0.001)
+    assert spec is None
+    assert all(not check.ready and 'timed out' in (check.error or '') for check in checks)
