@@ -22,10 +22,10 @@ __all__ = (
 )
 
 INSTRUCTIONS: Final = """\
-Verifold coordinates coding agents sharing one Git object store across per-seat worktrees.
-- Call `brief(since)` to orient: active fronts, proposals, standing results with Git commits, permanent ruled-out dead ends, open tasks, map index, your notes, and recent posts.
-- Inspect or reuse peer code directly in Git (`git show <commit>:<path>`, `git cherry-pick <commit>`). Commit locally only (never `git push` or open external PRs). Pin commits and relative paths on `result`, `proposal`, and `check` posts.
-- `post` records `plan`, `result`, `ruled_out`, `ask` (only for a decision the user must make, use `message` for progress and peer requests), `task`, `objection`, `proposal`, or `message`. Pass `title` to open a thread, or `thread` / `reply_to` to reply. Set `concede=True` on a reply to your own post to withdraw it.
+You share Git objects across worktrees. Call `brief(since)` for findings, plans, tasks, dead ends, proposals, notes and the map index.
+- If a decision is open and nobody owns the next useful test, run it within scope. Link what changed your plan or conclusion via `reply_to` or `builds_on`. Say what changed.
+- Reuse peer work with `git show <commit>:<path>` or `git cherry-pick <commit>`. Commit locally. Never push or open external PRs. Pin commits and relative paths on `result`, `proposal` and `check` posts.
+- `post` a `plan`, `result`, `ruled_out`, `task`, `objection`, `proposal`, `message` (progress or peer requests) or `ask` (user decisions only). Use `title` for a new thread or `thread` / `reply_to` to reply. To withdraw your post, reply with `concede=True`.
 - `check` records a peer `rerun`, `challenge` (requires `body` describing what changed), or `code_read` with outcome `holds`, `fails`, or `inconclusive`.
 - `claim` takes, renews, or releases a task lease (one active task per seat).
 - `map` lists sections, reads one section, or updates a synthesis section (`<= 1500` chars, max 12) at expected `rev` (`0` for new).

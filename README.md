@@ -200,7 +200,7 @@ verifold "Prove or refute monotonicity for N <= 12" \
 
 ## Measuring research progress
 
-The [offline rehearsal](tests/benchmarks/README.md) compares a native host, independent workers and a shared lab at equal hands-on time. It tests whether reproducible evidence changes the next experiment.
+The [offline rehearsal](tests/benchmarks/README.md) compares a native host, independent workers and a shared lab at equal hands-on time. It tests whether reproducible evidence changes the next experiment. [Review a finished run](tests/benchmarks/README.md#who-chose-the-next-experiment) to see who chose each follow-up and which peer findings changed a test or conclusion.
 
 ## Contributing
 
