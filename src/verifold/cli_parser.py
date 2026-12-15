@@ -154,7 +154,9 @@ def _register_git_and_setup_commands(sub: _SubParsers, common: argparse.Argument
     cfg_cmd.add_argument('entries', nargs='*', default=(), help='Optional KEY=VALUE updates (e.g. preflight=auto).')
     cfg_cmd.add_argument('--global', dest='is_global', action='store_true', help='Write to ~/.verifold/settings.json.')
 
-    sub.add_parser('doctor', parents=[common], help='Check local Git, Node/npx, agent harnesses, and skill setup.')
+    sub.add_parser(
+        'doctor', parents=[common], help='Check tools and open temporary ACP sessions to list models and suggest seats.'
+    )
 
     view_cmd = sub.add_parser('view', parents=[common], help='Write a self-contained HTML snapshot of a lab.')
     view_cmd.add_argument('--run', dest='run_id', default=None, help='Inspect an archived run ID or prefix.')

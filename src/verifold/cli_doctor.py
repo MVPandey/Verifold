@@ -1,16 +1,20 @@
 """Implementation of `verifold doctor` environment and harness readiness checks."""
 
 import argparse
+import logging
+import secrets
 import shutil
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from verifold.harnesses import HARNESS_CATALOG, HarnessSpec
+from verifold.harnesses import HARNESS_CATALOG
 from verifold.protocol.posts import Record
-from verifold.runner import default_seat_spec
-from verifold.store import load_settings
+from verifold.runner import RunnerError, SeatLaunch, default_seat_spec, open_acp_seat, serve_localhost
+from verifold.server import LabHub, create_mcp_server
+from verifold.store import LabSettings, RecordFile, load_settings
 
-__all__ = ('DoctorReport', 'build_doctor_report', 'format_doctor_report', 'run_doctor')
+__all__ = ('DoctorReport', 'build_doctor_report', 'check_harnesses', 'format_doctor_report', 'run_doctor')
 
 
 class HarnessCheck(Record):
@@ -24,6 +28,8 @@ class HarnessCheck(Record):
     adapter: str
     adapter_found: bool
     ready: bool
+    models: tuple[str, ...] = ()
+    error: str | None = None
 
 
 class DoctorReport(Record):
@@ -41,29 +47,78 @@ class DoctorReport(Record):
     recommended_seats: str | None = None
 
 
-def _check_harness(spec: HarnessSpec) -> HarnessCheck:
-    exe_ok = shutil.which(spec.executable) is not None
-    adapter = spec.command[0]
-    adapter_ok = shutil.which(adapter) is not None
-    return HarnessCheck(
+async def _check_harness(launch: SeatLaunch) -> HarnessCheck:
+    spec = launch.harness
+    check = HarnessCheck(
         name=spec.name,
         title=spec.title,
         family=spec.family,
         executable=spec.executable,
-        executable_found=exe_ok,
-        adapter=adapter,
-        adapter_found=adapter_ok,
-        ready=exe_ok and adapter_ok,
+        executable_found=shutil.which(spec.executable) is not None,
+        adapter=spec.command[0],
+        adapter_found=shutil.which(spec.command[0]) is not None,
+        ready=False,
     )
+    if not (check.executable_found and check.adapter_found):
+        return check
+
+    launch.worktree.mkdir()
+    try:
+        async with open_acp_seat(launch) as session:
+            return check.model_copy(update={'ready': True, 'models': session.models})
+    except RunnerError as exc:
+        return check.model_copy(update={'error': str(exc)})
+    except (EOFError, OSError, RuntimeError, ValueError):
+        return check.model_copy(update={'error': 'ACP session failed. Check the CLI and sign-in.'})
 
 
-def build_doctor_report(project_dir: Path, *, home_dir: Path | None = None) -> DoctorReport:
+async def check_harnesses(
+    settings: LabSettings, *, automatic: bool = False, timeout: float = 10.0
+) -> tuple[tuple[HarnessCheck, ...], str | None]:
+    """Try installed harnesses one at a time. Automatic starts skip redundant sessions."""
+    custom = settings.harness_map()
+    checks: list[HarnessCheck] = []
+    ready: dict[str, str] = {}
+    with TemporaryDirectory(prefix='verifold-doctor-') as tmp, RecordFile(Path(tmp) / 'record.jsonl') as record:
+        hub = LabHub(record)
+        async with serve_localhost(create_mcp_server(hub).streamable_http_app()) as port:
+            for index, spec in enumerate({**HARNESS_CATALOG, **custom}.values()):
+                family = spec.family.strip().casefold()
+                if automatic and family in ready:
+                    continue
+                seat = f'probe-{index}'
+                token = secrets.token_urlsafe(24)
+                hub.set_seat_token(seat, token)
+                launch = SeatLaunch(
+                    seat=seat,
+                    harness=spec,
+                    worktree=Path(tmp) / seat,
+                    common_dir=Path(tmp),
+                    mcp_url=f'http://127.0.0.1:{port}/mcp',
+                    bearer_token=token,
+                    allow_permissions=False,
+                    startup_timeout=timeout,
+                    sandbox=bool(settings.sandbox),
+                )
+                check = await _check_harness(launch)
+                checks.append(check)
+                if check.ready:
+                    ready.setdefault(family, spec.name)
+                    if automatic and len(ready) >= (settings.auto_seats_limit or 4):
+                        break
+    if not ready:
+        return tuple(checks), None
+    lineup = default_seat_spec(
+        custom, auto_seats_limit=settings.auto_seats_limit, is_ready=lambda spec: spec.name in ready.values()
+    )
+    return tuple(checks), lineup
+
+
+async def build_doctor_report(project_dir: Path, *, home_dir: Path | None = None) -> DoctorReport:
     """Inspect host tools, ACP harnesses, and installed skill files."""
     resolved_home = (home_dir if home_dir is not None else Path.home()).resolve()
     settings = load_settings(project_dir, home_dir=resolved_home)
-    custom_harnesses = settings.harness_map()
-    merged_specs: dict[str, HarnessSpec] = {**HARNESS_CATALOG, **custom_harnesses}
-    checks = tuple(_check_harness(spec) for spec in merged_specs.values())
+    checks, recommended_seats = await check_harnesses(settings)
 
     skill_targets = (
         resolved_home / '.claude' / 'skills' / 'verifold' / 'SKILL.md',
@@ -71,12 +126,8 @@ def build_doctor_report(project_dir: Path, *, home_dir: Path | None = None) -> D
     )
     installed = tuple(str(path) for path in skill_targets if path.is_file())
     git_ok = shutil.which('git') is not None
-    any_ready = any(item.ready for item in checks)
-    recommended_seats = (
-        default_seat_spec(custom_harnesses, auto_seats_limit=settings.auto_seats_limit) if any_ready else None
-    )
     return DoctorReport(
-        ok=git_ok and any_ready,
+        ok=git_ok and bool(recommended_seats),
         python_version=sys.version.split()[0],
         git_found=git_ok,
         uv_found=shutil.which('uv') is not None,
@@ -103,6 +154,10 @@ def format_doctor_report(report: DoctorReport) -> str:
     for item in report.harnesses:
         if item.ready:
             detail = f'ready ({item.family})'
+            if item.models:
+                detail += f'  models: {", ".join(item.models)}'
+        elif item.error:
+            detail = item.error
         elif not item.executable_found:
             detail = f'missing CLI {item.executable!r}'
         else:
@@ -121,13 +176,17 @@ def format_doctor_report(report: DoctorReport) -> str:
     if not report.git_found:
         lines.append('Next step: install Git so Verifold can create isolated worktrees.')
     elif not report.ok:
-        lines.append('Next step: install and sign in to claude, codex, or gemini (plus Node.js 20+ for claude/codex).')
+        lines.append(
+            'Next step: install and sign in to claude, codex, agy, or gemini (plus Node.js 20+ for claude/codex).'
+        )
     return '\n'.join(lines)
 
 
-def run_doctor(args: argparse.Namespace, project_dir: Path) -> int:
+async def run_doctor(args: argparse.Namespace, project_dir: Path) -> int:
     """Run `verifold doctor` and return `0` when ready or `1` when prerequisites are missing."""
-    report = build_doctor_report(project_dir)
+    # ACP libraries log malformed output from incompatible CLIs as tracebacks.
+    logging.basicConfig(level=logging.CRITICAL)
+    report = await build_doctor_report(project_dir)
     if args.as_json:
         print(report.model_dump_json())
     else:

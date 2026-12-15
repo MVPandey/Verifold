@@ -54,11 +54,14 @@ class TurnOutcome:
 class AcpSeatSession:
     """Connected ACP session bound to one seat worktree and the lab MCP board."""
 
-    def __init__(self, connection: ClientSideConnection, session_id: str, client: SeatAcpClient) -> None:
-        """Bind an initialized ACP `connection` and `session_id`."""
+    def __init__(
+        self, connection: ClientSideConnection, session_id: str, client: SeatAcpClient, models: tuple[str, ...] = ()
+    ) -> None:
+        """Bind an initialized ACP session and its advertised model IDs."""
         self._conn = connection
         self.session_id = session_id
         self._client = client
+        self.models = models
 
     async def run_turn(self, prompt_text: str, timeout: float | None = None) -> TurnOutcome:
         """Execute one prompt turn, sending ACP `cancel` if interrupted or timed out."""
@@ -83,18 +86,27 @@ class AcpSeatSession:
         return TurnOutcome(tokens=tokens, cost_dollars=delta_cost, stop_reason=str(response.stop_reason))
 
 
-async def _select_model(conn: ClientSideConnection, opened: schema.NewSessionResponse, model: str) -> None:
-    option = next((o for o in opened.config_options or () if o.category == 'model' or o.id == 'model'), None)
+async def _select_model(conn: ClientSideConnection, opened: schema.NewSessionResponse, model: str) -> tuple[str, ...]:
+    option = next(
+        (o for o in opened.config_options or () if o.type == 'select' and (o.category == 'model' or o.id == 'model')),
+        None,
+    )
     if option is None:
+        if model == 'default':
+            return ()
         raise RunnerError(f'The harness has no ACP model selector for {model}.')
-    if option.current_value == model:
-        return
-    try:
-        updated = await conn.set_config_option(config_id=option.id, session_id=opened.session_id, value=model)
-    except acp.RequestError as error:
-        raise RunnerError(f'The harness rejected model {model}.') from error
-    if not any(o.id == option.id and o.current_value == model for o in updated.config_options):
-        raise RunnerError(f'The harness did not confirm model {model}.')
+    if model not in ('default', option.current_value):
+        try:
+            updated = await conn.set_config_option(config_id=option.id, session_id=opened.session_id, value=model)
+        except acp.RequestError as error:
+            raise RunnerError(f'The harness rejected model {model}.') from error
+        if not any(o.id == option.id and o.current_value == model for o in updated.config_options):
+            raise RunnerError(f'The harness did not confirm model {model}.')
+    return tuple(
+        choice.value
+        for item in option.options
+        for choice in (item.options if isinstance(item, schema.SessionConfigSelectGroup) else (item,))
+    )
 
 
 @asynccontextmanager
@@ -109,19 +121,23 @@ async def open_acp_seat(launch: SeatLaunch) -> AsyncGenerator[AcpSeatSession]:
         enabled=launch.sandbox,
     )
     client = SeatAcpClient(allow_permissions=launch.allow_permissions)
+    env = seat_environment(launch.seat)
+    if not launch.allow_permissions:
+        env['NO_BROWSER'] = '1'
+
     try:
         async with acp.spawn_agent_process(
             client,
             cmd[0],
             *cmd[1:],
-            env=seat_environment(launch.seat),
+            env=env,
             cwd=launch.worktree,
-            transport_kwargs={'shutdown_timeout': 1.0},
+            transport_kwargs={'shutdown_timeout': 1.0, 'stderr': asyncio.subprocess.DEVNULL},
             use_unstable_protocol=True,
         ) as (conn, _proc):
             try:
                 async with asyncio.timeout(launch.startup_timeout):
-                    await conn.initialize(
+                    initialized = await conn.initialize(
                         protocol_version=acp.PROTOCOL_VERSION,
                         client_capabilities=schema.ClientCapabilities(
                             fs=schema.FileSystemCapabilities(read_text_file=False, write_text_file=False),
@@ -129,6 +145,9 @@ async def open_acp_seat(launch: SeatLaunch) -> AsyncGenerator[AcpSeatSession]:
                         ),
                         client_info=schema.Implementation(name='verifold', version=version(DISTRIBUTION)),
                     )
+                    caps = initialized.agent_capabilities
+                    if not (caps and caps.mcp_capabilities and caps.mcp_capabilities.http):
+                        raise RunnerError('This harness lacks HTTP MCP support. Update the CLI or adapter.')
                     opened = await conn.new_session(
                         cwd=str(launch.worktree),
                         mcp_servers=[
@@ -143,16 +162,21 @@ async def open_acp_seat(launch: SeatLaunch) -> AsyncGenerator[AcpSeatSession]:
                         ],
                     )
                     auto_mode = launch.harness.auto_mode
-                    if auto_mode and opened.modes is not None:
+                    if launch.allow_permissions and auto_mode and opened.modes is not None:
                         available = {mode.id for mode in opened.modes.available_modes}
                         if auto_mode in available and opened.modes.current_mode_id != auto_mode:
                             await conn.set_session_mode(session_id=opened.session_id, mode_id=auto_mode)
-                    if launch.model != 'default':
-                        await _select_model(conn, opened, launch.model)
+                    models = await _select_model(conn, opened, launch.model)
+            except acp.RequestError as error:
+                if error.code == acp.RequestError.auth_required().code:
+                    raise RunnerError(f'Sign in to {launch.harness.title} and try again.') from error
+                raise RunnerError(
+                    f'Harness rejected ACP startup (code {error.code}). Update the CLI or adapter.'
+                ) from error
             except TimeoutError as error:
                 raise RunnerError(
-                    f'Timed out starting harness {launch.harness.name} for {launch.seat} after {launch.startup_timeout:g}s.'
+                    f'{launch.harness.title} timed out after {launch.startup_timeout:g}s. Check sign-in and try again.'
                 ) from error
-            yield AcpSeatSession(conn, opened.session_id, client)
+            yield AcpSeatSession(conn, opened.session_id, client, models)
     except OSError as error:
         raise RunnerError(f'Failed to start harness {launch.harness.name} for {launch.seat}: {error}') from error

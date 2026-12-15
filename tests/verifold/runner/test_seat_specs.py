@@ -8,7 +8,7 @@ import pytest
 
 from verifold.cli import main
 from verifold.cli_start import load_board_if_exists
-from verifold.harnesses import HarnessSpec
+from verifold.harnesses import HARNESS_CATALOG, HarnessSpec
 from verifold.runner import RunnerError, default_seat_spec, parse_seat_assignments, run_git
 
 FAKE_AGENT_SCRIPT = Path(__file__).resolve().parents[2] / 'fakes' / 'fake_acp_agent.py'
@@ -29,6 +29,8 @@ def _fake_which(available: set[str]) -> Callable[[str], str | None]:
         ({'claude', 'npx'}, 2, 'claude-code:2'),
         ({'claude', 'npx'}, 5, 'claude-code:3'),
         ({'claude', 'codex', 'gemini'}, None, 'gemini:3'),
+        ({'agy', 'gemini'}, None, 'antigravity:3'),
+        ({'claude', 'codex', 'agy', 'gemini', 'npx'}, None, 'claude-code:2,codex:1,antigravity:1'),
         ({'claude', 'codex', 'npx'}, None, 'claude-code:2,codex:2'),
         ({'claude', 'codex', 'npx'}, 1, 'claude-code:1'),
         ({'claude', 'codex', 'npx'}, 2, 'claude-code:1,codex:1'),
@@ -115,14 +117,14 @@ async def test_cli_start_auto_seats_limit_overrides_and_resume_preservation(
             {
                 'harnesses': [
                     {
-                        'name': name,
-                        'title': name,
+                        'name': item.name,
+                        'title': item.title,
                         'executable': sys.executable,
                         'command': [sys.executable, str(FAKE_AGENT_SCRIPT)],
-                        'family': family,
+                        'family': item.family,
                         'auto_mode': 'auto',
                     }
-                    for name, family in [('claude-code', 'anthropic'), ('codex', 'openai'), ('gemini', 'google')]
+                    for item in HARNESS_CATALOG.values()
                 ]
             }
         ),
@@ -146,9 +148,11 @@ async def test_cli_start_auto_seats_limit_overrides_and_resume_preservation(
         return [seat.id for seat in board.seats if seat.active]
 
     await invoke('config', 'auto_seats_limit=2')
-    await invoke('start', 'Capped auto run', '--stop-when-idle')
-    assert active_ids() == ['claude-1', 'codex-1']
-    await invoke('close')
+    await invoke('start', 'Capped auto run', '--detach', '--minutes', '1')
+    try:
+        assert active_ids() == ['claude-1', 'codex-1']
+    finally:
+        await invoke('close')
 
     await invoke('config', 'auto_seats_limit=1')
     await invoke('start', 'Explicit seats', '--seats', 'codex:1,gemini:2', '--stop-when-idle')

@@ -55,13 +55,16 @@ class FakeSocietyAgent(acp.Agent):
         self._checked: set[str] = set()
         self._claimed_once = False
         self._cancelled = asyncio.Event()
+        choices = [schema.SessionConfigSelectOption(value=m, name=m) for m in ('base', 'gpt', 'opus')]
         self._model = schema.SessionConfigOptionSelect(
             id='engine',
             name='Model',
             category='model',
             type='select',
             currentValue='base',
-            options=[schema.SessionConfigSelectOption(value=m, name=m) for m in ('base', 'gpt', 'opus')],
+            options=[schema.SessionConfigSelectGroup(group='g', name='Group', options=choices)]
+            if '--probe' in flags
+            else choices,
         )
 
     @override
@@ -79,7 +82,7 @@ class FakeSocietyAgent(acp.Agent):
         return schema.InitializeResponse(
             protocol_version=protocol_version,
             agent_capabilities=schema.AgentCapabilities(
-                mcp_capabilities=schema.McpCapabilities(http=True),
+                mcp_capabilities=schema.McpCapabilities(http='--no-http' not in self._flags),
             ),
             agent_info=schema.Implementation(name='fake-acp', version='1.0'),
         )
@@ -98,6 +101,12 @@ class FakeSocietyAgent(acp.Agent):
             if isinstance(srv, schema.HttpMcpServer) and srv.name == 'verifold':
                 self._url = srv.url
                 self._headers = {item.name: item.value for item in srv.headers}
+        if '--auth-required' in self._flags:
+            raise acp.RequestError.auth_required()
+        if '--reject-board' in self._flags:
+            raise acp.RequestError.invalid_params({'headers': self._headers})
+        if '--probe' in self._flags:
+            await self._mcp('thread', {})
         return schema.NewSessionResponse(
             session_id=f'sess-{self._seat}',
             config_options=None if '--no-selector' in self._flags else [self._model],
@@ -212,6 +221,8 @@ class FakeSocietyAgent(acp.Agent):
         prompt: list[_ContentBlock],
         **_: object,
     ) -> schema.PromptResponse:
+        if '--probe' in self._flags:
+            (Path.home() / 'unexpected-prompt').touch()
         self._turn += 1
         prompt_text = '\n'.join(block.text for block in prompt if isinstance(block, schema.TextContentBlock))
         if '--record-prompts' in self._flags:

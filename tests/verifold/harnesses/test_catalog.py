@@ -3,7 +3,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from verifold.harnesses import (
-    HARNESS_CATALOG,
     HarnessSpec,
     UnknownHarness,
     is_harness_installed,
@@ -33,7 +32,9 @@ T0 = datetime(2026, 12, 6, 19, 0, tzinfo=UTC)
 
 
 def test_harness_catalog_lookup_custom_override_and_install_check() -> None:
-    assert {'claude-code', 'codex', 'gemini'} <= set(HARNESS_CATALOG)
+    assert resolve_harness('antigravity').command == ('agy', 'acp')
+    assert resolve_harness('gemini').command == ('gemini', '--acp')
+    assert resolve_harness('antigravity').family == resolve_harness('gemini').family == 'google'
     claude = resolve_harness('claude-code')
     assert claude.family == 'anthropic'
 
