@@ -39,3 +39,39 @@ Read the rows as matched decisions. A useful result needs an in-scope, independe
 Exclude rehearsals from the results. Copy the sheet structure for fresh stalled projects. Set `answer` to null, replace `before` with the actual starting decision, and record a short finding or `inconclusive`. Freeze the criteria for an independent check before anyone sees the outputs.
 
 Compare Verifold with independent workers to isolate the effect of sharing. Trace a changed decision back to the exact exchange and follow-up experiment. Then repeat with matched compute to check whether spending more explains the outcome. A handful of projects can reveal failure modes. It cannot establish general superiority.
+
+## Who chose the next experiment?
+
+Use a finished Verifold run to trace the decisions behind the score. A reviewer reads the public posts, checks the Git evidence and labels the decisions. The workers do no grading. Keep the sheet outside their worktrees. From this repository, run
+
+```sh
+lab="/path/to/project"
+mkdir -p .local/agents
+sheet=".local/agents/followups.json"
+uv run python tests/benchmarks/followups.py prepare "$lab" "$sheet"
+# Review the timeline and edit the sheet.
+uv run python tests/benchmarks/followups.py score "$lab" "$sheet"
+```
+
+Add the same `--run <id>` to both commands for an archive. Prepare prints each post's ID, author, kind or check, reply, dependencies, revision and headline. It omits bodies and private notes. Inspect full threads and use `git show` on the pinned revisions. The scorer rejects a changed record or an incomplete sheet.
+
+Before reading the outcomes, define what evidence could change the next decision. Review in time order. Replace every `null` post entry with one of the following values.
+
+- Use `"skip"` for initial work, coordination, repeated reports and references that did not change a decision. Count a distinct test once. Include replications, no-change results, failures and abandoned tests. Use the first commitment to that test. If a peer amends the design before the run, use the amendment and cite the earlier design. Preserve the original initiator.
+- For a follow-up experiment, record the earlier trigger in `source`, who chose the test in `origin`, the result ID in `outcome` and the decision it informed in `why`. Use `null` for a missing outcome. A useful negative test can rule out a path. An inconclusive attempt gets `useful: false`.
+- When another worker changed the experiment, record the earlier position in `before` and the specific peer observation in `finding`. For a revised conclusion alone, use only `before`, `source`, `finding` and `why`. A request or agreement alone earns no credit. Require a substantive difference and a direct reply or `builds_on` link to the peer. Count a correction once, even if several posts repeat it.
+
+For example, a worker changes the split after a peer finds leakage. Later the worker narrows the claim after another peer points out a limitation.
+
+```json
+{
+  "p-9": {"before": "p-4", "source": "p-7", "finding": "Train and test IDs overlap.", "origin": "agent", "outcome": "p-12", "useful": true, "why": "The peer found leakage. A fresh split eliminated the gain."},
+  "p-15": {"before": "p-12", "source": "p-14", "finding": "The sample excludes minors.", "why": "The peer found a missing subgroup. The conclusion now covers adults only."}
+}
+```
+
+Use `agent` only when a worker chose the next test. A standing instruction encourages initiative. This measures who chose the specific test under that instruction. A peer can suggest it. Use `host` for a test directed by the user or coordinating chat. Both write as `person`. Use `unknown` if the first mention is the result, or if a runner prompt or outside instruction may have supplied the test. The scorer groups direct links to person posts with host starts. Even a link to routine coordination can make this count conservative. It withholds agent credit for indirect host links or a person post, map edit or limit change between the source and the decision.
+
+The report shows useful tests per origin and the share of **all follow-up attempts** that workers initiated and the reviewer judged useful. It also counts how many standing worker objections and failed or inconclusive checks led to a useful agent test. This denominator includes unanswered challenges and counts separate challenge posts even when they overlap. The decision must link to the challenge. The outcome must link to the decision or the challenge. Read `0 / 0` as no opportunities.
+
+Useful credit needs a standing decision and a standing result, ruled-out finding or conclusive empirical check with an available commit. A different worker's outcome must link back to the decision. A code read alone earns no credit. The scorer checks the record and commit availability. The reviewer judges relevance and impact. Peer changes count documented design or conclusion changes even when the experiment never finished. Keep these counts separate from independent reproduction and from the matched comparison of workflows.
